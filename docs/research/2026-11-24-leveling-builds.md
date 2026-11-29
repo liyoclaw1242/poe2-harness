@@ -1070,3 +1070,72 @@ reported, never used to accept or reject a change.
 - **GT1b:** a test pins the `REFERENCE_DEVILCAT` hash and checks that the split separates a fixture key's used and
   new labels. It fails on the old code.
 - **GT1c:** all 78 served ranking lists (every collection pair and class in the cache) are byte-identical.
+
+### T2: stage drop tiers from the switch table
+
+**Problem.** `scan.STAGES` hard-coded each stage's skill tier, gem level and support tier. The switch checklist and
+the check-up read the poe2wiki drop tables instead, and the two disagreed at two stages:
+
+| stage | level | skill tier (stage → table) | support tier |
+|---|---|---|---|
+| act1 | 12 | 5 → 4 | 1 → 1 |
+| asc1 | 32 | 9 → 8 | 2 → 2 |
+
+act1 offered 28 tier-5 skills whose gems cannot drop by level 12.
+
+**Fix.**
+- The drop tables, `level_for_tier` and `max_level_for` move to a leaf module, `drops.py`. `switch` and `checkup`
+  re-export them, which avoids a scan → switch import cycle.
+- Every stage derives `maxSkillTier = gemLevel = max_level_for(level, GEM_DROP)` and
+  `maxSupportTier = max_level_for(level, SUPPORT_DROP)`. The check-up's gem cap uses the same function.
+- Stage levels are unchanged. asc1 stays at level 32, one level below skill tier 9 and support tier 3 (both from 33).
+  The level was not moved to reach them.
+- The 48 act1 and asc1 cache directories (6 + 42, including clear-support, ascendancy and target variants) were
+  moved aside and recollected. The pre_asc1 (6) and asc2 (46) caches are unchanged.
+
+**Gates.** All passed:
+- **GT2a:**
+  - A test checks every stage's tiers against `max_level_for` and probes `stage_skills` at act1: the highest
+    tier is 4. On the old code the test fails, and act1 offered 28 tier-5 skills.
+  - In the 76 recollected files (7,548 rows) the skill set equals `stage_skills`, and every row's tier and gem level
+    are within the cap. The only exception is Ice-Tipped Arrows at asc1, a probe error row with no tier in the old
+    cache and the new one alike.
+  - `stage_params` differs in exactly {maxSkillTier, gemLevel} for act1 and asc1, and nowhere else.
+- **GT2b:** all 40 pre_asc1 and asc2 lists are byte-identical.
+- **GT2d:** act1 recollected a second time (8 classes) is byte-identical.
+- **GT2c:** every served #1 and top-3 change has an allowed cause.
+  - act1: no #1 change. Four top-3 changes, each a removed skill leaving the top 3: Thunderstorm (Druid), Vaulting
+    Impact (Monk), Perfect Strike (Warrior), Ember Fusillade (Witch target tree).
+  - asc1: 13 #1 changes in 38 lists:
+    - **Removed by tier** (9 lists):
+      - Druid generic, Oracle and Shaman: Oil Barrage → Rolling Magma or Entangle;
+      - Huntress generic, Amazon and Ritualist: Primal Strikes → Explosive Spear;
+      - Ranger generic, Deadeye and Pathfinder: Rain of Arrows → Lightning Arrow. Detonating Arrow and Ice Shot are
+        removed as well.
+    - **Gem-level cap** (4 lists):
+      - Mercenary generic, Gemling and Tactician: Rapid Shot → Explosive Grenade. Both skills keep their supports at
+        gem level 8. Explosive Grenade now leads by 0.1% (1.1217 vs 1.1205).
+      - Witch on the target tree: Contagion + Essence Drain → Living Bomb, with the same supports. The pair falls 17%,
+        Living Bomb 12%.
+    - **Other top-3 changes:**
+      - Oil Barrage leaves the Warrior top 3 (Boneshatter enters).
+      - Essence Drain leaves the Witch top 3 (Bonestorm, or Living Bomb for Lich, enters).
+
+One existing test read its example from the local asc1 cache: asc1 Huntress, whose top boss row (Detonating Arrow,
+off-family) is now removed by tier. It now uses asc2 Monk (Oil Barrage), the third cell named in the boss-skill
+section above.
+
+**Reference numbers after T2** (served; reported, not gated):
+
+| key | before | after |
+|---|---|---|
+| dev act1 | 0.781 | 0.792 |
+| dev pre_asc1 | 0.771 | 0.771 |
+| source2 | 0.771 | 0.771 |
+| devilcat act1 (used / new) | 0.650 (0.650 / 0.053) | 0.656 (0.656 / 0.057) |
+| devilcat pre_asc1 (used / new) | 0.671 (0.655 / 0.066) | 0.671 (0.655 / 0.066) |
+| ASC1, per entry (used / new, own entries) | 0.334 (0.400 / 0.225) | 0.444 (0.579 / 0.198) |
+| ASC2, per entry (used / new) | 0.617 (0.560 / 0.346) | 0.617 (0.560 / 0.346) |
+
+The asc1 gain is in used labels only. New labels stay at chance (0.198 vs random 0.238). The ASC2 figures here
+are per entry, not the class-clustered figure published earlier.

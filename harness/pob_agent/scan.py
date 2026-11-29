@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 
+from . import drops
 from .engine import Engine
 
 # Standardised characters. Mods are applied as PoB custom modifiers so every
@@ -30,37 +31,47 @@ TIERS = {
 }
 
 # Campaign stages follow ascendancy trials (each trial = 2 ascendancy points):
-#   pre_asc1  before the first trial (no ascendancy)        <- implemented
-#   asc1      after trial 1, before trial 2 (2 points)      <- todo
-#   asc2      after trial 2, before trial 3 (4 points)      <- todo
+#   pre_asc1  before the first trial (no ascendancy)
+#   asc1      after trial 1, before trial 2 (2 points)
+#   asc2      after trial 2, before trial 3 (4 points)
 #   endgame   the target build itself
-# "act1" is an early snapshot inside pre_asc1. Levels and the gem/support tier limits are assumptions
-# about when uncut gems of each level drop; calibrate them against real campaign exports. Enemy =
-# normal monsters (PoB tier "None": enemy level = character level, 0% resistances). No gear mods: a
-# plain weapon base of the stage's level only, so these numbers rank skills, they are not in-game DPS.
-# Calibration (docs/research/2026-11-24-leveling-builds.md): fixed quest rewards give uncut skill gems
-# L2-L5 in Act 1 and L6-L7 in Act 2; support tier 2 drops from area level ~16; a gem has 2 support
-# sockets until Lesser Jeweller's Orbs (monster level 25+). Trial 1 is in Act 2 (level ~21-28).
+# "act1" is an early snapshot inside pre_asc1. Enemy = normal monsters (PoB tier "None": enemy level = character
+# level, 0% resistances). No gear mods: a plain weapon base of the stage's level only, so these numbers rank skills,
+# they are not in-game DPS.
+# Gem and support tiers are not set per stage: they are what the drop tables (drops.GEM_DROP / SUPPORT_DROP, the
+# same tables the switch checklist and the check-up use) allow by the stage's level, assuming the character level
+# tracks the area level. Calibration (docs/research/2026-11-24-leveling-builds.md): fixed quest rewards give uncut
+# skill gems L2-L5 in Act 1 and L6-L7 in Act 2; a gem has 2 support sockets until Lesser Jeweller's Orbs (monster
+# level 25+). Trial 1 is in Act 2 (level ~21-28).
+
+
+def stage_tiers(level: int) -> dict:
+    """Skill tier, gem level and support tier a character of this level can have found (from the drop tables)."""
+    gem = drops.max_level_for(level, drops.GEM_DROP)
+    return {"maxSkillTier": gem, "gemLevel": gem, "maxSupportTier": drops.max_level_for(level, drops.SUPPORT_DROP)}
+
+
 STAGES = {
-    "act1": {"level": 12, "maxSkillTier": 5, "gemLevel": 5, "maxSupportTier": 1, "supports": 2,
-             "treePoints": 12, "weaponLevel": 10},
-    "pre_asc1": {"level": 24, "maxSkillTier": 7, "gemLevel": 7, "maxSupportTier": 2, "supports": 2,
-                 "treePoints": 25, "weaponLevel": 22},
-    # after trial 1 (2 ascendancy points) and after trial 2 (4 points). Assumptions: trial 1 in Act 2, trial 2
-    # in Act 3; quest gems L9/L10 in Act 3; support tier 3 from area ~33, tier 4 from ~45; third socket from
-    # Lesser Jeweller's Orbs (monster level 25+).
-    "asc1": {"level": 32, "maxSkillTier": 9, "gemLevel": 9, "maxSupportTier": 2, "supports": 3,
-             "treePoints": 33, "weaponLevel": 30, "ascPoints": 2,
+    # level 12: skill tier 4 (tier 5 drops from ~15), support tier 1
+    "act1": {"level": 12, **stage_tiers(12), "supports": 2, "treePoints": 12, "weaponLevel": 10},
+    # level 24: skill tier 7, support tier 2
+    "pre_asc1": {"level": 24, **stage_tiers(24), "supports": 2, "treePoints": 25, "weaponLevel": 22},
+    # after trial 1 (2 ascendancy points) and after trial 2 (4 points). Assumptions: trial 1 in Act 2, trial 2 in
+    # Act 3; third socket from Lesser Jeweller's Orbs (monster level 25+).
+    # asc1, level 32: skill tier 8 and support tier 2. Level 32 sits one level below skill tier 9 and support tier 3
+    # (both from 33); the level is kept, not moved to reach them (2026-11-29).
+    "asc1": {"level": 32, **stage_tiers(32), "supports": 3, "treePoints": 33, "weaponLevel": 30, "ascPoints": 2,
              # asc1 reference key (held out when first scored, 2026-11-24): two points barely move PoB's numbers and
              # the per-ascendancy ranking scored at chance (p 0.20), so this stage is ranked per class with no ascendancy
              "ascScored": False},
     # trial 2 (Trial of Chaos, Act 3) is done around level 38-40 with level 9-10 gems and tier-3 supports
-    # (maxroll / poe-vault 0.5.x leveling guides, read 2026-11-24); ~37 level + ~10 quest passive points
-    "asc2": {"level": 40, "maxSkillTier": 10, "gemLevel": 10, "maxSupportTier": 3, "supports": 3,
-             "treePoints": 47, "weaponLevel": 38, "ascPoints": 4,
+    # (maxroll / poe-vault 0.5.x leveling guides, read 2026-11-24); ~37 level + ~10 quest passive points.
+    # level 40: skill tier 10, support tier 3
+    "asc2": {"level": 40, **stage_tiers(40), "supports": 3, "treePoints": 47, "weaponLevel": 38, "ascPoints": 4,
              # spend all four points as a player does: two notables, not the best-DPS small nodes (ascendancy
              # checkpoints). Leveling ranking is per class here too: on the asc2 reference key
-             # (held out when first scored, 2026-11-25) an ascendancy-blind ranking scored as well as the per-ascendancy one (clustered p 0.068 vs blind 0.039)
+             # (held out when first scored, 2026-11-25) an ascendancy-blind ranking scored as well as the
+             # per-ascendancy one (clustered p 0.068 vs blind 0.039)
              "ascFill": True, "ascScored": False},
 }
 STAGE_COMMON = {"impliedConditions": True, "capGemByLevel": True, "gemQuality": 0, "enemyIsBoss": "None", "templateMods": "",

@@ -413,9 +413,10 @@ def test_leveling_boss_skill_takes_at_least_one_use():
 
 def test_leveling_boss_skill_is_in_family():
     # the loadout's boss skill is the best one the class is scored as using: off-family rows (x0.25 in the ranking)
-    # do not finish rares at full DPS; with the off-family penalty switched off the top row is used as before
+    # do not finish rares at full DPS; with the off-family penalty switched off the top row is used as before.
+    # asc2 Monk (Oil Barrage on top); asc1 Huntress lost its off-family top row (Detonating Arrow) to the tier cap
     from pob_agent import leveling as L
-    top = L.rank_boss("asc1,asc1+clearsup", "Huntress", {**L.DEFAULT, "loadout": False})
+    top = L.rank_boss("asc2,asc2+clearsup", "Monk", {**L.DEFAULT, "loadout": False})
     assert top[0].get("off_weapon")
     b = L.boss_row(top, L.DEFAULT)
     assert not b["off_weapon"] and b is next(m for m in top if not m.get("off_weapon"))
@@ -425,7 +426,7 @@ def test_leveling_boss_skill_is_in_family():
     orig = L.mix_clear
     L.mix_clear = lambda t, p, cfg, life=0.0: (seen.append((cfg.get("boss_dps"), cfg.get("boss_speed"))), orig(t, p, cfg, life))[1]
     try:
-        L.rank("asc1,asc1+clearsup", "Huntress")
+        L.rank("asc2,asc2+clearsup", "Monk")
     finally:
         L.mix_clear = orig
     used = {x for x in seen if x[0]}   # rank_boss's own scoring runs without a boss skill
@@ -740,6 +741,26 @@ def test_checkpoint_key_is_frozen():
     import json
     from pob_agent.checkpoint_key import CHECKPOINT_KEY
     assert hashlib.sha256(json.dumps(CHECKPOINT_KEY, sort_keys=True).encode()).hexdigest()[:16] == "2d9c440b795f9b00"
+
+
+def test_stage_tiers_come_from_the_drop_tables():
+    # 2026-11-29: the stages' skill tier, gem level and support tier are what the switch / check-up drop tables allow by
+    # the stage's level (one shared function). Before, act1 hard-coded skill tier 5 (drops from ~15) at level 12 and
+    # asc1 tier 9 (from 33) at level 32.
+    from pob_agent import checkup, drops, scan, switch, leveling as L
+    assert switch.GEM_DROP is drops.GEM_DROP and switch.SUPPORT_DROP is drops.SUPPORT_DROP
+    assert checkup.max_level_for is drops.max_level_for
+    for name, st in scan.STAGES.items():
+        gem = drops.max_level_for(st["level"], drops.GEM_DROP)
+        assert st["maxSkillTier"] == gem and st["gemLevel"] == gem, name
+        assert st["maxSupportTier"] == drops.max_level_for(st["level"], drops.SUPPORT_DROP), name
+    assert [scan.STAGES[s]["maxSkillTier"] for s in ("act1", "pre_asc1", "asc1", "asc2")] == [4, 7, 8, 10]
+    with Engine() as eng:
+        names = eng.call("stage_skills", **L.stage_params("act1"))["skills"]
+        facts = eng.call("skill_gates", skills=names)["results"]
+    tiers = {f["skill"]: f.get("tier") or 0 for f in facts}
+    assert len(tiers) == len(names) and max(tiers.values()) == 4
+    assert all(t >= 1 or n in L.EXTRA_SKILLS for n, t in tiers.items())
 
 
 def test_switch_gates_from_game_data():

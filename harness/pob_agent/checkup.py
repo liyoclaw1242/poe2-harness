@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from . import switch
+from .drops import max_level_for  # noqa: F401 (re-exported: the stages' tier caps use the same function)
 from .engine import Engine, EngineError
 from . import sources
 from . import leveling
@@ -85,15 +86,6 @@ def support_checks(eng, group: int, sup_tier: int, spreader: int | None = None) 
         clear["own"] = view(best_own)
     out["clear"] = clear
     return out
-
-
-def max_level_for(level: int, table) -> int:
-    """Highest uncut gem level / support tier that can have dropped by this character level."""
-    best = 1
-    for t in range(1, table[-1][0] + 1):   # the table's last row is the highest tier/level there is
-        if switch.level_for_tier(t, table) <= level:
-            best = t
-    return best
 
 
 GEAR_TOP = 5

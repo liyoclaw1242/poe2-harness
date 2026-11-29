@@ -18,26 +18,13 @@ import math
 
 from .engine import Engine
 from . import leveling
+from .drops import GEM_DROP, SUPPORT_DROP, level_for_tier  # noqa: F401 (re-exported)
 
-# poe2wiki: uncut skill gem level that can drop at an area level (L1 from the start)
-GEM_DROP = [(1, 1), (2, 4), (5, 15), (10, 37), (14, 58), (20, 80)]
-# poe2wiki / poe-vault: support gem tier by area level
-SUPPORT_DROP = [(1, 1), (2, 16), (3, 33), (4, 45), (5, 55)]
 ACTS = [("Act 1", 1, 15), ("Act 2", 16, 28), ("Act 3", 29, 40), ("Act 4", 41, 50), ("Interludes", 51, 64),
         ("maps", 65, 100)]
 ATTR_PER_NODE = 5
 # first ascendancy trial (Trial of the Sekhemas, Act 2): about level 22 (maxroll), some guides delay to 27+
 TRIAL1_LEVEL = 22
-
-
-def level_for_tier(tier: int, table=GEM_DROP) -> int:
-    """Character level at which an uncut gem of this level can drop (linear between table points)."""
-    if tier <= table[0][0]:
-        return table[0][1]
-    for (t0, l0), (t1, l1) in zip(table, table[1:]):
-        if tier <= t1:
-            return math.ceil(l0 + (tier - t0) * (l1 - l0) / (t1 - t0))
-    return table[-1][1]
 
 
 def act_for(level: int) -> str:
