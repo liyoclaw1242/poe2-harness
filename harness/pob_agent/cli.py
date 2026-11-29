@@ -1466,11 +1466,17 @@ def cmd_checkup(args):
     from . import checkup
     r = checkup.run(args.build, top=args.top, spirit=not args.no_spirit, verbose=args.verbose, nxt=not args.no_next,
                     gear_check=not args.no_gear)
+    # --html runs the guide pass for the page; stdout stays what it is without --html (no `guide` key unless --guide)
+    guide = checkup.guide(args.build, r, verbose=args.verbose) if args.guide or args.html else None
     if args.guide:
-        r["guide"] = checkup.guide(args.build, r, verbose=args.verbose)
+        r["guide"] = guide
         emit(args, r, render_guide)
-        return
-    emit(args, r, render_checkup)
+    else:
+        emit(args, r, render_checkup)
+    if args.html:
+        from . import report_html
+        sys.stdout.flush()
+        report_html.write(args.html, dict(r, guide=guide), icons=not args.no_icons)
 
 
 def cmd_switch(args):
@@ -1767,6 +1773,11 @@ def main(argv=None):
     p.add_argument("--guide", action="store_true",
                    help="print a five-section play guide (skills, passives, gear bases with zh-TW names, jewels, "
                         "summary) instead of the report; with --json, adds a `guide` key")
+    p.add_argument("--html", metavar="PATH",
+                   help="also write a self-contained HTML page (summary first, then skills, passives, gear, jewels); "
+                        "runs the guide pass; stdout is unchanged")
+    p.add_argument("--no-icons", action="store_true",
+                   help="with --html: no skill or passive icons (Grinding Gear Games' art) in the page, e.g. to share it")
     p.set_defaults(fn=cmd_checkup)
     p = sub.add_parser("switch", help="switch readiness: when a target skill becomes usable and what gates it")
     p.add_argument("--skill", required=True)
