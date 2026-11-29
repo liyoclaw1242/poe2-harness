@@ -5,6 +5,10 @@ description = "Agent harness for Path of Building (PoE2): headless calc, build a
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+# skill and passive icons in `checkup --html` on Python 3.11-3.13 (3.14 has compression.zstd; a zstd binary also works)
+icons = ["backports.zstd; python_version < '3.14'"]
+
 [project.scripts]
 pob-agent = "pob_agent.cli:main"
 
