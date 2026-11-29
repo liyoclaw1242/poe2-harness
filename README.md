@@ -61,6 +61,14 @@ harness/tools/                 research scripts (build harvesting, overnight sca
 - 涵蓋所有可裝備的物品類型（武器、副手、防具、飾品、珠寶、護符），TrapTool 除外。表中缺少的名稱（TrapTool、Energy Blade、Keyblade 與 Shrine Sceptre 的三個變體等）顯示英文。
 - 檔案不存在時，guide 一律顯示英文名稱。
 
+## HTML 報告：`checkup --html`
+
+`python3 -m pob_agent.cli checkup <build> --html report.html` 另外寫出一個單檔 HTML 頁面（先摘要，再技能、天賦、裝備、珠寶、續航與註解）；stdout 的文字或 `--json` 輸出不變。`--html` 會執行 guide 流程，但只有加上 `--guide` 時 stdout 才是 guide。
+
+- 頁面沒有 script，也不連網（Content-Security-Policy 由瀏覽器強制）；同一份資料產生同樣的位元組。
+- 技能與天賦圖示是 Grinding Gear Games 的美術，執行時才從本機的 PoB（`vendor/`）解碼並嵌入**你自己的**檔案；本專案不收錄任何圖檔。這樣的檔案僅供個人使用，要分享時請加 `--no-icons`。輔助寶石在 PoB 沒有圖示，以寶石顏色顯示；裝備欄位圖示是本專案原創的線條圖。
+- 解碼 PoB 的 zstd 圖集：Python 3.14 內建 `compression.zstd`；3.11–3.13 可安裝選用套件 `pip install 'pob-agent[icons]'`（`backports.zstd`），或系統上有 `zstd` 指令即可。都沒有時頁面改用佔位圖，stderr 會多一行說明。
+
 ## 現況（2026-11-23）
 
 產品方向已從「哪個技能最強」改成服務打過終局的老玩家：改版影響（patch-diff）、依現有裝備的天賦路徑與洗點、昇華選擇檢查點、開荒流派與轉型規劃、單技能疊乘。細節與 1.0（2026-12-11）前的時程見 `docs/research/2026-11-23-product-direction.md`；研究結論與更正見 `docs/research/2026-11-23-055-multiplier-stacking.md`。

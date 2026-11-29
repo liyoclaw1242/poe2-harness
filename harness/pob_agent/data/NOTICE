@@ -7,3 +7,10 @@ Licence: CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)
 
 The Traditional Chinese base item names are Grinding Gear Games' in-game text, collected by poe2db. This file is
 not covered by the repository's MIT licence and may be used for non-commercial purposes only, under the terms above.
+
+Icons in `checkup --html` pages
+
+No image is stored in this repository. Skill and passive-tree icons are Grinding Gear Games' art, shipped with Path of
+Building ("Skill image data (c) Grinding Gear Games"); `icons.py` decodes them at run time from the user's local PoB
+copy into the user's own HTML file. Such a file is for personal use; `--no-icons` writes one without game art. The
+gear slot glyphs and the page's CSS are original and covered by the repository's MIT licence.
