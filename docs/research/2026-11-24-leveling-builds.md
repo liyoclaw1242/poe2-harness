@@ -156,7 +156,7 @@ found: Lunar Assault has no radius in PoB data (crescent), and tree mods "while 
 the probe did not set PoB's `conditionShapeshifted` — now implied by any shapeshift skill (recollecting).
 Warrior passes at 0.25 (Boneshatter 2nd behind Earthquake).
 
-User's Witch → Werewolf Lich: restricting the tree to the target build's notables (no-respec path) keeps
+Witch → Werewolf Lich target: restricting the tree to the target build's notables (no-respec path) keeps
 Contagion + Essence Drain first (96% of its free-tree clear); werewolf skills before ascendancy clear 8–20x
 slower (Shred is single-target; no Wildwood Solace or Eternal Life yet). The research's Witch fallback (level
 with ED/Contagion, respec to Shred) is what the model also says.
@@ -925,11 +925,11 @@ mana holds. They were answered with one-off scripts. The check-up now answers th
 - **Mana.** The main skill's mana line compares PoB's mana cost per second with its net mana regeneration. When
   regeneration falls short, it gives the seconds of nonstop casting until low mana (35% of maximum).
 
-**Why mana matters here.** Necromantic Conduit adds about ×1.11 to Essence Drain only while Unholy Might lasts,
+**Why mana matters here.** Necromantic Conduit adds to Essence Drain only while Unholy Might lasts,
 and Unholy Might ends on low mana.
-- On a level-29 Lich, the skill already cost 29 mana per second against 15 of regeneration.
-- Conduit's 5% per second loss would have cut regeneration to zero: low mana after about 7 s instead of 14 s.
-- Soulless Form, taken instead, sustained the skill.
+- When the main skill already costs more mana per second than the character regenerates, Conduit's 5% per second
+  loss shortens the time to low mana further; the mana column shows that time for each candidate.
+- An ascendancy notable that removes the deficit is shown as sustained.
 
 **Limits**
 - Rows are not additive when paths overlap.
@@ -984,7 +984,7 @@ Three choices are the owner's:
 
 ## Spirit skills and build settings that work through PoB configuration (2026-11-28)
 
-The check-up's Spirit sweep reported x1.00 for every Spirit skill on a level-45 Essence Drain Lich. The reason is
+The check-up's Spirit sweep reported x1.00 for every Spirit skill on a leveling Essence Drain build. The reason is
 that PoB gates some effects behind configuration options. Withering Presence, for example, only marks the enemy as
 able to be withered; the stacks come from the "# of Withered Stacks" option, which is empty by default.
 
@@ -1014,9 +1014,8 @@ roughly 3-4. On the example build, War Banner is now credited x1.26 via "Is Bann
 ## Blasphemy and its supports in the Spirit sweep (2026-11-28)
 
 The Spirit sweep listed only skills with a flat Spirit reservation. Blasphemy has none. It reserves Spirit per curse
-socketed in it, and its supports scale that cost, so "Blasphemy + a curse" never appeared. On a level-45 Essence Drain
-Lich, Blasphemy + Despair is x1.12 for 60 Spirit. Adding Heightened Curse makes it x1.15 for 84 Spirit. Despair cast by
-hand is x1.22 for no Spirit, because Blasphemy carries a final "less curse effect".
+socketed in it, and its supports scale that cost, so "Blasphemy + a curse" never appeared. Blasphemy carries a final
+"less curse effect", so the same curse cast by hand can be worth more for no Spirit; the report shows both numbers.
 
 **What the check-up does now**
 - **Candidates.** Each curse gem in range at the character's level is pasted into a Blasphemy group, one curse at a
