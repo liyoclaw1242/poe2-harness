@@ -288,17 +288,30 @@ def test_dds_array_slicing():
 LUA_LOOKUP = """
 local out = { skills = { }, nodes = { } }
 for _, nm in ipairs(req.names) do
-  local icons = { }
+  -- PoB's gem tooltip: gemData.grantedEffect.icon (Data/Gems.lua name -> grantedEffectId -> skill)
+  local gems = { }
+  for _, gem in pairs(data.gems) do
+    if gem.name == nm and gem.grantedEffect and gem.grantedEffect.icon then
+      table.insert(gems, gem.grantedEffect.icon)
+    end
+  end
+  -- no gem of that name (an item-granted skill): the skill entries of that name
+  local named = { }
   for _, s in pairs(data.skills) do
-    if s.name == nm and s.icon then table.insert(icons, { icon = s.icon, color = s.color or 0 }) end
+    if s.name == nm and s.icon then table.insert(named, { icon = s.icon, color = s.color or 0 }) end
   end
   local files = { }
-  for _, e in ipairs(icons) do
+  for _, icon in ipairs(gems) do
+    for file, info in pairs(data.skillAssets.ddsCoords) do
+      if type(info[icon]) == "number" then files[icon .. "|" .. file] = info[icon] end
+    end
+  end
+  for _, e in ipairs(named) do
     for file, info in pairs(data.skillAssets.ddsCoords) do
       if type(info[e.icon]) == "number" then files[e.icon .. "|" .. file] = info[e.icon] end
     end
   end
-  out.skills[nm] = { icons = icons, files = files }
+  out.skills[nm] = { gems = gems, named = named, files = files }
 end
 local tree = build.spec.tree
 for _, id in ipairs(req.ids) do
@@ -314,6 +327,9 @@ end
 out.treeVersion = build.spec.treeVersion
 return out
 """
+# a minion gem (no skill entry carries its gem name), a gem whose skills also exist under the same name with another
+# icon, and an item-granted skill (no gem of that name)
+EXTRA_SKILLS = ["Skeletal Warrior", "Mace Strike", "Chaos Bolt"]
 
 
 def _names_ids(r):
@@ -335,25 +351,27 @@ def witch(tmp_path_factory):
 def _lookup_matches_pob(build, r):
     ic = _icons()
     names, ids = _names_ids(r)
+    names = sorted(set(names) | set(EXTRA_SKILLS))
     with Engine() as eng:
         eng.call("load", **sources.resolve(build))
         lua = eng.call("eval", code=LUA_LOOKUP, names=names, ids=ids)
     assert lua["treeVersion"] == "0_5"
     for nm in names:
-        hit = ic.lookup_skill(nm)
-        if hit is None:
-            continue
-        key = ic.skill_key(nm)
-        icons = lua["skills"][nm]["icons"]
-        colored = [e["icon"] for e in icons if e["color"]] or [e["icon"] for e in icons]
-        assert key in colored, nm
-        assert lua["skills"][nm]["files"][f"{key}|{Path(hit[0]).name}"] == hit[1], nm
+        hit, key, row = ic.lookup_skill(nm), ic.skill_key(nm), lua["skills"][nm]
+        assert hit is not None, nm
+        gems = row.get("gems") or []
+        if gems:
+            assert key in gems, nm               # the gem's granted effect, as PoB's gem tooltip
+        else:
+            named = row.get("named") or []
+            assert key in ([e["icon"] for e in named if e["color"]] or [e["icon"] for e in named]), nm
+        assert row["files"][f"{key}|{Path(hit[0]).name}"] == hit[1], nm
     for i in ids:
         hit = ic.lookup_node(i)
         node = lua["nodes"][str(i)]
+        assert hit is not None, i
         assert ic._nodes.get(str(i)) == node["icon"], i
-        if hit is not None:
-            assert node["files"][Path(hit[0]).name] == hit[1], i
+        assert node["files"][Path(hit[0]).name] == hit[1], i
     return names, ids
 
 
@@ -369,6 +387,7 @@ def test_fixture_skills_and_notables_all_get_an_icon(runs, witch):
     for r in (sunder, witch[1]):
         ic = _icons(art=True)
         names, ids = _names_ids(r)
+        names += ["Skeletal Warrior"]                # a minion gem: its skill entry is named "... Minion"
         assert [n for n in names if not ic.skill(n)] == []
         assert [i for i in ids if not ic.node(i)] == []
         assert ic.error is None and ic.embedded and "data:image/png;base64," in ic.css()
@@ -415,6 +434,27 @@ def test_html_falls_back_without_zstd_or_sheets(tmp_path, monkeypatch, capsys):
     ic = icons.Icons(src, art=True)
     assert ic.lookup_skill("Spark") == ("Data/Skills/gem-icons_64_64_BC1.dds.zst", 5) and ic.gem_color("Spark") == 3
     assert ic.skill("Spark") is None and ic.css() == "" and "not found" in ic.error
+
+
+def test_html_stdout_comes_before_the_guide_pass(tmp_path, monkeypatch, capsys):
+    # --html without --guide: stdout is printed before the guide pass runs, so a failing guide pass cannot change it
+    from pob_agent import checkup, cli
+    from pob_agent.engine import EngineError
+    for fmt in ([], ["--json"]):
+        bare = _patched_cli(monkeypatch, capsys, *fmt, "checkup", "x")
+
+        def boom(*a, **k):
+            raise EngineError("guide pass failed (test)")
+        r = _guide_fixture()
+        r.pop("guide")
+        monkeypatch.setattr(checkup, "run", lambda *a, **k: copy.deepcopy(r))
+        monkeypatch.setattr(checkup, "guide", boom)
+        out = tmp_path / "never.html"
+        rc = cli.main([*fmt, "checkup", "x", "--html", str(out)])
+        res = capsys.readouterr()
+        monkeypatch.undo()
+        assert res.out == bare.out
+        assert rc == 2 and "guide pass failed (test)" in res.err and not out.exists()
 
 
 def test_html_no_icons_has_no_game_art_and_icons_carry_the_footer(tmp_path, monkeypatch, capsys):

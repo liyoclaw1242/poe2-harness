@@ -5,8 +5,10 @@ array layer, each layer followed by its mip chain; PoB's `applyDDSCoords` treats
 1-based layer). Only BC1 and RGBA8 sheets are read; the BC7 frame sheets are not needed.
 
 Lookups (no engine call):
-  - skill name -> `icon` in Data/Skills/*.lua (an entry with a gem colour first) -> layer in SkillAssets.lua's
-    ddsCoords, as Classes/Tooltip.lua does;
+  - skill name -> gem in Data/Gems.lua (`name`) -> its `grantedEffectId` -> that skill's `icon` in Data/Skills/*.lua,
+    as Classes/GemTooltip.lua does (gemData.grantedEffect.icon); a name no gem has (an item-granted skill such as a
+    wand's Chaos Bolt) falls back to the skill entries of that name, one with a gem colour first; then the icon's
+    layer in SkillAssets.lua's ddsCoords, as Classes/Tooltip.lua does;
   - passive node id -> `icon` in TreeData/<latest>/tree.json -> layer in the tree's ddsCoords.
 Support gems have no icon in PoB; `gem_color` gives their colour (1 str, 2 dex, 3 int) for a coloured pill.
 
@@ -167,14 +169,31 @@ def skill_assets(text: str) -> dict:
     return out
 
 
-def skill_index(src: Path) -> dict:
-    """Skill name -> [(icon or None, colour or None, is support)] from Data/Skills/*.lua, in file order."""
+def gem_index(src: Path) -> dict:
+    """Gem name -> [grantedEffectId] from Data/Gems.lua, in file order."""
+    p = src / "Data" / "Gems.lua"
     out = {}
+    if not p.exists():
+        return out
+    for block in re.split(r'\n\t\["', p.read_text(encoding="utf-8"))[1:]:
+        head = block.split("\n\t}", 1)[0]
+        name = re.search(r'\n\t\tname = "(.+?)"', head)
+        gid = re.search(r'\n\t\tgrantedEffectId = "(.+?)"', head)
+        if name and gid:
+            out.setdefault(name.group(1), []).append(gid.group(1))
+    return out
+
+
+def skill_index(src: Path):
+    """(skill name -> [(icon or None, colour or None, is support)], skill id -> the same tuple) from
+    Data/Skills/*.lua, in file order."""
+    out, by_id = {}, {}
     for f in SKILL_FILES:
         p = src / "Data" / "Skills" / f"{f}.lua"
         if not p.exists():
             continue
         for block in re.split(r'\nskills\["', p.read_text(encoding="utf-8"))[1:]:
+            sid = block.split('"', 1)[0]
             head = block.split("\n}", 1)[0]
             name = re.search(r'\n\tname = "(.+?)"', head)
             if not name:
@@ -182,8 +201,10 @@ def skill_index(src: Path) -> dict:
             icon = re.search(r'\n\ticon = "(.+?)"', head)
             color = re.search(r'\n\tcolor = (\d)', head)
             sup = bool(re.search(r'\n\tsupport = true', head))
-            out.setdefault(name.group(1), []).append((icon and icon.group(1), color and int(color.group(1)), sup))
-    return out
+            row = (icon and icon.group(1), color and int(color.group(1)), sup)
+            out.setdefault(name.group(1), []).append(row)
+            by_id[sid] = row
+    return out, by_id
 
 
 def tree_version(src: Path) -> str | None:
@@ -209,7 +230,7 @@ class Icons:
         self.src = Path(src)
         self.art = art
         self.error: str | None = None
-        self._skills = self._assets = self._nodes = self._tree_dds = None
+        self._skills = self._by_id = self._gems = self._assets = self._nodes = self._tree_dds = None
         self._sheets: dict = {}
         self._css: dict = {}
 
@@ -217,11 +238,12 @@ class Icons:
     def _load_skills(self):
         if self._skills is None:
             try:
-                self._skills = skill_index(self.src)
+                self._skills, self._by_id = skill_index(self.src)
+                self._gems = gem_index(self.src)
                 p = self.src / "Data" / "Skills" / "SkillAssets.lua"
                 self._assets = skill_assets(p.read_text(encoding="utf-8")) if p.exists() else {}
             except OSError:
-                self._skills, self._assets = {}, {}
+                self._skills, self._by_id, self._gems, self._assets = {}, {}, {}, {}
 
     def _load_tree(self):
         if self._nodes is None:
@@ -238,17 +260,24 @@ class Icons:
                 self._tree_dds = {f: {k: v for k, v in d.items() if isinstance(v, int)}
                                   for f, d in (t.get("ddsCoords") or {}).items() if _usable(f)}
 
-    def gem_color(self, name: str) -> int | None:
+    def _gem_rows(self, name):
+        """The skill entries a gem of this name grants (Data/Gems.lua grantedEffectId), in file order."""
         self._load_skills()
-        for _, color, _ in self._skills.get(name) or []:
+        return [self._by_id[g] for g in self._gems.get(name) or [] if g in self._by_id]
+
+    def gem_color(self, name: str) -> int | None:
+        for _, color, _ in self._gem_rows(name) + (self._skills.get(name) or []):
             if color:
                 return color
         return None
 
     def skill_key(self, name: str) -> str | None:
-        """The icon path of a skill name: an entry with a gem colour first (a monster version of the same name has
-        none), then the first entry with an icon."""
-        self._load_skills()
+        """The icon path of a skill name: the skill a gem of that name grants, as PoB's gem tooltip uses it; else (no
+        gem, e.g. an item-granted skill) a skill entry of that name with a gem colour first (a monster version of the
+        same name has none), then the first entry with an icon."""
+        for icon, _, _ in self._gem_rows(name):
+            if icon:
+                return icon
         rows = [x for x in self._skills.get(name) or [] if x[0]]
         rows.sort(key=lambda x: (not x[1], x[2]))
         return rows[0][0] if rows else None

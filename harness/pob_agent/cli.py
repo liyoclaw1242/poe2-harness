@@ -1466,16 +1466,16 @@ def cmd_checkup(args):
     from . import checkup
     r = checkup.run(args.build, top=args.top, spirit=not args.no_spirit, verbose=args.verbose, nxt=not args.no_next,
                     gear_check=not args.no_gear)
-    # --html runs the guide pass for the page; stdout stays what it is without --html (no `guide` key unless --guide)
-    guide = checkup.guide(args.build, r, verbose=args.verbose) if args.guide or args.html else None
     if args.guide:
-        r["guide"] = guide
+        r["guide"] = checkup.guide(args.build, r, verbose=args.verbose)
         emit(args, r, render_guide)
     else:
+        # stdout first: --html only adds the guide pass and the page after it, so stdout cannot depend on them
         emit(args, r, render_checkup)
     if args.html:
         from . import report_html
         sys.stdout.flush()
+        guide = r["guide"] if args.guide else checkup.guide(args.build, r, verbose=args.verbose)
         report_html.write(args.html, dict(r, guide=guide), icons=not args.no_icons)
 
 

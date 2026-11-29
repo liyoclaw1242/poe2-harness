@@ -83,7 +83,7 @@ def mult_class(text_num: str, sign: str = "") -> str:
     if sign:
         return "flat"
     v = float(text_num)
-    return "up" if v >= 1 + REPORT else "down" if v < 1.0 else "flat"
+    return "up" if v > 1 + REPORT else "down" if v < 1.0 else "flat"
 
 
 def mult_span(m) -> str:
@@ -112,7 +112,8 @@ class Page:
 
     def ref(self, key):
         """A [key] note reference, linked when the note is printed in Notes."""
-        return f'<a class="ref" href="#n-{key}">[{key}]</a>' if key in self.notes else f"[{key}]"
+        k = esc(key)
+        return f'<a class="ref" href="#n-{k}">[{k}]</a>' if key in self.notes else f"[{k}]"
 
     def ic(self, cls, extra="", title=""):
         t = f' title="{esc(title)}"' if title else ""
@@ -269,9 +270,9 @@ def render(r: dict, icons=None) -> str:
     chips = []
     name = (nx or {}).get("ascendancyName")
     if name and name != "None":
-        chips.append(f'<span class="chip">Ascendancy <b>{esc(name)}</b> · {nx["ascUsed"]}/{nx["ascMax"]} points</span>')
-    chips.append(f'<span class="chip">Uncut gems to <b>level {r["gem_max"]}</b></span>')
-    chips.append(f'<span class="chip">Supports to <b>tier {r["support_tier"]}</b></span>')
+        chips.append(f'<span class="chip">Ascendancy <b>{esc(name)}</b> · {esc(nx["ascUsed"])}/{esc(nx["ascMax"])} points</span>')
+    chips.append(f'<span class="chip">Uncut gems to <b>level {esc(r["gem_max"])}</b></span>')
+    chips.append(f'<span class="chip">Supports to <b>tier {esc(r["support_tier"])}</b></span>')
     if main:
         chips.append(f'<span class="chip">Main skill <b>{esc(main[0]["skill"])}</b></span>')
     add(f'<header class="top"><div class="eyebrow">pob-agent · check-up</div><h1>{esc(title)}</h1>'
@@ -365,7 +366,7 @@ def render(r: dict, icons=None) -> str:
         kv = [("now", sups or '<span class="muted">none</span>')]
         lv = (g.get("levels") or {}).get("rows") or []
         if lv and not g.get("source"):
-            kv.append(("gem upgrade", ", ".join(f"{e['level']} → <span class=\"num\">{esc(fmt(e['value']))}</span> "
+            kv.append(("gem upgrade", ", ".join(f"{esc(e['level'])} → <span class=\"num\">{esc(fmt(e['value']))}</span> "
                                                 f"({mult_span(e['mult'])})" for e in lv)))
         checks = g.get("support_checks") or {}
         boss, clear = checks.get("boss"), checks.get("clear")
@@ -429,7 +430,7 @@ def render(r: dict, icons=None) -> str:
         else:
             share = [n for n in t["nodes"] if n["share"] >= 0.001][:5]
             stitle = "Largest share of the main skill"
-        left = f'<h3 class="first">{stitle} <span class="muted small">share of the main skill</span></h3>'
+        left = f'<h3 class="first">{esc(stitle)} <span class="muted small">share of the main skill</span></h3>'
         if share:
             hi = max(n["share"] for n in share)
             left += '<ul class="sharelist card">' + "".join(
@@ -588,7 +589,7 @@ def render(r: dict, icons=None) -> str:
     for line in nl:
         m = re.match(r"- \[(\w+)\] (.*)", line)
         if m:
-            add(f'<dt id="n-{m.group(1)}">[{esc(m.group(1))}]</dt><dd>{p.inline(m.group(2))}</dd>')
+            add(f'<dt id="n-{esc(m.group(1))}">[{esc(m.group(1))}]</dt><dd>{p.inline(m.group(2))}</dd>')
     add("</dl></details></section>")
 
     foot = ["Every number is from the check-up, PoB's base data or the jewel measured in section 4. This page makes "
