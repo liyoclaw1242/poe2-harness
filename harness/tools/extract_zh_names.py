@@ -4,7 +4,8 @@ Usage: python3 harness/tools/extract_zh_names.py PAGES_DIR POB_SRC OUT.json
 
 PAGES_DIR holds the saved zh-TW list pages (Skill_Gems, Support_Gems, Spirit_Gems, Keystone, Notable,
 Ascendancy_class as .html). Each link's slug (URL-decoded, normalised) is matched to a PoB name: gems -> Data/Gems.lua
-(or Data/Skills) names, passives -> TreeData/<latest>/tree.json node names, classes and ascendancies -> class link
+(or Data/Skills) names, passives -> TreeData/<latest>/tree.json node names (and the
+class-specific option names of a node), classes and ascendancies -> class link
 text or tree ascendancy names. A link text without CJK is skipped. Tier guard: a pair whose trailing roman numeral
 differs between the English and the Chinese name (a link to another tier) is dropped, so the report shows English only.
 """
@@ -50,6 +51,11 @@ def pob_names(src):
     for n in tree.get("nodes", {}).values():
         if isinstance(n, dict) and n.get("name"):
             nodes.setdefault(norm(n["name"]), n["name"])
+        # class-specific variants of a node (e.g. Raw Power -> Raw Destruction for a Witch)
+        for o in ((n.get("options") or {}).values() if isinstance(n, dict) and isinstance(n.get("options"), dict)
+                  else []):
+            if isinstance(o, dict) and o.get("name"):
+                nodes.setdefault(norm(o["name"]), o["name"])
     for c in tree.get("classes", []):
         for a in c.get("ascendancies", []):
             if a.get("name"):

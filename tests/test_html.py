@@ -213,11 +213,13 @@ def _gv1(page, r):
     assert 'class="zh"' not in rest                    # no zh span outside a name element
     rest = re.sub(r"<[^>]+>", " ", re.sub(r"<style>.*?</style>", " ", rest, flags=re.S))
     rest = html.unescape(rest)
-    frags = set()
+    whole, frags = set(), set()
     for v in list(L.values()) + list(NOTES_ZH.values()):
         for part in re.split(r"\{\w+\}|<[^>]+>", v):
+            if CJK.search(part):
+                whole.add(part.strip())
             frags.update(re.findall(r"[^\x00-\x7f]+", part))
-    for f in sorted(frags, key=len, reverse=True):
+    for f in sorted(whole, key=len, reverse=True) + sorted(frags, key=len, reverse=True):
         rest = rest.replace(f, " ")
     left = CJK.findall(rest)
     assert not left, "".join(left)[:80]
@@ -244,9 +246,11 @@ def test_html_labels_are_not_game_names_and_glossary_terms_are_used():
     for k, v in L.items():
         assert v not in zh_values and v not in en_names, (k, v)
     text = "".join(L.values()) + "".join(NOTES_ZH.values())
+    from pob_agent.report_html import OWN
+    assert {t for t, pg in GLOSSARY.items() if pg == OWN} == {"單一目標", "召喚上限", "詛咒上限", "價值"}
     for term, page in GLOSSARY.items():
         assert term in text, term                      # every registered term is used
-        assert page in ("Keystone", "Notable", "Ascendancy_class", "Skill_Gems", "Support_Gems", "Spirit_Gems",
+        assert page in (OWN, "Keystone", "Notable", "Ascendancy_class", "Skill_Gems", "Support_Gems", "Spirit_Gems",
                         "Charms", "Jewels", "Amulets")
 
 
@@ -256,7 +260,10 @@ def test_glossary_terms_occur_on_their_source_pages():
     import os
     from pob_agent.report_html import GLOSSARY
     dirs = os.environ["POE2DB_PAGES"].split(os.pathsep)
+    from pob_agent.report_html import OWN
     for term, page in GLOSSARY.items():
+        if page == OWN:
+            continue
         files = [Path(d) / f"{page}.html" for d in dirs if (Path(d) / f"{page}.html").exists()]
         assert files and term in files[0].read_text(encoding="utf-8"), (term, page)
 
@@ -326,9 +333,11 @@ def test_names_table_keys_coverage_tiers_and_licence():
         skill_names |= set(re.findall(r'\bname = "([^"]+)"', f.read_text(encoding="utf-8")))
     tree = json.loads((POB_SRC / "TreeData" / tree_version(POB_SRC) / "tree.json").read_text(encoding="utf-8"))
     nodes = {n["name"]: n for n in tree["nodes"].values() if isinstance(n, dict) and n.get("name")}
+    options = {o["name"] for n in tree["nodes"].values() if isinstance(n, dict) and isinstance(n.get("options"), dict)
+               for o in n["options"].values() if isinstance(o, dict) and o.get("name")}
     classes = {c["name"] for c in tree["classes"]} | {a["name"] for c in tree["classes"] for a in c["ascendancies"]}
     assert set(d["gems"]) <= gem_names | skill_names
-    assert set(d["passives"]) <= set(nodes) | classes
+    assert set(d["passives"]) <= set(nodes) | options | classes
     assert set(d["classes"]) <= classes
     assert len(set(d["gems"]) & gem_names) >= 0.95 * len(gem_names)
     notables = {k for k, n in nodes.items() if n.get("isNotable") or n.get("isKeystone")}
@@ -337,6 +346,35 @@ def test_names_table_keys_coverage_tiers_and_licence():
     for kind in ("gems", "passives", "classes"):
         bad = [(en, zh) for en, zh in d[kind].items() if tier(en) != tier(zh)]
         assert not bad, bad
+
+
+def test_option_nodes_are_indexed_and_keep_their_icon(tmp_path):
+    # a class option of a node (Principal Infusion -> Entropy for a Witch) is a passive name of its own: the extractor
+    # indexes it, the page looks it up by that name, and its icon is the option's, not the base node's
+    import importlib.util
+    from pob_agent import report_html
+    from pob_agent.engine import POB_SRC
+    from pob_agent.icons import Icons
+    spec = importlib.util.spec_from_file_location("extract_zh_names", ROOT / "harness" / "tools" / "extract_zh_names.py")
+    ex = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ex)
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    (pages / "Notable.html").write_text('<a class="PassiveSkills" href="Entropy">測試</a>'
+                                        '<a class="PassiveSkills" href="Principal_Infusion">測試二</a>', encoding="utf-8")
+    out, _ = ex.extract(str(pages), str(POB_SRC))
+    assert out["passives"] == {"Entropy": "測試", "Principal Infusion": "測試二"}
+    ic = Icons(art=False)
+    assert ic.node_key(64046, "Entropy") != ic.node_key(64046) == ic.node_key(64046, "Principal Infusion")
+    assert ic.lookup_node(64046, "Entropy") is not None
+    p = report_html.Page(_guide_fixture(), None, {"gems": {}, "passives": out["passives"], "classes": {}})
+    assert '<span class="zh" lang="zh-Hant">測試</span> <span class="en" lang="en">Entropy</span>' \
+        in p.name("passives", "Entropy")
+    r = _guide_fixture()
+    r["next"]["passives"][0].update(id=64046, name="Entropy")
+    art = Icons(art=True)
+    page = report_html.render(r, art)
+    assert art.node(64046, "Entropy") in page
 
 
 def test_html_without_the_names_table_prints_english_names(tmp_path, monkeypatch):
@@ -503,13 +541,17 @@ end
 local tree = build.spec.tree
 for _, id in ipairs(req.ids) do
   local n = tree.nodes[id]
-  local files = { }
-  if n and n.icon then
+  local files, options, icons = { }, { }, { }
+  if n and n.icon then table.insert(icons, n.icon) end
+  for _, o in pairs(n and n.options or { }) do
+    if o.name and rawget(o, "icon") then options[o.name] = o.icon; table.insert(icons, o.icon) end
+  end
+  for _, icon in ipairs(icons) do
     for file, info in pairs(tree.ddsCoords or { }) do
-      if type(info[n.icon]) == "number" then files[file] = info[n.icon] end
+      if type(info[icon]) == "number" then files[icon .. "|" .. file] = info[icon] end
     end
   end
-  out.nodes[tostring(id)] = { icon = n and n.icon or "", files = files }
+  out.nodes[tostring(id)] = { icon = n and n.icon or "", options = options, files = files }
 end
 out.treeVersion = build.spec.treeVersion
 return out
@@ -526,6 +568,12 @@ def _names_ids(r):
                  | {n["id"] for n in nx.get("passives") or []} | {n["id"] for n in nx.get("ascendancy") or []
                                                                    if n.get("id") is not None})
     return names, ids
+
+
+def _node_names(r):
+    nx = r.get("next") or {}
+    return {n["id"]: n["name"] for n in ((r.get("tree") or {}).get("nodes") or []) + (nx.get("passives") or [])
+            + (nx.get("ascendancy") or []) if n.get("id") is not None}
 
 
 @pytest.fixture(scope="module")
@@ -553,12 +601,14 @@ def _lookup_matches_pob(build, r):
             named = row.get("named") or []
             assert key in ([e["icon"] for e in named if e["color"]] or [e["icon"] for e in named]), nm
         assert row["files"][f"{key}|{Path(hit[0]).name}"] == hit[1], nm
+    node_names = _node_names(r)
     for i in ids:
-        hit = ic.lookup_node(i)
+        nm = node_names.get(i)
+        hit, key = ic.lookup_node(i, nm), ic.node_key(i, nm)
         node = lua["nodes"][str(i)]
         assert hit is not None, i
-        assert ic._nodes.get(str(i)) == node["icon"], i
-        assert node["files"][Path(hit[0]).name] == hit[1], i
+        assert key == ((node.get("options") or {}).get(nm) or node["icon"]), i   # an option keeps its own icon
+        assert node["files"][f"{key}|{Path(hit[0]).name}"] == hit[1], i
     return names, ids
 
 

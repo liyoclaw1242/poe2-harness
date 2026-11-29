@@ -217,8 +217,11 @@ NOTES_ZH = {
     "source": "PoB 對匯入角色的計算，清圖速度除外。寶石與輔助的取得依區域等級的掉落表。<code>ele res</code> = 元素抗性（已達上限時以上限計）。",
 }
 
-# official zh-TW game terms used in L / NOTES_ZH, each checked verbatim on the named saved poe2db.tw/tw page
+# Terms in L / NOTES_ZH: an official zh-TW game term maps to the saved poe2db.tw/tw page it occurs on verbatim; OWN marks
+# the report's own descriptive terms (no client term of that wording was found on the saved pages).
+OWN = "own descriptive term"
 GLOSSARY = {
+    "單一目標": OWN, "召喚上限": OWN, "詛咒上限": OWN, "價值": OWN,
     "精魂": "Keystone", "能量護盾": "Keystone", "生命": "Keystone", "閃避": "Keystone", "天賦": "Keystone",
     "昇華": "Keystone", "珠寶": "Keystone", "傳奇": "Keystone", "需求": "Keystone", "傷害": "Keystone",
     "召喚物": "Keystone", "持續傷害": "Keystone", "物品": "Keystone", "魔力回復": "Keystone", "天賦樹": "Keystone",
@@ -341,8 +344,8 @@ class Page:
     def skill_ic(self, name, extra=""):
         return self.ic(self.icons.skill(name) if self.icons else None, extra)
 
-    def node_ic(self, node_id, asc=False, extra=""):
-        cls = self.icons.node(node_id) if self.icons and node_id is not None else None
+    def node_ic(self, node_id, asc=False, extra="", name=None):
+        cls = self.icons.node(node_id, name) if self.icons and node_id is not None else None
         return self.ic(cls, ("nd asc " if asc else "nd ") + extra)
 
     # ---- names: 中文 + English in one element
@@ -1013,11 +1016,11 @@ def render(r: dict, icons=None, names=None) -> str:
                 what = f'<span class="kind">{L["k_gemlvl"]}</span> <b>{esc(change[10:])}</b>'
             elif change.startswith("passive: "):
                 nm = change[9:]
-                icon = p.node_ic(node_ids.get(nm))
+                icon = p.node_ic(node_ids.get(nm), name=nm)
                 what = f'<span class="kind">{L["k_passive"]}</span> <b>{p.name("passives", nm)}</b>'
             elif change.startswith("ascendancy: "):
                 nm = change[12:]
-                icon = p.node_ic(asc_ids.get(nm), asc=True)
+                icon = p.node_ic(asc_ids.get(nm), asc=True, name=nm)
                 what = f'<span class="kind">{L["k_asc"]}</span> <b>{p.name("passives", nm)}</b>'
             elif change.startswith("Spirit: "):
                 icon = p.skill_ic(spirit0) if spirit0 else p.ic(None)
@@ -1163,7 +1166,7 @@ def render(r: dict, icons=None, names=None) -> str:
         if share:
             hi = max(n["share"] for n in share)
             left += '<ul class="sharelist card">' + "".join(
-                f'<li>{p.node_ic(n.get("id"))}<span class="lbl">{p.name("passives", n["name"])}<span class="bar">'
+                f'<li>{p.node_ic(n.get("id"), name=n["name"])}<span class="lbl">{p.name("passives", n["name"])}<span class="bar">'
                 f'<i style="width:{100 * n["share"] / hi:.0f}%"></i></span></span>'
                 f'<span class="num">{100 * n["share"]:.1f}%</span></li>' for n in share) + "</ul>"
         else:
@@ -1198,8 +1201,8 @@ def render(r: dict, icons=None, names=None) -> str:
             return None
         nm = strip_name(cell)
         if col == 0 and nm in asc_ids:
-            return f'<span class="nm">{p.node_ic(asc_ids[nm], asc=True)}{p.name("passives", cell)}</span>'
-        return f'<span class="nm">{p.node_ic(node_ids.get(nm))}{p.name("passives", cell)}</span>'
+            return f'<span class="nm">{p.node_ic(asc_ids[nm], asc=True, name=nm)}{p.name("passives", cell)}</span>'
+        return f'<span class="nm">{p.node_ic(node_ids.get(nm), name=nm)}{p.name("passives", cell)}</span>'
     head, lines = _section(rep, "Next passives")
     if head:
         m = re.fullmatch(r"Next passives \(notables within (\d+) points\)", head)

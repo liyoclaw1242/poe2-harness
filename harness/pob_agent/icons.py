@@ -247,7 +247,7 @@ class Icons:
 
     def _load_tree(self):
         if self._nodes is None:
-            self._nodes, self._tree_dds = {}, {}
+            self._nodes, self._tree_dds, self._options = {}, {}, {}
             ver = tree_version(self.src)
             p = self.src / "TreeData" / ver / "tree.json" if ver else None
             if p and p.exists():
@@ -257,6 +257,10 @@ class Icons:
                     return
                 self.tree_dir = p.parent
                 self._nodes = {k: n.get("icon") for k, n in (t.get("nodes") or {}).items() if isinstance(n, dict)}
+                # class-specific variants of a node keep their own icon: (node id, option name) -> icon
+                self._options = {(k, o["name"]): o.get("icon") for k, n in (t.get("nodes") or {}).items()
+                                 if isinstance(n, dict) and isinstance(n.get("options"), dict)
+                                 for o in n["options"].values() if isinstance(o, dict) and o.get("name")}
                 self._tree_dds = {f: {k: v for k, v in d.items() if isinstance(v, int)}
                                   for f, d in (t.get("ddsCoords") or {}).items() if _usable(f)}
 
@@ -293,10 +297,15 @@ class Icons:
                 return f"Data/Skills/{f}", self._assets[f][key]
         return None
 
-    def lookup_node(self, node_id):
-        """(sheet path relative to the PoB src, 1-based layer) for a passive node id, or None."""
+    def node_key(self, node_id, name=None):
+        """The icon path of a node; a class option of the node (e.g. a Witch's Raw Destruction on Raw Power) by name
+        uses the option's own icon."""
         self._load_tree()
-        key = self._nodes.get(str(node_id))
+        return self._options.get((str(node_id), name)) or self._nodes.get(str(node_id))
+
+    def lookup_node(self, node_id, name=None):
+        """(sheet path relative to the PoB src, 1-based layer) for a passive node id (and option name), or None."""
+        key = self.node_key(node_id, name)
         if not key:
             return None
         files = sorted(self._tree_dds, key=lambda f: (f not in TREE_SHEETS, TREE_SHEETS.index(f) if f in TREE_SHEETS
@@ -334,8 +343,8 @@ class Icons:
     def skill(self, name: str) -> str | None:
         return self._embed(self.lookup_skill(name), "s")
 
-    def node(self, node_id) -> str | None:
-        return self._embed(self.lookup_node(node_id), "t") if node_id is not None else None
+    def node(self, node_id, name=None) -> str | None:
+        return self._embed(self.lookup_node(node_id, name), "t") if node_id is not None else None
 
     def css(self) -> str:
         return "\n".join(f".{c}{{background-image:url({u})}}" for c, u in sorted(self._css.items()))
