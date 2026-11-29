@@ -1,12 +1,19 @@
-"""checkup --html: one self-contained HTML page from the check-up dict.
+"""checkup --html: one self-contained HTML page from the check-up dict, in Traditional Chinese.
 
 No number is computed here. The page reads the dict through the helpers the text report and the guide use
-(`_do_now_flags`, `_support_diff`, `_merged`, `fx`, `_base_name`, `_pick_detail`, `_guide_summary_line`, ...). The
-full-report tables whose rows `render_checkup` builds inline (Skills, Supports, Sustain, Spirit, Next passives, Next
-ascendancy, Gear affixes, Notes) are captured: `render_checkup` runs with stdout redirected and `cli._table` wrapped,
-so the page gets each heading, line and `(head, rows)` as data and only decorates known tokens (icons on skill and
-node names, multiplier colours, `[key]` note links). `render_checkup` itself is unchanged, so those tables cannot say
+(`_do_now_flags`, `_support_diff`, `_merged`, `fx`, `_guide_summary_line`, `_defences`, ...). The full-report tables
+whose rows `render_checkup` builds inline (Skills, Supports, Sustain, Spirit, Next passives, Next ascendancy, Gear
+affixes, Notes) are captured: `render_checkup` runs with stdout redirected and `cli._table` wrapped, so the page gets
+each heading, line and `(head, rows)` as data. `render_checkup` itself is unchanged, so those tables cannot say
 anything the text does not.
+
+Language: every fixed text comes from the label table `L` (game terms in it are the official zh-TW client terms listed
+in `GLOSSARY` with the poe2db page each was checked on). Names (skills, supports, Spirit skills, passive nodes,
+classes and ascendancies, gear bases) print as the official Chinese name from data/names_zh_tw.json (or the guide's
+base names) followed by the English name, in one element, so the page stays searchable in English; a name missing
+from the tables prints in English only. English phrases from the text report are rendered through Chinese templates
+(rules below) with the same numbers and names; a phrase no rule knows passes through in English. PoB configuration
+labels, unique names and affix texts stay English.
 
 The page has no script and no network reference (a Content-Security-Policy meta makes the browser enforce it), and
 no timestamp: the same dict gives the same bytes. Skill and passive icons are Grinding Gear Games' art decoded from
@@ -17,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import html
 import io
+import json
 import os
 import re
 import sys
@@ -24,8 +32,8 @@ import tempfile
 from pathlib import Path
 
 from . import cli
-from .cli import (NOISE, NOTES, REPORT, RESISTS, fmt, fx, _base_name, _do_now_flags, _gear_base, _guide_summary_line,
-                  _merged, _names, _pick_detail, _support_diff)
+from .cli import (DEF_LABELS, NOISE, NOTES, REPORT, RESISTS, fmt, fx, _do_now_flags, _gear_base, _guide_summary_line,
+                  _merged, _support_diff)
 
 SENTINEL = "\x00table {}\x00"
 GEM = {1: "str", 2: "dex", 3: "int"}
@@ -37,10 +45,215 @@ GLYPHS = (("Weapon 1", "weapon"), ("Weapon 2", "offhand"), ("Helmet", "helmet"),
 STACKED = (["check", "now", "verdict"],)
 MULT = re.compile(r"((?:&lt;|&gt;)?)(?<![\w.])x(\d+\.\d{2})(?!\d)")
 NOTE_REF = re.compile(r"\[(\w+)\]")
+NAMES_FILE = Path(__file__).with_name("data") / "names_zh_tw.json"
+X = r"[<>]?x\d+\.\d\d"          # a multiplier as fx() prints it
+
+# --- the label table: every fixed Chinese text on the page ---------------------------------------------------------
+# Game terms used here (精魂, 能量護盾, 抗性, ...) are in GLOSSARY with the poe2db zh-TW page they occur on verbatim.
+L = {
+    "eyebrow": "pob-agent · 角色健檢",
+    "title_guide": "遊玩指南 — 等級 {level}",
+    "title_report": "練功健檢 — 等級 {level}",
+    "chip_asc": "昇華 {name} · {used}/{max} 點",
+    "chip_gem": "寶石等級上限 <b>{n}</b>",
+    "chip_sup": "輔助寶石階級上限 <b>{n}</b>",
+    "chip_main": "主技能 {name}",
+    "toc_do": "立即可做", "toc_skills": "1 技能", "toc_passives": "2 天賦", "toc_gear": "3 裝備", "toc_jewels": "4 珠寶",
+    "toc_sustain": "續航", "toc_notes": "註解",
+    "h_do": "摘要 · 立即可做", "h_skills": "技能與輔助", "h_passives": "天賦", "h_gear": "裝備", "h_jewels": "珠寶",
+    "h_sustain": "續航與防禦", "h_notes": "註解",
+    "intro": "各列只在同一個量測內排序；不同量測之間不可比較 {refs}。每項增益都單獨量測 {alone}。",
+    "intro_star": "<code>*</code> {borrow}。",
+    "nothing": "沒有任何量測項目讓已檢查的技能提升超過 2%。",
+    "measure_value": "{skill} 價值",
+    "measure_clear": "{skill} 清圖速度",
+    "estimate": "估計",
+    "k_sup": "輔助：", "k_sup_add": "輔助：加入", "k_sup_remove": "輔助：移除", "k_gemlvl": "寶石等級",
+    "k_passive": "天賦：", "k_asc": "昇華：", "k_spirit": "精魂：",
+    "c_swap": "更換寶石", "c_pts": "{n} 點", "c_trial": "下一次昇華試煉，{n} 點", "c_gemlvl": "寶石等級 {n}",
+    "c_spirit": "{n} 精魂",
+    "w_borrow": "不借用輔助時 {x}",
+    "w_clear": "清圖速度 {x}（估計）",
+    "w_single": "單一目標 {x}",
+    "w_life": "生命 {d}", "w_es": "能量護盾 {d}",
+    "w_regen": "魔力回復 {r}",
+    "w_hand": "手動施放：{x}，詛咒持續期間不需精魂",
+    "w_replaces": "取代 {names}（詛咒上限）",
+    "w_elsewhere": "此輔助已插在另一組技能",
+    "w_needs": "需要 PoB 設定 {label}",
+    "w_at1": "PoB 設定 {label} 為 1 時",
+    "sep": "；", "comma": "，", "enum": "、",
+    "m_sustained": "可持續", "m_already": "魔力已偏低", "m_low": "{secs}魔力偏低", "m_nocost": "無魔力消耗",
+    "m_lifecost": "（生命消耗 {r}）",
+    "secs_within": "1 秒內", "secs_after": "{t} 秒後",
+    "f_mana_already": "魔力：{skill} 的魔力已偏低。",
+    "f_mana": "魔力：{skill} 連續施放{secs}魔力偏低。",
+    "f_res": "抗性未達上限：{list}。",
+    "f_unspent": "尚有未分配的天賦點：已分配 {a}，光靠等級可得 {b}。",
+    "f_gem_above": "{skill} 的寶石等級為 {l}，高於此角色等級的寶石等級上限 {m}（規劃器匯出？）。",
+    "f_sup_costs": "{sup} 降低 {skill} 的單一目標 DPS（{x}）。",
+    "f_dead": "無效輔助：{sup} 在 {skill} 上（{x}）。",
+    "f_spirit_over": "精魂超額保留 {n}。",
+    "f_spirit_free": "{n} 精魂未保留，且到此等級沒有精魂技能能提升主技能。",
+    "f_setting_asc": "PoB 設定 {label} {state}：{node} 在遊戲中每次使用都會達成；請在 PoB 勾選 — 未勾選時此處 {who} 的數值低了 {x}",
+    "f_setting": "PoB 設定 {label} {state}{by}：{who} 價值 {short}",
+    "f_setting_by": "（{names} 會用到）",
+    "f_setting_spirit": "；同樣會套用它的精魂技能：{list}",
+    "f_end": "。",
+    "f_more": "另有 +{n} 項 PoB 設定，見「續航與防禦」。",
+    "f_jewels": "{n} 個已分配的珠寶插槽沒有珠寶。",
+    "state_off": "未勾選", "state_empty": "空白",
+    "s_on": "{x}（開啟時）", "s_upto": "最高 {x}（{v} 時）", "s_per": "每 {unit} {pct}{cap}", "s_cap": "（上限 {n}）",
+    "s_when_on": "{label} 開啟時 {gain}", "s_when_list": "{label} = {v} 時{gain}", "s_of": "{label} {gain}{with}",
+    "s_with": "（需開啟 {labels}）", "s_upto_bare": "最高 {x}",
+    "spirit_unit": "{n} 精魂", "spirit_paren": "{name}（{n} 精魂）",
+    "dps_full": "PoB Full DPS（主技能 {name}）",
+    "h_flags": "警示", "flags_none": "警示：無。", "h_bases": "基底",
+    "b_armour": "{slot}：{top}（需求等級 {req}）的基礎防禦高於已裝備的 {eq}：{a} 對 {b}。",
+    "b_jewelry": "{slot}：{top} 的固定詞綴符合排名中的詞綴（{affix}）。",
+    "no_skill": "PoB 中還沒有任何插槽中的技能造成傷害。",
+    "lvl_item": "物品賦予，沒有寶石可升級", "lvl_gem": "寶石等級 {l}（上限 {m}）", "value": "價值",
+    "dt_now": "目前", "dt_upgrade": "寶石升級", "dt_boss": "頭目", "dt_both": "頭目與清圖", "dt_clear": "清圖",
+    "best_now": "目前的輔助已是找到的最佳組合",
+    "unscored": "未估計（清圖模型沒有此技能的數值）",
+    "own": "不借用輔助：{x}，使用 {names}",
+    "none": "無",
+    "h_all_skills": "所有技能", "h_spirit": "精魂",
+    "h_supports": "輔助（前 {n} 個技能）",
+    "spirit_line": "精魂：使用中 {used}；最佳精魂選項：{best}。",
+    "spirit_best": "{name}（{n} 精魂，最高 {x}）",
+    "spirit_none": "沒有能提升主技能的選項", "spirit_unchecked": "未檢查（--no-spirit）",
+    "h_core": "核心天賦", "h_largest": "佔主技能比例最高", "share": "佔主技能比例",
+    "h_idle": "已分配但對主技能無增益", "idle_count": "{n} 個天賦",
+    "idle_notables": "核心天賦", "idle_keystones": "關鍵天賦", "idle_sockets": "珠寶插槽", "idle_small": "其他",
+    "h_next": "下一步天賦（{n} 點內的核心天賦）",
+    "h_asc": "下一次昇華試煉（{name}，已用 {used}/{max} 點）",
+    "gear_cover": "中文基底名稱涵蓋所有可裝備物品類型（{x} 除外）；表中沒有的基底顯示英文。",
+    "gear_cover_all": "中文基底名稱涵蓋所有可裝備物品類型；表中沒有的基底顯示英文。",
+    "gear_dot": "裝備欄的詞綴依 PoB 交易排名（命中 DPS + EHP）；{skill} 在此的價值也計入持續傷害或召喚物部分，因此持續傷害詞綴可能被低估。",
+    "gear_order": "詞綴依由佳到次編號 {ref}。",
+    "affix_label": "交易詞綴（英文原文，供搜尋）",
+    "pick_up": "撿取", "keep": "保留", "other_bases": "同類型其他基底", "same_skill": "賦予相同技能",
+    "req": "需求等級 {n}", "implicit_match": "固定詞綴符合排名中的詞綴：{affix}", "equipped": "（已裝備）",
+    "no_implicit": "無固定詞綴", "no_defence": "無防禦",
+    "unique": "已裝備傳奇：{name}",
+    "empty": "空", "blocked": "被雙手主手武器佔用", "not_measured": "未量測（{e}）",
+    "no_affix": "沒有量測到能增加加權輸出的詞綴",
+    "gear_unchecked": "未檢查裝備。",
+    "j_unchecked": "未檢查珠寶插槽（--no-next）。", "j_none": "沒有空的珠寶插槽。",
+    "j_no_affix": "沒有珠寶詞綴能提升主技能的價值",
+    "j_measured": "在插槽放入此珠寶（平均數值）量測：主技能 {x}",
+    "slot_Weapon": "武器 {n}", "slot_Helmet": "頭盔", "slot_Body Armour": "胸甲", "slot_Gloves": "手套", "slot_Boots": "鞋子",
+    "slot_Amulet": "項鍊", "slot_Ring": "戒指 {n}", "slot_Belt": "腰帶",
+    "el_Fire": "火焰", "el_Cold": "冰冷", "el_Lightning": "閃電", "el_Chaos": "混沌",
+    "def_armour": "護甲", "def_evasion": "閃避", "def_energyShield": "能量護盾",
+    # captured tables
+    "col_skill": "技能", "col_gem lvl": "寶石等級", "col_value": "價值", "col_gem upgrade": "寶石升級",
+    "col_supports (what each adds)": "輔助（各自增益）", "col_for": "用途", "col_now": "目前",
+    "col_best set found": "找到的最佳組合", "col_clear speed": "清圖速度", "col_single-target": "單一目標",
+    "col_without borrowed": "不借用", "col_support": "輔助", "col_adds": "增益", "col_verdict": "判定",
+    "col_check": "項目", "col_Spirit skill": "精魂技能", "col_tier": "階級", "col_Spirit": "精魂",
+    "col_main skill": "主技能", "col_with a PoB setting": "搭配 PoB 設定", "col_best for": "最適合",
+    "col_notable": "核心天賦", "col_pts": "點數", "col_per pt": "每點", "col_life": "生命", "col_ES": "能量護盾",
+    "col_ele res": "元素抗性", "col_mana regen": "魔力回復", "col_mana cost": "魔力消耗", "col_mana": "魔力",
+    "col_slot": "欄位", "col_look for (best first)": "交易詞綴（由佳到次）",
+    "t_at_cap": "已達上限", "t_above_cap": "高於上限 {m}；以插槽中的等級計算",
+    "t_upgrade": "{l} → {v}（{x}）",
+    "t_both": "清圖 + 頭目", "t_boss": "頭目", "t_clear": "清圖",
+    "t_eq_now": "= 目前", "t_scored": "（以 {name} 計分）",
+    "t_pack": "{x}（清圖模型 {y}）",
+    "t_own": "{x}：{names}", "t_own_clear": "清圖速度 {x}", "t_own_clear_names": "清圖速度 {x}：{names}",
+    "t_own_with_clear": "{base}（清圖速度 {x}）",
+    "t_costs": "降低單一目標 DPS", "t_no_effect": "在 PoB 中對此技能沒有效果", "t_swap_best": "換掉（見最佳組合）",
+    "t_swap": "換掉", "t_no_better": "在階級 <= {n} 內找不到更好的輔助",
+    "t_mana_row": "魔力，{skill} 連續施放", "t_res_row": "抗性", "t_spirit_row": "精魂", "t_setting_row": "PoB 設定",
+    "t_points_row": "天賦點", "t_jewel_row": "珠寶插槽",
+    "t_cost_regen": "消耗 {a}，淨回復 {b}", "t_unreserved": "{n} 未保留",
+    "t_setting_now": "{label} {state}", "t_allocated": "已分配 {n}",
+    "t_jewel_now": "{n} 個已分配但沒有珠寶：{names}",
+    "t_below_by": "低於上限 {list}", "t_over": "超額保留", "t_unchecked": "未檢查（--no-spirit）",
+    "t_spirit_below": "下方的精魂技能能提升主技能 {ref}",
+    "t_spirit_settings": "沒有精魂技能直接提升；見下方 PoB 設定 {ref}",
+    "t_spirit_no": "到此等級沒有精魂技能能提升主技能 {ref}",
+    "t_setting_verdict": "{who} 價值 {short}{node}{also} {ref}",
+    "t_setting_node": "；{node} 每次使用都會達成", "t_setting_also": "；也由 {list} 套用",
+    "t_levels": "到等級 {l} 光靠等級可得 {n}；任務獎勵的天賦點另計",
+    "t_jewel_normal": "前期正常；在此放入任何珠寶都會增加屬性",
+    "t_main": "主技能", "t_tough": "生命 + 能量護盾", "t_res": "抗性",
+    "t_per_pt": "{pct}/點",
+    "t_unchanged": "不變", "t_cost_none": "無（目前 {r}）", "t_cost_now": "{a}（目前 {b}）",
+    "t_option": "（不含其選項計算）",
+    "l_minion": "假設有一個召喚物 {ref}。",
+    "l_alternatives": "一個技能只有一組插槽：頭目列與清圖列只能二選一{refs}。",
+    "l_sorted": "各組依各自的每點增益排序 {ref}。",
+    "l_asc_spent": "昇華點已全部分配。",
+    "l_asc_none": "接下來 {n} 點內沒有可分配的核心天賦。",
+    "l_next_none": "{n} 點內沒有核心天賦能提升主技能、生命、能量護盾或抗性。",
+    "l_no_main": "沒有主技能，因此沒有量測天賦。",
+    "l_no_node": "沒有量測到已分配的天賦。",
+    "l_nothing_check": "此報告沒有可檢查的項目。",
+    "l_no_damage": "PoB 中還沒有任何插槽中的技能造成傷害，因此沒有可比較的對象。",
+    "l_no_skill_check": "沒有可檢查的技能。",
+    "notes_summary": "如何解讀數字",
+    "foot_numbers": "所有數字都來自健檢、PoB 的基底資料或第 4 節量測的珠寶。此頁面不發出任何網路請求，也不執行任何腳本。",
+    "foot_icons": "技能與天賦圖示是 Grinding Gear Games 的美術，從你本機的 Path of Building 擷取，僅供個人使用；請勿散布此檔案（加上 --no-icons 可產生不含遊戲美術的版本）。裝備欄位圖示為原創線條圖。",
+    "foot_names": "繁體中文名稱：Grinding Gear Games 的遊戲內文字，經 poe2db 整理（CC BY-NC-SA 3.0）。",
+}
+
+# notes, same fields as cli.NOTES (and its optional suffixes)
+NOTES_ZH = {
+    "value": "價值 = 依練功排名計算的技能 PoB DPS：最佳命中部分 + 最佳持續傷害部分。「主技能 xN」與「<技能> 價值 xN」都是該技能價值的倍數。",
+    "alone": "每個 xN 都是對目前角色單獨量測；增益不可相加。下一步天賦的列包含從目前天賦樹出發的最短路徑；路徑重疊時各列不可相加，路徑上的屬性天賦視為未選擇。",
+    "clear": "清圖速度是練功排名的怪物群模型（一群 6 隻，每個投射物與穿透都會命中另一隻怪物）：是估計值，不是 PoB 的數字，也不能和單一目標 DPS 比較。",
+    "borrow": "<code>*</code> = 目前插在另一個技能上；未檢查同一顆輔助寶石能否同時用於兩個技能。「不借用」是不使用這類輔助時找到的最佳組合。",
+    "mana": "魔力只計算持續施放主技能：PoB 的每秒魔力消耗對比淨回復；魔力偏低 = 最大魔力的 {low}。不計其他技能、藥劑、偷取與 mana on kill。PoB 的每秒消耗是消耗 x 施放速度，會高估施放後不管的持續傷害技能。",
+    "mana_fast": "消耗這麼快代表此 build 依賴偷取、mana on hit 或藥劑。",
+    "asc": "昇華核心天賦維持的條件假設為開啟，與 checkpoints 相同。需要魔力的核心天賦在魔力偏低後會失去該效果。",
+    "asc_cost": "魔力消耗的變化來自核心天賦本身的文字，依此 build 的設定由 PoB 套用（例如 \"if you have no Energy Shield\" 的消耗會計入，除非勾選了 PoB 的 \"Do you always have Energy Shield?\" 選項）。",
+    "gear": "依 PoB 的交易產生器排序：每個詞綴取該欄位的中間數值，依對空白物品（移除目前物品）的 {dps} + 半權重 EHP 增益排名；一次一個詞綴，不可相加；中間數值涵蓋所有階級，不受等級限制；只列出能出現在該欄位基底上的詞綴；精魂、召喚物與 ally 詞綴不計分。這是撿取指南，不是價格查詢；trade-query 可產生搜尋連結。",
+    "gear_def": "「僅防禦」：此 build 在 PoB 中沒有 DPS，該欄位只依 EHP 排序。",
+    "spirit": "防禦增益（例如 {arctic}）與召喚物自身傷害不計分。透過 PoB 設定選項生效的精魂技能或 build 設定，以該選項開啟、其餘照匯出的 build 量測：勾選項為開啟，清單取最佳值，數量取 1 並以每單位回報（可相加）；未模擬實際維持的層數。{blasphemy} 一次只量測一個詛咒（每個插入的詛咒保留精魂，依其輔助調整；顯示的消耗是 PoB 的數字），並在剩餘精魂內貪婪挑選最多 2 個輔助；只增加範圍或持續時間的輔助視為沒有增益。PoB 設定一律以單獨的組合量測，不含其輔助。",
+    "minion": "雖然你使用 {skills}，PoB 沒有計入你身邊的召喚物（它只計入有召喚上限的召喚技能，例如權杖的 {skeletal} 不算）；此健檢假設有一個，因此吸取召喚物的輔助（如 {pact}）會依遊戲內效果計算。",
+    "source": "PoB 對匯入角色的計算，清圖速度除外。寶石與輔助的取得依區域等級的掉落表。<code>ele res</code> = 元素抗性（已達上限時以上限計）。",
+}
+
+# official zh-TW game terms used in L / NOTES_ZH, each checked verbatim on the named saved poe2db.tw/tw page
+GLOSSARY = {
+    "精魂": "Keystone", "能量護盾": "Keystone", "生命": "Keystone", "閃避": "Keystone", "天賦": "Keystone",
+    "昇華": "Keystone", "珠寶": "Keystone", "傳奇": "Keystone", "需求": "Keystone", "傷害": "Keystone",
+    "召喚物": "Keystone", "持續傷害": "Keystone", "物品": "Keystone", "魔力回復": "Keystone", "天賦樹": "Keystone",
+    "關鍵天賦": "Keystone", "雙手": "Keystone", "項鍊": "Keystone",
+    "抗性": "Notable", "元素抗性": "Notable", "核心天賦": "Notable", "頭盔": "Notable", "胸甲": "Notable",
+    "手套": "Notable", "鞋子": "Notable", "施放速度": "Notable", "投射物": "Notable", "層數": "Notable",
+    "魔力": "Ascendancy_class", "護甲": "Ascendancy_class", "火焰": "Ascendancy_class", "閃電": "Ascendancy_class",
+    "混沌": "Ascendancy_class", "天賦點": "Ascendancy_class", "昇華點": "Ascendancy_class",
+    "昇華試煉": "Ascendancy_class", "輔助寶石": "Ascendancy_class", "技能寶石": "Ascendancy_class",
+    "詞綴": "Ascendancy_class", "戒指": "Ascendancy_class", "武器": "Ascendancy_class", "主手": "Ascendancy_class",
+    "基底": "Ascendancy_class", "固定詞綴": "Ascendancy_class", "頭目": "Ascendancy_class",
+    "冰冷": "Skill_Gems", "寶石": "Skill_Gems", "等級": "Skill_Gems", "詛咒": "Skill_Gems",
+    "階級": "Spirit_Gems", "輔助": "Notable", "偷取": "Keystone", "藥劑": "Keystone", "穿透": "Notable",
+    "怪物": "Ascendancy_class", "區域等級": "Ascendancy_class", "掉落": "Ascendancy_class", "施放": "Ascendancy_class",
+    "命中": "Keystone", "持續時間": "Keystone", "吸取": "Skill_Gems", "最大魔力": "Keystone", "魔力消耗": "Keystone",
+    "生命消耗": "Keystone", "屬性": "Skill_Gems", "任務": "Keystone", "範圍": "Support_Gems", "腰帶": "Charms", "珠寶插槽": "Jewels", "寶石等級": "Amulets",
+}
 
 
 def esc(s) -> str:
     return html.escape(str(s), quote=True)
+
+
+def load_names() -> dict:
+    """{"gems": {en: zh}, "passives": {...}, "classes": {...}}; empty when the table is absent or unreadable."""
+    try:
+        d = json.loads(NAMES_FILE.read_text(encoding="utf-8"))
+        return {k: dict(d.get(k) or {}) for k in ("gems", "passives", "classes")}
+    except (OSError, ValueError):
+        return {"gems": {}, "passives": {}, "classes": {}}
+
+
+def strip_name(en: str) -> str:
+    """The lookup key of a printed name: no borrowed-support star, no "(valued without its option)"."""
+    return en.replace(" (valued without its option)", "").rstrip("*")
 
 
 # --- capture of the text renderers ---------------------------------------------------------------------------------
@@ -96,16 +309,16 @@ def mult_span(m) -> str:
 
 
 class Page:
-    def __init__(self, r, icons):
+    def __init__(self, r, icons, names=None):
         self.r, self.icons = r, icons
+        self.names = names if names is not None else load_names()
         self.notes = set()          # keys printed in Notes (linked when cited)
 
     # ---- tokens
     def inline(self, text: str) -> str:
-        """Escape a text line and decorate: `code`, [note] links, multipliers."""
+        """Escape an English text and decorate: `code`, [note] links, multipliers."""
         out = esc(text)
         out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
-
         out = NOTE_REF.sub(lambda m: self.ref(m.group(1)) if m.group(1) in self.notes else m.group(0), out)
         return MULT.sub(lambda m: f'<span class="m {mult_class(m.group(2), m.group(1))}">{m.group(1)}×{m.group(2)}'
                                   '</span>', out)
@@ -114,6 +327,10 @@ class Page:
         """A [key] note reference, linked when the note is printed in Notes."""
         k = esc(key)
         return f'<a class="ref" href="#n-{k}">[{k}]</a>' if key in self.notes else f"[{k}]"
+
+    def refs(self, text):
+        """The [key] references found in an English text, as links."""
+        return " ".join(self.ref(k) for k in NOTE_REF.findall(text))
 
     def ic(self, cls, extra="", title=""):
         t = f' title="{esc(title)}"' if title else ""
@@ -128,29 +345,238 @@ class Page:
         cls = self.icons.node(node_id) if self.icons and node_id is not None else None
         return self.ic(cls, ("nd asc " if asc else "nd ") + extra)
 
-    def gem(self, name, cls="", inner=None):
-        color = self.icons.gem_color(name.rstrip("*")) if self.icons else None
+    # ---- names: 中文 + English in one element
+    def name(self, kind, en, zh=None):
+        """kind: gems, passives, classes or bases (zh given by the guide). The star of a borrowed support and
+        " (valued without its option)" stay outside the element."""
+        key = strip_name(en)
+        if kind != "bases":
+            zh = self.names.get(kind, {}).get(key)
+        inner = (f'<span class="zh" lang="zh-Hant">{esc(zh)}</span> ' if zh else "") + \
+            f'<span class="en" lang="en">{esc(key)}</span>'
+        tail = ""
+        if en.endswith("*"):
+            tail = '<span class="star">*</span>'
+        if "(valued without its option)" in en:
+            tail += L["t_option"]
+        return f'<span class="name" data-kind="{kind}">{inner}</span>{tail}'
+
+    def tr_l(self, key, **kw):
+        return L[key].format(**kw)
+
+    def gem(self, name, cls="", extra=""):
+        color = self.icons.gem_color(strip_name(name)) if self.icons else None
         c = " ".join(x for x in ("gem", GEM.get(color, ""), cls) if x)
-        return f'<span class="{c}">{esc(name) if inner is None else inner}</span>'
+        return f'<span class="{c}">{self.name("gems", name)}{extra}</span>'
 
     def gems(self, names, cls=""):
         return '<span class="plus"> + </span>'.join(self.gem(n, cls) for n in names)
 
+    def name_list(self, kind, text, sep=" + "):
+        """`A + B*` (or another separator) as names; "none" -> 無."""
+        if text in ("none", "—"):
+            return L["none"] if text == "none" else text
+        return esc(sep).join(self.name(kind, n) for n in text.split(sep))
+
     def support_change(self, text):
-        """`_support_diff` text as pills; the visible text stays the same string (-> drawn as an arrow)."""
+        """`_support_diff` text as pills (removed -> added)."""
         body = text[len("supports: "):]
         if body.startswith("remove "):
-            return f'<span class="kind">supports: remove</span> {self.gems(body[7:].split(" + "), "out")}'
+            return f'<span class="kind">{L["k_sup_remove"]}</span> {self.gems(body[7:].split(" + "), "out")}'
         if body.startswith("add "):
-            return f'<span class="kind">supports: add</span> {self.gems(body[4:].split(" + "), "in")}'
+            return f'<span class="kind">{L["k_sup_add"]}</span> {self.gems(body[4:].split(" + "), "in")}'
         out, _, add = body.partition(" -> ")
-        return (f'<span class="kind">supports:</span> {self.gems(out.split(" + "), "out")} '
+        return (f'<span class="kind">{L["k_sup"]}</span> {self.gems(out.split(" + "), "out")} '
                 f'<span class="arrow">→</span> {self.gems(add.split(" + "), "in")}')
+
+    def slot(self, slot):
+        """A gear slot name: Chinese label + the English slot (searchable)."""
+        m = re.fullmatch(r"(Weapon|Ring) (\d)", slot)
+        zh = L.get("slot_" + (m.group(1) if m else slot))
+        if not zh:
+            return esc(slot)
+        return f'{zh.format(n=m.group(2)) if m else zh} <span class="en" lang="en">{esc(slot)}</span>'
+
+    def element(self, e):
+        return L.get("el_" + e) or esc(e)
+
+    # ---- English phrases -> Chinese templates (anything unknown passes through in English)
+    def secs(self, text):
+        if text == "within 1 s":
+            return L["secs_within"]
+        m = re.fullmatch(r"after (\S+) s", text)
+        return L["secs_after"].format(t=esc(m.group(1))) if m else esc(text)
+
+    def mana(self, text):
+        """_mana_line text."""
+        m = re.fullmatch(r"no mana cost \(life cost (\S+)\)", text)
+        if m:
+            return f'<span class="state ok">{L["m_nocost"]}</span>{L["m_lifecost"].format(r=esc(m.group(1)))}'
+        if text == "no mana cost":
+            return f'<span class="state ok">{L["m_nocost"]}</span>'
+        if text == "sustained":
+            return f'<span class="state ok">{L["m_sustained"]}</span>'
+        if text == "already low":
+            return f'<span class="state warn">{L["m_already"]}</span>'
+        m = re.fullmatch(r"low ((?:within|after) .+ s)", text)
+        if m:
+            return f'<span class="state warn">{L["m_low"].format(secs=self.secs(m.group(1)))}</span>'
+        return self.inline(text)
+
+    def watch(self, text):
+        parts = []
+        for part in text.split("; "):
+            parts.append(self.watch_part(part))
+        return L["sep"].join(parts)
+
+    def watch_part(self, t):
+        m = re.fullmatch(rf"({X}) without the borrowed support", t)
+        if m:
+            return L["w_borrow"].format(x=self.inline(m.group(1)))
+        m = re.fullmatch(rf"clear speed ({X}) \(estimate\)", t)
+        if m:
+            return L["w_clear"].format(x=self.inline(m.group(1)))
+        m = re.fullmatch(rf"single-target ({X})", t)
+        if m:
+            return L["w_single"].format(x=self.inline(m.group(1)))
+        m = re.fullmatch(rf"cast by hand: ({X}) for no Spirit while the curse is up", t)
+        if m:
+            return L["w_hand"].format(x=self.inline(m.group(1)))
+        m = re.fullmatch(r"replaces (.+) \(curse limit\)", t)
+        if m:
+            return L["w_replaces"].format(names=self.name_list("gems", m.group(1), ", "))
+        if t == "a support already socketed in another group":
+            return L["w_elsewhere"]
+        m = re.fullmatch(r"needs PoB setting ('.*')", t)
+        if m:
+            return L["w_needs"].format(label=esc(m.group(1)))
+        m = re.fullmatch(r"at 1 of PoB setting ('.*')", t)
+        if m:
+            return L["w_at1"].format(label=esc(m.group(1)))
+        m = re.fullmatch(r"mana regen (\S+), (.+)", t)
+        if m:
+            return L["w_regen"].format(r=esc(m.group(1))) + L["comma"] + self.mana(m.group(2))
+        if re.fullmatch(r"(life|ES) \S+(, (life|ES) \S+)*", t):
+            out = []
+            for x in t.split(", "):
+                k, v = x.split(" ")
+                out.append(L["w_life" if k == "life" else "w_es"].format(d=esc(v)))
+            return L["comma"].join(out)
+        mm = re.fullmatch(r"(?:low |already low|sustained|no mana cost).*", t)
+        if mm:
+            return self.mana(t)
+        return self.inline(t)
+
+    def setting_short(self, t):
+        """_setting_short / _setting_gain text."""
+        m = re.fullmatch(rf"({X}) when on", t)
+        if m:
+            return L["s_on"].format(x=self.inline(m.group(1)))
+        m = re.fullmatch(rf"up to ({X}) at (.+)", t)
+        if m:
+            return L["s_upto"].format(x=self.inline(m.group(1)), v=esc(m.group(2)))
+        m = re.fullmatch(r"(\+\S+%) per (.+?)( \(max (\d+)\))?", t)
+        if m:
+            cap = L["s_cap"].format(n=esc(m.group(4))) if m.group(3) else ""
+            return L["s_per"].format(unit=esc(m.group(2)), pct=esc(m.group(1)), cap=cap)
+        return self.inline(t)
+
+    def setting_gain_when(self, t):
+        """`_setting_gain + _setting_when` (Spirit table)."""
+        m = re.fullmatch(rf"(?:up to )?({X}) when ('.*') is on", t)
+        if m:
+            return L["s_when_on"].format(label=esc(m.group(2)), gain=self.inline(m.group(1)))
+        m = re.fullmatch(rf"up to ({X}) when ('.*') = (.+)", t)
+        if m:
+            return L["s_when_list"].format(label=esc(m.group(2)), v=esc(m.group(3)),
+                                           gain=L["s_upto_bare"].format(x=self.inline(m.group(1))))
+        m = re.fullmatch(r"(\+\S+% per .+?(?: \(max \d+\))?) of ('.*?')(?: \(with (.+) on\))?", t)
+        if m:
+            w = L["s_with"].format(labels=esc(m.group(3))) if m.group(3) else ""
+            return L["s_of"].format(label=esc(m.group(2)), gain=self.setting_short(m.group(1)), **{"with": w})
+        return self.inline(t)
+
+    def spirit_list(self, t):
+        """`A (30 Spirit), B (20 Spirit)`."""
+        out = []
+        for part in t.split(", "):
+            m = re.fullmatch(r"(.+) \((\d+) Spirit\)", part)
+            out.append(L["spirit_paren"].format(name=self.name("gems", m.group(1)), n=m.group(2)) if m
+                       else self.inline(part))
+        return L["enum"].join(out)
+
+    def flag(self, f):
+        m = re.fullmatch(r"Mana: (.+) is already at low mana\.", f)
+        if m:
+            return L["f_mana_already"].format(skill=self.name("gems", m.group(1)))
+        m = re.fullmatch(r"Mana: (.+) reaches low mana ((?:within|after) .+ s) of nonstop casting\.", f)
+        if m:
+            return L["f_mana"].format(skill=self.name("gems", m.group(1)), secs=self.secs(m.group(2)))
+        m = re.fullmatch(r"Resistances below cap: (.+)\.", f)
+        if m:
+            items = []
+            for x in m.group(1).split(", "):
+                e, _, v = x.partition(" ")
+                items.append(f"{self.element(e)} {esc(v)}")
+            return L["f_res"].format(list=L["enum"].join(items))
+        m = re.fullmatch(r"Unspent passive points: (\d+) allocated, levels alone give (\d+)\.", f)
+        if m:
+            return L["f_unspent"].format(a=m.group(1), b=m.group(2))
+        m = re.fullmatch(r"(.+) is gem level (\d+), above the level-(\d+) cap for this character level "
+                         r"\(a planner export\?\)\.", f)
+        if m:
+            return L["f_gem_above"].format(skill=self.name("gems", m.group(1)), l=m.group(2), m=m.group(3))
+        m = re.fullmatch(rf"(.+) costs (.+) single-target DPS \(({X})\)\.", f)
+        if m:
+            return L["f_sup_costs"].format(sup=self.name("gems", m.group(1)), skill=self.name("gems", m.group(2)),
+                                           x=self.inline(m.group(3)))
+        m = re.fullmatch(rf"Dead support: (.+) on (.+) \(({X})\)\.", f)
+        if m:
+            return L["f_dead"].format(sup=self.name("gems", m.group(1)), skill=self.name("gems", m.group(2)),
+                                      x=self.inline(m.group(3)))
+        m = re.fullmatch(r"Spirit over-reserved by (\d+)\.", f)
+        if m:
+            return L["f_spirit_over"].format(n=m.group(1))
+        m = re.fullmatch(r"(\d+) Spirit unreserved and no Spirit skill by this level raises the main skill\.", f)
+        if m:
+            return L["f_spirit_free"].format(n=m.group(1))
+        m = re.fullmatch(rf"PoB setting ('.*') is (off|empty): (.+) does it on every use in game; tick it in PoB — "
+                         rf"(.+) values here are ({X}) low while it is off(?:; Spirit skills that also apply it: (.+))?\.",
+                         f)
+        if m:
+            text = L["f_setting_asc"].format(label=esc(m.group(1)), state=L["state_" + m.group(2)],
+                                             node=self.name("passives", m.group(3)), who=self.who(m.group(4)),
+                                             x=self.inline(m.group(5)))
+            if m.group(6):
+                text += L["f_setting_spirit"].format(list=self.spirit_list(m.group(6)))
+            return text + L["f_end"]
+        m = re.fullmatch(r"PoB setting ('.*') is (off|empty)(?: though (.+) uses it)?: (.+?) value (.+?)"
+                         r"(?:; Spirit skills that also apply it: (.+))?\.", f)
+        if m:
+            by = L["f_setting_by"].format(names=self.name_list("gems", m.group(3), ", ")) if m.group(3) else ""
+            text = L["f_setting"].format(label=esc(m.group(1)), state=L["state_" + m.group(2)], by=by,
+                                         who=self.who(m.group(4)), short=self.setting_short(m.group(5)))
+            if m.group(6):
+                text += L["f_setting_spirit"].format(list=self.spirit_list(m.group(6)))
+            return text + L["f_end"]
+        m = re.fullmatch(r"\+(\d+) more PoB settings in Sustain and defences\.", f)
+        if m:
+            return L["f_more"].format(n=m.group(1))
+        m = re.fullmatch(r"(\d+) allocated jewel sockets? (?:has|have) no jewel\.", f)
+        if m:
+            return L["f_jewels"].format(n=m.group(1))
+        return self.inline(f)
+
+    def who(self, t):
+        if t in ("the main skill", "the build's"):
+            return L["t_main"]
+        return self.name("gems", t)
 
     # ---- captured tables
     def table(self, head, rows, deco=None, rowspan=()):
-        """A captured table. deco(col, cell, row) may return HTML for a cell; else the cell is inline-decorated."""
-        th = "".join(("<th class=\"r\">" if h in NUMERIC_COLS else "<th>") + esc(h) + "</th>" for h in head)
+        """A captured table. deco(col, cell, row) may return HTML for a cell; else the cell goes through `cell`."""
+        th = "".join(("<th class=\"r\">" if h in NUMERIC_COLS else "<th>") + (L.get("col_" + h) or esc(h)) + "</th>"
+                     for h in head)
         body, spans = [], {}
         for ci in rowspan:
             i = 0
@@ -171,7 +597,7 @@ class Page:
                     continue
                 inner = deco(ci, cell, row) if deco else None
                 if inner is None:
-                    inner = self.cell(head[ci] if ci < len(head) else "", cell)
+                    inner = self.cell(head[ci] if ci < len(head) else "", cell, row)
                 cls = ["r"] if ci < len(head) and head[ci] in NUMERIC_COLS else []
                 if cell == "—":
                     cls.append("muted")
@@ -182,23 +608,23 @@ class Page:
         return (f'<div class="scroll"><table{stack}><thead><tr>{th}</tr></thead><tbody>' + "".join(body)
                 + "</tbody></table></div>")
 
-    def cell(self, col, cell):
+    def cell(self, col, cell, row=()):
+        if cell == "—":
+            return cell
         if re.fullmatch(r"[+-]\d+(\.\d+)?(/s)?", cell):
             return f'<span class="num {"pos" if cell[0] == "+" else "neg"}">{esc(cell)}</span>'
-        if col == "mana" or col == "verdict":
-            return self.state(cell)
         if re.fullmatch(r"-?\d+(\.\d+)?[kM%]?", cell):
             return f'<span class="num">{esc(cell)}</span>'
-        return self.inline(cell)
+        fn = CELL_RULES.get(col)
+        return fn(self, cell, row) if fn else self.phrase(cell)
 
-    def state(self, text):
-        warn = re.match(r"(low |already low|below cap|over-reserved)", text)
-        ok = re.match(r"(sustained|at cap\b|no mana cost)", text)
-        if warn or ok:
-            head = (warn or ok).group(0)
-            return (f'<span class="state {"warn" if warn else "ok"}">{esc(head)}</span>'
-                    + self.inline(text[len(head):]))
-        return self.inline(text)
+    def phrase(self, t):
+        """A phrase of a captured cell or line through the generic rules; English when no rule matches."""
+        for rx, fn in PHRASE_RULES:
+            m = re.fullmatch(rx, t)
+            if m:
+                return fn(self, m)
+        return self.inline(t)
 
     def lines(self, lines, tables, deco=None, rowspan=None):
         """Captured lines -> paragraphs, bullet lists and tables."""
@@ -215,12 +641,254 @@ class Page:
                 head, rows = tables[ti]
                 out.append(self.table(head, rows, deco, (rowspan or {}).get(head[0], ())))
             elif line.startswith("- "):
-                items.append(self.inline(line[2:]))
+                items.append(self.phrase(line[2:]))
             elif line.strip():
                 flush()
-                out.append(f'<p class="small">{self.inline(line)}</p>')
+                out.append(f'<p class="small">{self.phrase(line)}</p>')
         flush()
         return "".join(out)
+
+
+# ---- cell rules by column, and phrase rules for lines and other cells
+
+def _c_upgrade(p, cell, row):
+    if cell == "at cap":
+        return L["t_at_cap"]
+    if cell == "item-granted, no gem to level":
+        return L["lvl_item"]
+    m = re.fullmatch(r"above cap (\d+); valued at the socketed level", cell)
+    if m:
+        return L["t_above_cap"].format(m=m.group(1))
+    out = []
+    for part in cell.split(", "):
+        m = re.fullmatch(rf"(\d+) -> (\S+) \(({X})\)", part)
+        out.append(L["t_upgrade"].format(l=m.group(1), v=f'<span class="num">{esc(m.group(2))}</span>',
+                                         x=p.inline(m.group(3))) if m else p.inline(part))
+    return ", ".join(out)
+
+
+def _c_supports_each(p, cell, row):
+    if cell == "none":
+        return L["none"]
+    out = []
+    for part in re.findall(rf"(.+?) ({X})(?:, |$)", cell):
+        out.append(p.gem(part[0], "dead" if part[1] in ("x1.00",) else "", " " + p.inline(part[1])))
+    return "".join(out) if out else p.inline(cell)
+
+
+def _c_for(p, cell, row):
+    return {"clearing + bosses": L["t_both"], "bosses": L["t_boss"], "clearing": L["t_clear"]}.get(cell) or esc(cell)
+
+
+def _c_now(p, cell, row):
+    if row and row[0].startswith("Mana, "):
+        m = re.fullmatch(r"cost (\S+), net regen (\S+)", cell)
+        if m:
+            return L["t_cost_regen"].format(a=esc(m.group(1)), b=esc(m.group(2)))
+        return p.mana(cell)
+    if row and row[0] == "Spirit":
+        m = re.fullmatch(r"(\d+) unreserved", cell)
+        return L["t_unreserved"].format(n=m.group(1)) if m else p.inline(cell)
+    if row and row[0] == "PoB setting":
+        m = re.fullmatch(r"('.*') (off|empty)", cell)
+        return L["t_setting_now"].format(label=esc(m.group(1)), state=L["state_" + m.group(2)]) if m else p.inline(cell)
+    if row and row[0] == "Passive points":
+        m = re.fullmatch(r"(\d+) allocated", cell)
+        return L["t_allocated"].format(n=m.group(1)) if m else p.inline(cell)
+    if row and row[0] == "Jewel sockets":
+        m = re.fullmatch(r"(\d+) allocated without a jewel: (.+)", cell)
+        return L["t_jewel_now"].format(n=m.group(1), names=p.name_list("passives", m.group(2), ", ")) if m \
+            else p.inline(cell)
+    return p.name_list("gems", cell) if row and len(row) == 7 else p.phrase(cell)
+
+
+def _c_best(p, cell, row):
+    if cell.startswith("not estimated"):
+        return L["unscored"]
+    m = re.fullmatch(r"(= now|.+?)(?: \(scored as (.+)\))?", cell)
+    head = L["t_eq_now"] if m.group(1) == "= now" else p.name_list("gems", m.group(1))
+    return head + (L["t_scored"].format(name=p.name_list("gems", m.group(2))) if m.group(2) else "")
+
+
+def _c_single(p, cell, row):
+    m = re.fullmatch(rf"({X}) \(pack model ({X})\)", cell)
+    return L["t_pack"].format(x=p.inline(m.group(1)), y=p.inline(m.group(2))) if m else p.inline(cell)
+
+
+def _c_without(p, cell, row):
+    out = []
+    for part in cell.split("; "):
+        m = re.fullmatch(rf"({X}): (.+?)(?: \(clear speed ({X})\))?", part)
+        if m:
+            t = L["t_own"].format(x=p.inline(m.group(1)), names=p.name_list("gems", m.group(2)))
+            if m.group(3):
+                t = L["t_own_with_clear"].format(base=t, x=p.inline(m.group(3)))
+            out.append(t)
+            continue
+        m = re.fullmatch(rf"clear speed ({X})(?:: (.+))?", part)
+        if m:
+            out.append(L["t_own_clear_names"].format(x=p.inline(m.group(1)), names=p.name_list("gems", m.group(2)))
+                       if m.group(2) else L["t_own_clear"].format(x=p.inline(m.group(1))))
+            continue
+        out.append(p.inline(part))
+    return L["sep"].join(out)
+
+
+def _c_verdict(p, cell, row):
+    head = row[0] if row else ""
+    if head.startswith("Mana, "):
+        refs = p.refs(cell)
+        return p.mana(NOTE_REF.sub("", cell).strip()) + (" " + refs if refs else "")
+    if head == "Resistances":
+        if cell == "at cap":
+            return f'<span class="state ok">{L["t_at_cap"]}</span>'
+        m = re.fullmatch(r"below cap by (.+)", cell)
+        if m:
+            items = []
+            for x in m.group(1).split(", "):
+                e, _, v = x.rpartition(" ")
+                items.append(f"{p.element(e)} {esc(v)}" if e else esc(v))
+            return f'<span class="state warn">{L["t_below_by"].format(list=", ".join(items))}</span>'
+    if head == "Spirit":
+        ref = p.refs(cell)
+        for en, key in (("over-reserved", "t_over"), ("not checked (--no-spirit)", "t_unchecked")):
+            if cell == en:
+                return f'<span class="state warn">{L[key]}</span>'
+        for en, key in (("Spirit skills below raise the main skill", "t_spirit_below"),
+                        ("no Spirit skill raises it directly; see PoB settings below", "t_spirit_settings"),
+                        ("no Spirit skill by this level raises the main skill", "t_spirit_no")):
+            if cell.startswith(en):
+                return L[key].format(ref=ref)
+    if head == "PoB setting":
+        m = re.fullmatch(r"(.+?) value (.+?)(; (.+) does it on every use)?(; also applied by (.+))? (\[spirit\])", cell)
+        if m:
+            return L["t_setting_verdict"].format(
+                who=p.who(m.group(1)), short=p.setting_short(m.group(2)),
+                node=L["t_setting_node"].format(node=p.name("passives", m.group(4))) if m.group(3) else "",
+                also=L["t_setting_also"].format(list=p.spirit_list(m.group(6))) if m.group(5) else "",
+                ref=p.ref("spirit"))
+    if head == "Passive points":
+        m = re.fullmatch(r"levels alone give (\d+) by level (\d+); quest points come on top", cell)
+        if m:
+            return L["t_levels"].format(n=m.group(1), l=m.group(2))
+    if head == "Jewel sockets" and cell == "normal early on; any jewel there adds stats":
+        return L["t_jewel_normal"]
+    # dead-support table
+    parts = cell.split("; ")
+    known = {"costs single-target DPS": L["t_costs"], "no effect on this skill in PoB": L["t_no_effect"],
+             "swap it (see best set)": L["t_swap_best"], "swap it": L["t_swap"]}
+    out = []
+    for x in parts:
+        m = re.fullmatch(r"no better support found at tier <= (\d+)", x)
+        out.append(known.get(x) or (L["t_no_better"].format(n=m.group(1)) if m else p.inline(x)))
+    return L["sep"].join(out)
+
+
+def _c_check(p, cell, row):
+    m = re.fullmatch(r"Mana, (.+) nonstop", cell)
+    if m:
+        return L["t_mana_row"].format(skill=p.name("gems", m.group(1)))
+    return {"Resistances": L["t_res_row"], "Spirit": L["t_spirit_row"], "PoB setting": L["t_setting_row"],
+            "Passive points": L["t_points_row"], "Jewel sockets": L["t_jewel_row"]}.get(cell) or esc(cell)
+
+
+def _c_best_for(p, cell, row):
+    m = {"main skill": L["t_main"], "life + ES": L["t_tough"], "resistances": L["t_res"]}
+    return '<span class="tag">' + L["enum"].join(m.get(x) or esc(x) for x in cell.split(", ")) + "</span>"
+
+
+def _c_per_pt(p, cell, row):
+    m = re.fullmatch(r"(\+\S+%)/pt", cell)
+    return L["t_per_pt"].format(pct=esc(m.group(1))) if m else p.inline(cell)
+
+
+def _c_mana_cost(p, cell, row):
+    if cell == "unchanged":
+        return L["t_unchanged"]
+    m = re.fullmatch(r"none \(now (\S+)\)", cell)
+    if m:
+        return L["t_cost_none"].format(r=esc(m.group(1)))
+    m = re.fullmatch(r"(\S+) \(now (\S+)\)", cell)
+    return L["t_cost_now"].format(a=esc(m.group(1)), b=esc(m.group(2))) if m else p.inline(cell)
+
+
+def _c_with_setting(p, cell, row):
+    return L["sep"].join(p.setting_gain_when(x) for x in cell.split("; "))
+
+
+def _c_main_skill(p, cell, row):
+    return p.inline(cell)
+
+
+CELL_RULES = {
+    "gem upgrade": _c_upgrade, "supports (what each adds)": _c_supports_each, "for": _c_for, "now": _c_now,
+    "best set found": _c_best, "support": lambda p, c, r: p.gem(c),
+    "Spirit skill": lambda p, c, r: p.name("gems", c), "notable": lambda p, c, r: p.name("passives", c), "single-target": _c_single, "without borrowed": _c_without, "verdict": _c_verdict,
+    "check": _c_check, "best for": _c_best_for, "per pt": _c_per_pt, "mana cost": _c_mana_cost,
+    "mana": lambda p, c, r: p.mana(c), "with a PoB setting": _c_with_setting, "main skill": _c_main_skill,
+    "clear speed": _c_main_skill,
+}
+
+
+def _alternatives(p, m):
+    return L["l_alternatives"].format(refs=(" " + p.refs(m.group(0))) if p.refs(m.group(0)) else "")
+
+
+PHRASE_RULES = [
+    (r"One minion assumed \[minion\]\.", lambda p, m: L["l_minion"].format(ref=p.ref("minion"))),
+    (r"One skill has one set of sockets: its bosses row and its clearing row are alternatives(?: \[\w+\])*\.",
+     _alternatives),
+    (r"Each group is sorted by its own gain per point \[alone\]\.", lambda p, m: L["l_sorted"].format(ref=p.ref("alone"))),
+    (r"All ascendancy points are spent\.", lambda p, m: L["l_asc_spent"]),
+    (r"No unallocated notable is reachable with the next (\d+) point\(s\)\.",
+     lambda p, m: L["l_asc_none"].format(n=m.group(1))),
+    (r"No notable within (\d+) points adds to the main skill or to life, energy shield or resistances\.",
+     lambda p, m: L["l_next_none"].format(n=m.group(1))),
+    (r"No main skill, so no passive is measured\.", lambda p, m: L["l_no_main"]),
+    (r"No allocated node is measured\.", lambda p, m: L["l_no_node"]),
+    (r"Nothing to check in this report\.", lambda p, m: L["l_nothing_check"]),
+    (r"No socketed skill deals damage in PoB yet, so there is nothing to compare\.", lambda p, m: L["l_no_damage"]),
+    (r"No skill to check\.", lambda p, m: L["l_no_skill_check"]),
+    (r"(\[\w+\] ?)+", lambda p, m: p.refs(m.group(0))),
+]
+
+
+def _note(p, key, text):
+    """A captured note line through NOTES_ZH: the English note's fields (and optional suffixes) are re-used."""
+    suffix = {"mana": "mana_fast", "asc": "asc_cost", "gear": "gear_def"}.get(key)
+    base = NOTES.get(key)
+    zh = NOTES_ZH.get(key)
+    if not base or not zh:
+        return p.inline(text)
+    rx = re.escape(base)
+    for f in re.findall(r"\{(\w+)\}", base):
+        rx = rx.replace(re.escape("{" + f + "}"), f"(?P<{f}>.+?)")
+    if suffix:
+        rx += f"(?P<_suffix>{re.escape(NOTES[suffix])})?"
+    m = re.fullmatch(rx, text)
+    if not m:
+        return p.inline(text)
+    fields = {k: v for k, v in m.groupdict().items() if k != "_suffix"}
+    if "dps" in fields:
+        fields["dps"] = _dps_basis(p, fields["dps"])
+    if "skills" in fields:
+        fields["skills"] = p.name_list("gems", fields["skills"], ", ")
+    if "low" in fields:
+        fields["low"] = esc(fields["low"])
+    # game names inside a note: official names from the gem table (English when missing)
+    fields.update(arctic=p.name("gems", "Arctic Armour"), blasphemy=p.name("gems", "Blasphemy"),
+                  skeletal=p.name("gems", "Skeletal Warrior"), pact=p.name("gems", "Minion Pact"))
+    return zh.format(**fields) + (NOTES_ZH[suffix] if m.groupdict().get("_suffix") else "")
+
+
+def _dps_basis(p, t):
+    m = re.fullmatch(r"PoB's Full DPS \(main skill (.+)\)", t)
+    if m:
+        return L["dps_full"].format(name=p.name("gems", m.group(1)))
+    m = re.fullmatch(r"(.+) DPS", t)
+    if m and m.group(1) != "PoB's Full":
+        return p.name("gems", m.group(1)) + " DPS"
+    return esc(t)
 
 
 # --- the page ------------------------------------------------------------------------------------------------------
@@ -239,13 +907,30 @@ def _glyph(slot):
     return "body"
 
 
-def render(r: dict, icons=None) -> str:
-    """The whole page as a string. icons: an icons.Icons (art or not) or None for placeholders and plain pills."""
-    p = Page(r, icons)
+def _defences(p, b):
+    d = b.get("defences") or {}
+    parts = [f"{d[k]:g} {L.get('def_' + k) or esc(label)}" for k, label in DEF_LABELS if d.get(k)]
+    return " + ".join(parts) or L["no_defence"]
+
+
+def _pick_detail(p, g, pk):
+    """cli._pick_detail in Chinese (implicit and affix texts stay English)."""
+    req = L["req"].format(n=pk["reqLevel"])
+    if g.get("rule") == "armour":
+        return f"{req}{L['comma']}{_defences(p, pk)}"
+    if g.get("rule") == "jewelry":
+        return (f"{req}{L['comma']}{L['implicit_match'].format(affix=esc(pk['affix']))}"
+                + (L["equipped"] if pk.get("equipped") else ""))
+    return f"{req}{L['comma']}" + (esc("; ".join(pk.get("implicits") or [])) or L["no_implicit"])
+
+
+def render(r: dict, icons=None, names=None) -> str:
+    """The whole page as a string. icons: an icons.Icons (art or not) or None for placeholders and plain pills.
+    names: the zh name tables (default: data/names_zh_tw.json; {} -> English names only)."""
+    p = Page(r, icons, names)
     gd = r.get("guide")
     rep, tabs = capture(cli.render_checkup, r)
     p.notes = {m.group(1) for m in (re.match(r"- \[(\w+)\] ", x) for x in _section(rep, "Notes")[1]) if m}
-    gsec, gtabs = capture(cli.render_guide, r) if gd is not None else ([], [])
     main, nx = r["main"], r.get("next")
     node_ids = {}
     for n in ((nx or {}).get("passives") or []) + ((r.get("tree") or {}).get("nodes") or []):
@@ -254,50 +939,60 @@ def render(r: dict, icons=None) -> str:
     asc_ids = {n["name"]: n.get("id") for n in (nx or {}).get("ascendancy") or []}
     skill_names = {g["skill"] for g in r.get("groups") or []} | {g["skill"] for g in main}
     spirit_names = {o["name"] for o in r.get("spirit_options") or []}
+    big = lambda m: bool(m and m > 1 + REPORT)
 
     def name_cell(ci, cell, row, col=0):
         if ci != col:
             return None
         if cell in skill_names or cell in spirit_names:
-            return f'<span class="nm">{p.skill_ic(cell)}{esc(cell)}</span>'
+            return f'<span class="nm">{p.skill_ic(cell)}{p.name("gems", cell)}</span>'
         return None
 
     body = []
     add = body.append
 
     # ---- header
-    title = f"{'Play guide' if gd is not None else 'Leveling check-up'} — level {r['level']}"
+    title = L["title_guide" if gd is not None else "title_report"].format(level=esc(r["level"]))
     chips = []
-    name = (nx or {}).get("ascendancyName")
-    if name and name != "None":
-        chips.append(f'<span class="chip">Ascendancy <b>{esc(name)}</b> · {esc(nx["ascUsed"])}/{esc(nx["ascMax"])} points</span>')
-    chips.append(f'<span class="chip">Uncut gems to <b>level {esc(r["gem_max"])}</b></span>')
-    chips.append(f'<span class="chip">Supports to <b>tier {esc(r["support_tier"])}</b></span>')
+    asc_name = (nx or {}).get("ascendancyName")
+    if asc_name and asc_name != "None":
+        chips.append('<span class="chip">' + L["chip_asc"].format(
+            name=f"<b>{p.name('classes', asc_name)}</b>", used=esc(nx["ascUsed"]), max=esc(nx["ascMax"])) + "</span>")
+    chips.append('<span class="chip">' + L["chip_gem"].format(n=esc(r["gem_max"])) + "</span>")
+    chips.append('<span class="chip">' + L["chip_sup"].format(n=esc(r["support_tier"])) + "</span>")
     if main:
-        chips.append(f'<span class="chip">Main skill <b>{esc(main[0]["skill"])}</b></span>')
-    add(f'<header class="top"><div class="eyebrow">pob-agent · check-up</div><h1>{esc(title)}</h1>'
+        chips.append('<span class="chip">' + L["chip_main"].format(name=f"<b>{p.name('gems', main[0]['skill'])}</b>")
+                     + "</span>")
+    add(f'<header class="top"><div class="eyebrow">{L["eyebrow"]}</div><h1>{title}</h1>'
         f'<div class="chips">{"".join(chips)}</div></header>')
-    toc = [("do", "Do now"), ("skills", "1 Skills"), ("passives", "2 Passives"), ("gear", "3 Gear")]
+    toc = [("do", "toc_do"), ("skills", "toc_skills"), ("passives", "toc_passives"), ("gear", "toc_gear")]
     if gd is not None:
-        toc.append(("jewels", "4 Jewels"))
-    toc += [("sustain", "Sustain"), ("notes", "Notes")]
-    add('<nav class="toc" aria-label="Sections">' + "".join(f'<a href="#{a}">{t}</a>' for a, t in toc) + "</nav>")
+        toc.append(("jewels", "toc_jewels"))
+    toc += [("sustain", "toc_sustain"), ("notes", "toc_notes")]
+    add('<nav class="toc" aria-label="Sections">' + "".join(f'<a href="#{a}">{L[t]}</a>' for a, t in toc) + "</nav>")
 
     # ---- 5. summary first
     s = _do_now_flags(r)
-    add('<section class="sec" id="do"><h2><span class="n">5</span>Summary · Do now</h2>')
+    add(f'<section class="sec" id="do"><h2><span class="n">5</span>{L["h_do"]}</h2>')
     _, do_lines = _section(rep, "Do now")
-    intro = []
     for line in do_lines:
         if line.startswith("Flags"):
             break
-        if line.strip() and _table_index(line) is None:
-            intro.append(line)
-    add("".join(f'<p class="muted small">{p.inline(x)}</p>' for x in intro))
+        if line.startswith("Rows are ranked"):
+            refs = [k for k in NOTE_REF.findall(line)]
+            txt = L["intro"].format(refs=" ".join(p.ref(k) for k in refs if k in ("value", "clear")),
+                                    alone=p.ref("alone"))
+            if "borrow" in refs:
+                txt += " " + L["intro_star"].format(borrow=p.ref("borrow"))
+            add(f'<p class="muted small">{txt}</p>')
+        elif line.startswith("Nothing measured adds more than 2%"):
+            add(f'<p class="muted small">{L["nothing"]}</p>')
+        elif line.strip() and _table_index(line) is None:
+            add(f'<p class="muted small">{p.inline(line)}</p>')
     measure_skill = {}
     for g in main:
-        measure_skill[f"{g['skill']} value"] = g["skill"]
-        measure_skill[f"{g['skill']} clear speed (estimate)"] = g["skill"]
+        measure_skill[f"{g['skill']} value"] = (g["skill"], False)
+        measure_skill[f"{g['skill']} clear speed (estimate)"] = (g["skill"], True)
     groups = []
     for row in s["do_rows"]:
         if not groups or groups[-1][0] != row[0]:
@@ -305,9 +1000,9 @@ def render(r: dict, icons=None) -> str:
         groups[-1][1].append(row)
     spirit0 = (r.get("spirit_options") or [{}])[0].get("name")
     for measure, rows in groups:
-        skill = measure_skill.get(measure)
-        est = measure.endswith(" (estimate)")
-        label = measure[:-len(" (estimate)")] if est else measure
+        skill, est = measure_skill.get(measure, (None, measure.endswith(" (estimate)")))
+        label = (L["measure_clear" if est else "measure_value"].format(skill=p.name("gems", skill)) if skill
+                 else p.inline(measure))
         top = max(m for _, _, _, m, _ in rows) - 1
         lis = []
         for _, change, cost, m, watch in rows:
@@ -315,109 +1010,143 @@ def render(r: dict, icons=None) -> str:
                 icon, what = p.skill_ic(skill), p.support_change(change)
             elif change.startswith("gem level "):
                 icon = p.skill_ic(skill)
-                what = f'<span class="kind">gem level</span> <b>{esc(change[10:])}</b>'
+                what = f'<span class="kind">{L["k_gemlvl"]}</span> <b>{esc(change[10:])}</b>'
             elif change.startswith("passive: "):
                 nm = change[9:]
-                icon, what = p.node_ic(node_ids.get(nm)), f'<span class="kind">passive:</span> <b>{esc(nm)}</b>'
+                icon = p.node_ic(node_ids.get(nm))
+                what = f'<span class="kind">{L["k_passive"]}</span> <b>{p.name("passives", nm)}</b>'
             elif change.startswith("ascendancy: "):
                 nm = change[12:]
                 icon = p.node_ic(asc_ids.get(nm), asc=True)
-                what = f'<span class="kind">ascendancy:</span> <b>{esc(nm)}</b>'
+                what = f'<span class="kind">{L["k_asc"]}</span> <b>{p.name("passives", nm)}</b>'
             elif change.startswith("Spirit: "):
                 icon = p.skill_ic(spirit0) if spirit0 else p.ic(None)
-                what = f'<span class="kind">Spirit:</span> <b>{esc(change[8:])}</b>'
+                first, *sups = change[8:].split(" + ")
+                what = (f'<span class="kind">{L["k_spirit"]}</span> <b>{p.name("gems", first)}</b>'
+                        + ("".join('<span class="plus"> + </span>' + p.gem(x) for x in sups)))
             else:
-                icon, what = p.ic(None), esc(change)
+                icon, what = p.ic(None), p.inline(change)
+            if cost == "gem swap":
+                c = L["c_swap"]
+            elif re.fullmatch(r"\d+ pts", cost):
+                c = L["c_pts"].format(n=cost.split()[0])
+            elif re.fullmatch(r"next trial, \d+ pts", cost):
+                c = L["c_trial"].format(n=cost.split()[2])
+            elif re.fullmatch(r"uncut gem level \d+", cost):
+                c = L["c_gemlvl"].format(n=cost.split()[-1])
+            elif re.fullmatch(r"\d+ Spirit", cost):
+                c = L["c_spirit"].format(n=cost.split()[0])
+            else:
+                c = p.inline(cost)
             width = 100 * (m - 1) / top if top > 0 else 0
-            lis.append(f'<li>{icon}<div class="what">{what}</div><span class="cost">{esc(cost)}</span>'
+            lis.append(f'<li>{icon}<div class="what">{what}</div><span class="cost">{c}</span>'
                        f'<div class="gain">{mult_span(m)}<span class="bar"><i style="width:{width:.0f}%"></i></span>'
-                       f'</div>' + (f'<div class="watch">{p.inline(watch)}</div>' if watch != "—" else "") + "</li>")
-        tag = '<span class="tag est">estimate</span>' if est else ""
+                       f'</div>' + (f'<div class="watch">{p.watch(watch)}</div>' if watch != "—" else "") + "</li>")
+        tag = f'<span class="tag est">{L["estimate"]}</span>' if est else ""
         add(f'<section class="card group{" est" if est else ""}"><header>{p.skill_ic(skill) if skill else ""}'
-            f'<span class="t">{esc(label)}</span>{tag}</header><ul class="rows">{"".join(lis)}</ul></section>')
-    add("<h3>Flags</h3>")
+            f'<span class="t">{label}</span>{tag}</header><ul class="rows">{"".join(lis)}</ul></section>')
+    add(f"<h3>{L['h_flags']}</h3>")
     if s["flags"]:
-        add('<ul class="flags">' + "".join(f"<li>{p.inline(f)}</li>" for f in s["flags"]) + "</ul>")
+        add('<ul class="flags">' + "".join(f"<li>{p.flag(f)}</li>" for f in s["flags"]) + "</ul>")
     else:
-        add('<p class="muted">Flags: none.</p>')
+        add(f'<p class="muted">{L["flags_none"]}</p>')
     if gd is not None:
-        lines = [(g, x) for g, x in ((g, _guide_summary_line(g)) for g in gd.get("gear") or []) if x]
+        lines = [g for g in gd.get("gear") or [] if _guide_summary_line(g)]
         if lines:
-            add('<div id="bases"><h3>Bases</h3><ul class="flags bases">')
-            for g, line in lines:
-                top = g["picks"][0]
-                text = p.inline(line)
-                if top.get("zh"):
-                    base = esc(top["base"])
-                    text = text.replace(base, f'{base} <span class="zh" lang="zh-Hant">{esc(top["zh"])}</span>', 1)
+            add(f'<div id="bases"><h3>{L["h_bases"]}</h3><ul class="flags bases">')
+            for g in lines:
+                top, eq = g["picks"][0], g.get("equipped")
+                if g["rule"] == "armour":
+                    text = L["b_armour"].format(
+                        slot=p.slot(g["slot"]), top=p.name("bases", top["base"], top.get("zh")),
+                        req=esc(top["reqLevel"]), eq=p.name("bases", eq["base"], eq.get("zh")),
+                        a=f"{top['value']:g}", b=f"{sum((eq.get('defences') or {}).values()):g}")
+                else:
+                    text = L["b_jewelry"].format(slot=p.slot(g["slot"]), top=p.name("bases", top["base"], top.get("zh")),
+                                                 affix=esc(top["affix"]))
                 add(f"<li>{text}</li>")
             add("</ul></div>")
     add("</section>")
 
     # ---- 1. skills and supports
-    add('<section class="sec" id="skills"><h2><span class="n">1</span>Skills and supports</h2>')
+    add(f'<section class="sec" id="skills"><h2><span class="n">1</span>{L["h_skills"]}</h2>')
     if not main:
-        add('<p class="muted">No socketed skill deals damage in PoB yet.</p>')
+        add(f'<p class="muted">{L["no_skill"]}</p>')
     cards = []
     for g in main:
-        lvl = "item-granted, no gem to level" if g.get("source") else f"gem level {g['level']} (cap {r['gem_max']})"
+        lvl = L["lvl_item"] if g.get("source") else L["lvl_gem"].format(l=esc(g["level"]), m=esc(r["gem_max"]))
         sups = "".join(p.gem(x["name"], "dead" if x.get("mult") and x["mult"] <= 1 + NOISE else "",
-                             f'{esc(x["name"])} {mult_span(x.get("mult"))}') for x in g.get("supports") or [])
-        kv = [("now", sups or '<span class="muted">none</span>')]
+                             " " + mult_span(x.get("mult"))) for x in g.get("supports") or [])
+        kv = [(L["dt_now"], sups or f'<span class="muted">{L["none"]}</span>')]
         lv = (g.get("levels") or {}).get("rows") or []
         if lv and not g.get("source"):
-            kv.append(("gem upgrade", ", ".join(f"{esc(e['level'])} → <span class=\"num\">{esc(fmt(e['value']))}</span> "
-                                                f"({mult_span(e['mult'])})" for e in lv)))
+            kv.append((L["dt_upgrade"], ", ".join(
+                L["t_upgrade"].format(l=esc(e["level"]), v=f'<span class="num">{esc(fmt(e["value"]))}</span>',
+                                      x=mult_span(e["mult"])) for e in lv)))
         checks = g.get("support_checks") or {}
         boss, clear = checks.get("boss"), checks.get("clear")
         merged = boss and clear and _merged(checks)
-        big = lambda m: bool(m and m > 1 + REPORT)
         if boss:
-            label = "bosses and clearing" if merged else "bosses"
+            label = L["dt_both"] if merged else L["dt_boss"]
             if big(boss.get("mult")):
                 v = f"{p.support_change(_support_diff(boss))} {mult_span(boss['mult'])}"
                 own = boss.get("own")
                 if own:
-                    v += (f'<div class="muted small">without borrowed: {mult_span(own.get("mult"))} with '
-                          f'{esc(_names(own["best"], False))} {p.ref("borrow")}</div>')
+                    v += ('<div class="muted small">' + L["own"].format(
+                        x=mult_span(own.get("mult")),
+                        names=esc(" + ").join(p.name("gems", x["name"]) for x in own["best"]))
+                        + f" {p.ref('borrow')}</div>")
             else:
-                v = "the current supports are the best set found"
+                v = L["best_now"]
             kv.append((label, v))
         if clear and not merged:
             if clear.get("unscored"):
-                v = "not estimated (the pack model has no value for this skill)"
+                v = L["unscored"]
             elif big(clear.get("mult")):
                 v = f"{p.support_change(_support_diff(clear))} {mult_span(clear['mult'])}"
                 if clear.get("dpsMult") is not None:
-                    v += f'<div class="muted small">single-target {mult_span(clear["dpsMult"])}</div>'
+                    v += '<div class="muted small">' + L["w_single"].format(x=mult_span(clear["dpsMult"])) + "</div>"
             else:
-                v = "the current supports are the best set found"
-            kv.append(('clearing <span class="tag est">est.</span>', v))
+                v = L["best_now"]
+            kv.append((f'{L["dt_clear"]} <span class="tag est">{L["estimate"]}</span>', v))
         dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv)
         cards.append(f'<section class="card skill"><div class="hd">{p.skill_ic(g["skill"], "lg")}<div>'
-                     f'<div class="nm">{esc(g["skill"])}</div><div class="muted small">{esc(lvl)} · value '
-                     f'<span class="num">{esc(fmt(g["value"]))}</span></div></div></div><dl class="kv">{dl}</dl>'
-                     "</section>")
+                     f'<div class="nm">{p.name("gems", g["skill"])}</div><div class="muted small">{lvl} · '
+                     f'{L["value"]} <span class="num">{esc(fmt(g["value"]))}</span></div></div></div>'
+                     f'<dl class="kv">{dl}</dl></section>')
     if cards:
         add('<div class="two">' + "".join(cards) + "</div>")
     head, lines = _section(rep, "Skills")
-    add("<h3>All skills</h3>" + p.lines(lines, tabs, name_cell))
+    add(f"<h3>{L['h_all_skills']}</h3>" + p.lines(lines, tabs, name_cell))
     head, lines = _section(rep, "Supports")
     if head:
-        add(f"<h3>{esc(head)}</h3>" + p.lines(lines, tabs, name_cell, {"skill": (0,)}))
+        m = re.fullmatch(r"Supports \(top (\d+) skills\)", head)
+        h = L["h_supports"].format(n=m.group(1)) if m else esc(head)
+        add(f"<h3>{h}</h3>" + p.lines(lines, tabs, name_cell, {"skill": (0,)}))
     # Spirit: the guide's line, then the report's Spirit table and Blasphemy lines (moved here from Sustain)
     _, sus_lines = _section(rep, "Sustain and defences")
     split = next((i for i, x in enumerate(sus_lines) if _table_index(x) is not None
                   and tabs[_table_index(x)][0][0] == "Spirit skill"), len(sus_lines))
-    _, g1 = _section(gsec, "1. Skills")
-    spirit_line = [x for x in g1 if x.startswith("Spirit: ")]
-    if spirit_line or split < len(sus_lines):
-        add("<h3>Spirit</h3>" + "".join(f'<p class="small">{p.inline(x)}</p>' for x in spirit_line)
-            + p.lines(sus_lines[split:], tabs, name_cell))
+    spirit_html = ""
+    if gd is not None:
+        used = gd.get("spirit_in_use") or []
+        if not r.get("spirit_checked", True):
+            best = L["spirit_unchecked"]
+        elif r.get("spirit_options"):
+            from .checkup import best_mult
+            o = r["spirit_options"][0]
+            best = L["spirit_best"].format(name=p.name("gems", o["name"]), n=f"{o['spirit']:.0f}",
+                                           x=mult_span(best_mult(o)))
+        else:
+            best = L["spirit_none"]
+        spirit_html = '<p class="small">' + L["spirit_line"].format(
+            used=L["enum"].join(p.name("gems", x) for x in used) if used else L["none"], best=best) + "</p>"
+    if spirit_html or split < len(sus_lines):
+        add(f"<h3>{L['h_spirit']}</h3>" + spirit_html + p.lines(sus_lines[split:], tabs, name_cell))
     add("</section>")
 
     # ---- 2. passives
-    add('<section class="sec" id="passives"><h2><span class="n">2</span>Passives</h2>')
+    add(f'<section class="sec" id="passives"><h2><span class="n">2</span>{L["h_passives"]}</h2>')
     t = r.get("tree")
     _, pl = _section(rep, "Passives allocated")
     if not t:
@@ -426,31 +1155,40 @@ def render(r: dict, icons=None) -> str:
         if gd is not None:
             share = sorted((n for n in t.get("nodes") or [] if n.get("type") in ("Notable", "Keystone")
                             and n["share"] > 0), key=lambda n: (-n["share"], n["name"]))[:8]
-            stitle = "Core notables"
+            stitle = L["h_core"]
         else:
             share = [n for n in t["nodes"] if n["share"] >= 0.001][:5]
-            stitle = "Largest share of the main skill"
-        left = f'<h3 class="first">{esc(stitle)} <span class="muted small">share of the main skill</span></h3>'
+            stitle = L["h_largest"]
+        left = f'<h3 class="first">{stitle} <span class="muted small">{L["share"]}</span></h3>'
         if share:
             hi = max(n["share"] for n in share)
             left += '<ul class="sharelist card">' + "".join(
-                f'<li>{p.node_ic(n.get("id"))}<span class="lbl">{esc(n["name"])}<span class="bar"><i style="width:'
-                f'{100 * n["share"] / hi:.0f}%"></i></span></span><span class="num">{100 * n["share"]:.1f}%</span></li>'
-                for n in share) + "</ul>"
+                f'<li>{p.node_ic(n.get("id"))}<span class="lbl">{p.name("passives", n["name"])}<span class="bar">'
+                f'<i style="width:{100 * n["share"] / hi:.0f}%"></i></span></span>'
+                f'<span class="num">{100 * n["share"]:.1f}%</span></li>' for n in share) + "</ul>"
         else:
-            left += '<p class="muted">none allocated</p>'
+            left += f'<p class="muted">{L["none"]}</p>'
         idle = [x for x in pl if " add nothing to the main skill: " in x]
-        right = '<h3 class="first">Allocated, adding nothing to the main skill</h3>'
+        right = f'<h3 class="first">{L["h_idle"]}</h3>'
         if idle:
             count, _, rest = idle[0].partition(" add nothing to the main skill: ")
-            right += f'<div class="card pad"><p class="first"><b>{esc(count)}</b></p><dl class="kv">'
-            labels = ("notables", "keystones", "sockets", "small nodes")
+            right += (f'<div class="card pad"><p class="first"><b>{L["idle_count"].format(n=esc(count.split()[0]))}'
+                      '</b></p><dl class="kv">')
+            labels = {"notables": "idle_notables", "keystones": "idle_keystones", "sockets": "idle_sockets",
+                      "small nodes": "idle_small"}
             for part in rest.split("; "):
-                lab = next((x for x in labels if part.startswith(x + " ")), None) or part.split(" ", 1)[0]
-                right += f"<dt>{esc(lab)}</dt><dd>{p.inline(part[len(lab):].strip())}</dd>"
+                lab = next((x for x in labels if part.startswith(x + " ")), None)
+                if lab is None:
+                    right += f"<dt>{esc(part.split(' ', 1)[0])}</dt><dd>{p.inline(part.split(' ', 1)[-1])}</dd>"
+                    continue
+                items = []
+                for x in part[len(lab) + 1:].split(", "):
+                    mm = re.fullmatch(r"(.+?)( x\d+)?", x)
+                    items.append(p.name("passives", mm.group(1)) + esc(mm.group(2) or ""))
+                right += f"<dt>{L[labels[lab]]}</dt><dd>{', '.join(items)}</dd>"
             right += "</dl></div>"
         else:
-            right += '<p class="muted">none</p>'
+            right += f'<p class="muted">{L["none"]}</p>'
         add(f'<div class="two"><section>{left}</section><section>{right}</section></div>')
         other = [x for x in pl if not x.startswith("Largest share") and x not in idle]
         add(p.lines(other, tabs))
@@ -458,69 +1196,68 @@ def render(r: dict, icons=None) -> str:
     def node_cell(ci, cell, row, col):
         if ci != col:
             return None
-        nm = cell.split(" (valued without its option)")[0]
+        nm = strip_name(cell)
         if col == 0 and nm in asc_ids:
-            return f'<span class="nm">{p.node_ic(asc_ids[nm], asc=True)}{esc(cell)}</span>'
-        if nm in node_ids:
-            return f'<span class="nm">{p.node_ic(node_ids[nm])}{esc(cell)}</span>'
-        return None
+            return f'<span class="nm">{p.node_ic(asc_ids[nm], asc=True)}{p.name("passives", cell)}</span>'
+        return f'<span class="nm">{p.node_ic(node_ids.get(nm))}{p.name("passives", cell)}</span>'
     head, lines = _section(rep, "Next passives")
     if head:
-        def next_deco(ci, cell, row):
-            if ci == 0:
-                return f'<span class="tag">{esc(cell)}</span>'
-            return node_cell(ci, cell, row, 1)
-        add(f"<h3>{esc(head)}</h3>" + p.lines(lines, tabs, next_deco, {"best for": (0,)}))
+        m = re.fullmatch(r"Next passives \(notables within (\d+) points\)", head)
+        h = L["h_next"].format(n=m.group(1)) if m else esc(head)
+        add(f"<h3>{h}</h3>" + p.lines(lines, tabs, lambda ci, c, rw: node_cell(ci, c, rw, 1), {"best for": (0,)}))
     head, lines = _section(rep, "Next ascendancy trial")
     if head:
-        add(f"<h3>{esc(head)}</h3>" + p.lines(lines, tabs, lambda ci, c, rw: node_cell(ci, c, rw, 0)))
+        m = re.fullmatch(r"Next ascendancy trial \((.+), (\d+)/(\d+) points spent\)", head)
+        h = (L["h_asc"].format(name=p.name("classes", m.group(1)), used=m.group(2), max=m.group(3)) if m
+             else esc(head))
+        add(f"<h3>{h}</h3>" + p.lines(lines, tabs, lambda ci, c, rw: node_cell(ci, c, rw, 0)))
     add("</section>")
 
     # ---- 3. gear
-    add('<section class="sec" id="gear"><h2><span class="n">3</span>Gear</h2>')
+    add(f'<section class="sec" id="gear"><h2><span class="n">3</span>{L["h_gear"]}</h2>')
     if gd is not None:
-        _, g3 = _section(gsec, "3. Gear")
-        add("".join(f'<p class="muted small">{p.inline(x)}</p>' for x in g3 if x.strip() and not x.startswith(("- ", "  - "))))
+        uncovered = gd.get("zh_uncovered") or []
+        add('<p class="muted small">' + (L["gear_cover"].format(x=esc(", ".join(uncovered))) if uncovered
+                                          else L["gear_cover_all"]) + "</p>")
+        v, dps = gd.get("value"), gd.get("mainDps")
+        if v is not None and dps is not None and abs(v - dps) > 1e-6 * max(1.0, abs(v)) and main:
+            add('<p class="muted small">' + L["gear_dot"].format(skill=p.name("gems", main[0]["skill"])) + "</p>")
         if "gear" in p.notes:
-            add(f'<p class="muted small">Affixes are numbered best first {p.ref("gear")}.</p>')
+            add('<p class="muted small">' + L["gear_order"].format(ref=p.ref("gear")) + "</p>")
         rep_gear = {s_["slot"]: s_ for s_ in r.get("gear") or []}
         cards = []
         for g in gd.get("gear") or []:
             slot = g["slot"]
-            label = slot + (_gear_base(rep_gear[slot]) if slot in rep_gear else "")
+            label = p.slot(slot) + esc(_gear_base(rep_gear[slot]) if slot in rep_gear else "")
             glyph = f'<svg class="glyph" aria-hidden="true"><use href="#g-{_glyph(slot)}"/></svg>'
             if g.get("blocked"):
                 cards.append(f'<section class="card slot blocked"><div class="hd">{glyph}<div><div class="sl">'
-                             f'{esc(slot)}</div><div class="base muted">blocked by the two-handed main hand</div></div>'
-                             "</div></section>")
+                             f'{p.slot(slot)}</div><div class="base muted">{L["blocked"]}</div></div></div></section>')
                 continue
             eq = g.get("equipped")
-            if eq:
-                base = esc(eq["base"]) + (f'<span class="zh" lang="zh-Hant">{esc(eq["zh"])}</span>' if eq.get("zh") else "")
-            else:
-                base = '<span class="muted">empty</span>'
-            inner = (f'<div class="hd">{glyph}<div><div class="sl">{esc(label)}</div><div class="base">{base}</div>'
-                     + (f'<div class="muted small">unique equipped: {esc(g["unique"])}</div>' if g.get("unique") else "")
-                     + "</div></div>")
+            base = p.name("bases", eq["base"], eq.get("zh")) if eq else f'<span class="muted">{L["empty"]}</span>'
+            inner = (f'<div class="hd">{glyph}<div><div class="sl">{label}</div><div class="base">{base}</div>'
+                     + (f'<div class="muted small">{L["unique"].format(name=esc(g["unique"]))}</div>'
+                        if g.get("unique") else "") + "</div></div>")
             picks = g.get("picks") or []
             if picks:
-                lab = ("same granted skill" if g.get("grantsSkill") else "other bases of this type") \
-                    if g.get("rule") == "weapon" else "pick up"
+                lab = L[("same_skill" if g.get("grantsSkill") else "other_bases") if g.get("rule") == "weapon"
+                        else "pick_up"]
                 lis = []
                 for pk in picks:
-                    tag = ('<span class="tag keep">keep</span>' if pk.get("equipped")
-                           else f'<span class="tag">{esc(lab)}</span>')
-                    zh = f' <span class="zh" lang="zh-Hant">{esc(pk["zh"])}</span>' if pk.get("zh") else ""
-                    lis.append(f'<li>{tag}<span>{esc(pk["base"])}{zh}</span>'
-                               f'<span class="d">{p.inline(_pick_detail(g, pk))}</span></li>')
+                    tag = (f'<span class="tag keep">{L["keep"]}</span>' if pk.get("equipped")
+                           else f'<span class="tag">{lab}</span>')
+                    lis.append(f'<li>{tag}<span>{p.name("bases", pk["base"], pk.get("zh"))}</span>'
+                               f'<span class="d">{_pick_detail(p, g, pk)}</span></li>')
                 inner += f'<ul class="picks">{"".join(lis)}</ul>'
-            inner += '<div class="lab">affixes to look for</div>'
+            inner += f'<div class="lab">{L["affix_label"]}</div>'
             if g.get("error"):
-                inner += f'<p class="small">not measured ({esc(g["error"])})</p>'
+                inner += f'<p class="small">{L["not_measured"].format(e=esc(g["error"]))}</p>'
             elif g.get("affixes"):
-                inner += '<ol class="affix">' + "".join(f"<li>{esc(a)}</li>" for a in g["affixes"]) + "</ol>"
+                inner += ('<ol class="affix" lang="en">' + "".join(f"<li>{esc(a)}</li>" for a in g["affixes"])
+                          + "</ol>")
             else:
-                inner += '<p class="small muted">none measured adds to the weighted outputs</p>'
+                inner += f'<p class="small muted">{L["no_affix"]}</p>'
             cards.append(f'<section class="card slot">{inner}</section>')
         add('<div class="gear">' + "".join(cards) + "</div>")
     else:
@@ -528,40 +1265,38 @@ def render(r: dict, icons=None) -> str:
         if head:
             add(p.lines(lines, tabs))
         else:
-            add('<p class="muted">Gear not checked.</p>')
+            add(f'<p class="muted">{L["gear_unchecked"]}</p>')
     add("</section>")
 
     # ---- 4. jewels (guide only)
     if gd is not None:
-        add('<section class="sec" id="jewels"><h2><span class="n">4</span>Jewels</h2>')
+        add(f'<section class="sec" id="jewels"><h2><span class="n">4</span>{L["h_jewels"]}</h2>')
         jewels = gd.get("jewels") or []
         if nx is None:
-            add('<p class="muted">Jewel sockets not checked (--no-next).</p>')
+            add(f'<p class="muted">{L["j_unchecked"]}</p>')
         elif not jewels:
-            add('<p class="muted">No empty jewel socket.</p>')
+            add(f'<p class="muted">{L["j_none"]}</p>')
         cards = []
         glyph = '<svg class="glyph" aria-hidden="true"><use href="#g-jewel"/></svg>'
         for j in jewels:
-            hd = f'<div class="hd">{glyph}<div><div class="sl">{esc(j["name"])} · empty</div>'
+            hd = f'<div class="hd">{glyph}<div><div class="sl">{p.name("passives", j["name"])} · {L["empty"]}</div>'
             if j.get("error"):
-                cards.append(f'<section class="card slot">{hd}<div class="base muted">not measured ({esc(j["error"])})'
-                             "</div></div></div></section>")
+                cards.append(f'<section class="card slot">{hd}<div class="base muted">'
+                             f'{L["not_measured"].format(e=esc(j["error"]))}</div></div></div></section>')
             elif not j.get("base"):
-                cards.append(f'<section class="card slot">{hd}<div class="base muted">no jewel affix raises the main '
-                             "skill's value</div></div></div></section>")
+                cards.append(f'<section class="card slot">{hd}<div class="base muted">{L["j_no_affix"]}</div></div>'
+                             "</div></section>")
             else:
-                zh = f'<span class="zh" lang="zh-Hant">{esc(j["zh"])}</span>' if j.get("zh") else ""
-                cards.append(f'<section class="card slot">{hd}<div class="base">{esc(j["base"])}{zh}</div></div></div>'
-                             '<div class="lab">affixes to look for</div><ol class="affix">'
+                cards.append(f'<section class="card slot">{hd}<div class="base">{p.name("bases", j["base"], j.get("zh"))}'
+                             f'</div></div></div><div class="lab">{L["affix_label"]}</div><ol class="affix" lang="en">'
                              + "".join(f"<li>{esc(a)}</li>" for a in j.get("affixes") or []) + "</ol>"
-                             f'<p class="small last">Measured with that jewel (mean rolls) in the socket: main skill '
-                             f'{mult_span(j.get("mult"))}</p></section>')
+                             f'<p class="small last">{L["j_measured"].format(x=mult_span(j.get("mult")))}</p></section>')
         if cards:
             add('<div class="gear">' + "".join(cards) + "</div>")
         add("</section>")
 
     # ---- sustain and defences
-    add('<section class="sec" id="sustain"><h2><span class="n">+</span>Sustain and defences</h2>')
+    add(f'<section class="sec" id="sustain"><h2><span class="n">+</span>{L["h_sustain"]}</h2>')
     th = (r.get("thresholds") or {}).get("resists") or {}
 
     def sustain_deco(ci, cell, row):
@@ -573,41 +1308,35 @@ def render(r: dict, icons=None) -> str:
                 v, miss = th[e]["value"], th[e].get("missing") or 0
                 full = v + miss
                 w = 0.0 if full <= 0 else min(1.0, max(0.0, v / full))
-                out.append(f'<span class="res {"warn" if miss > 0 else "ok"}"><span class="rl">{esc(e)} '
+                out.append(f'<span class="res {"warn" if miss > 0 else "ok"}"><span class="rl">{p.element(e)} '
                            f'{v:.0f}%</span><span class="bar"><i style="width:{100 * w:.0f}%"></i></span></span>')
             return '<div class="resists">' + "".join(out) + "</div>"
-        if row[0].startswith("Mana, ") and ci == 2:
-            return p.state(cell)
         return None
     add(p.lines(sus_lines[:split], tabs, sustain_deco))
     add("</section>")
 
     # ---- notes
-    add('<section class="sec" id="notes"><h2><span class="n">i</span>Notes</h2>'
-        '<details class="notes" open><summary>How to read the numbers</summary><dl class="notes">')
+    add(f'<section class="sec" id="notes"><h2><span class="n">i</span>{L["h_notes"]}</h2>'
+        f'<details class="notes" open><summary>{L["notes_summary"]}</summary><dl class="notes">')
     _, nl = _section(rep, "Notes")
     for line in nl:
         m = re.match(r"- \[(\w+)\] (.*)", line)
         if m:
-            add(f'<dt id="n-{esc(m.group(1))}">[{esc(m.group(1))}]</dt><dd>{p.inline(m.group(2))}</dd>')
+            add(f'<dt id="n-{esc(m.group(1))}">[{esc(m.group(1))}]</dt><dd>{_note(p, m.group(1), m.group(2))}</dd>')
     add("</dl></details></section>")
 
-    foot = ["Every number is from the check-up, PoB's base data or the jewel measured in section 4. This page makes "
-            "no network request and runs no script."]
+    foot = [L["foot_numbers"]]
     if icons is not None and icons.embedded:
-        foot.append("Skill and passive icons are Grinding Gear Games' art, extracted locally from your Path of "
-                    "Building copy for personal use; do not redistribute this file (run with --no-icons for a copy "
-                    "without game art). Gear glyphs are original drawings.")
-    if gd is not None:
-        foot.append("Traditional Chinese base names: Grinding Gear Games' in-game text via poe2db (CC BY-NC-SA 3.0).")
-    add("<footer>" + "<br>".join(esc(x) for x in foot) + "</footer>")
+        foot.append(L["foot_icons"])
+    foot.append(L["foot_names"])
+    add("<footer>" + "<br>".join(foot) + "</footer>")
 
     css = CSS + ("\n" + icons.css() if icons is not None else "")
-    return ("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+    return ("<!doctype html>\n<html lang=\"zh-Hant\">\n<head>\n<meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; "
             "style-src 'unsafe-inline'\">\n<meta name=\"referrer\" content=\"no-referrer\">\n"
-            f"<title>{esc(title)}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{GLYPH_DEFS}\n"
+            f"<title>{re.sub(r'<[^>]+>', '', title)}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{GLYPH_DEFS}\n"
             '<div class="wrap">\n' + "\n".join(body) + "\n</div>\n</body>\n</html>\n")
 
 
@@ -632,6 +1361,7 @@ def write(path, r: dict, icons: bool = True, src=None) -> None:
             os.unlink(tmp)
         raise
     print(f"wrote {path}", file=sys.stderr)
+
 
 
 # --- static parts: original CSS and line glyphs (MIT, like the code) ----------------------------------------------
@@ -720,7 +1450,13 @@ nav.toc a:hover{color:var(--accent)}
 .plus{color:var(--muted);font-size:12px}
 .arrow{color:var(--muted);margin:0 2px}
 .kind{color:var(--muted);font-size:12.5px;margin-right:2px}
-.zh{font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-weight:600;white-space:nowrap}
+.zh{font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-weight:600}
+.name .en{font-size:.82em;color:var(--muted);font-weight:500;white-space:nowrap}
+.gem .name .zh{font-weight:600}
+.slot .base .name .en,.sl .en{display:inline}
+.sl .en{font-size:.9em}
+.star{color:var(--accent);font-weight:650}
+.wrap{word-break:normal;line-break:strict}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
 .card.pad{padding:12px 14px;font-size:14px}
 .group{margin:0 0 14px}
@@ -731,7 +1467,7 @@ ul.rows{list-style:none;margin:0;padding:0}
 ul.rows>li{display:grid;grid-template-columns:36px minmax(0,1fr) auto 128px;gap:4px 12px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 ul.rows>li:first-child{border-top:0}
 .watch{grid-column:2/-1;font-size:13px;color:var(--warn);display:flex;gap:6px;align-items:baseline}
-.watch::before{content:"watch";font:600 10px/1 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:3px;padding:2px 4px;flex:none}
+.watch::before{content:"注意";font:600 10px/1 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:3px;padding:2px 4px;flex:none}
 .cost{font-size:13px;color:var(--muted);text-align:right}
 .gain{display:flex;flex-direction:column;gap:5px;align-items:flex-end}
 .bar{display:block;width:100%;height:5px;border-radius:3px;background:var(--surface2);overflow:hidden}
@@ -754,7 +1490,7 @@ ul.plain{margin:8px 0;padding-left:20px;font-size:14px}
 .sharelist .num{text-align:right}
 .scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:8px 0}
 table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{text-align:left;padding:8px 12px;border-top:1px solid var(--line);vertical-align:middle;overflow-wrap:normal}
+th,td{text-align:left;padding:8px 12px;border-top:1px solid var(--line);vertical-align:middle;overflow-wrap:normal;word-break:keep-all}
 thead th{border-top:0;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);white-space:nowrap;background:var(--surface2)}
 td.r,th.r{text-align:right}
 tr.sep td{border-top:2px solid var(--line)}

@@ -27,7 +27,7 @@ from test_guide import CJK, _guide_fixture, _render, _synth_witch  # noqa: E402
 MULT = re.compile(r"(?<![\w.])[<>]?x\d+\.\d\d(?!\d)")
 PCT = re.compile(r"[+-]?\d+(?:\.\d+)?%")
 DEC = re.compile(r"\d+\.\d+")
-ART = "art, extracted locally from your Path of Building copy"   # the footer line shown when icons are embedded
+ART = "Grinding Gear Games 的美術，從你本機的 Path of Building 擷取"   # the footer line shown when icons are embedded
 
 
 def _cli_proc(*argv):
@@ -110,57 +110,244 @@ def test_html_is_one_self_contained_file(runs):
     _self_contained(report_html.render(_guide_fixture(), _icons()))
 
 
-# --- 3. no new numbers ---------------------------------------------------------------------------------------------
+# --- 3. no new numbers (GV4, V-5 parity) ---------------------------------------------------------------------------
+
+NUM = re.compile(r"[+-]?\d+(?:\.\d+)?")
+
+
+def _items(page, ul_class):
+    """The <li> HTML of every <ul class="..."> with exactly that class, in page order."""
+    out = []
+    for ul in re.findall(rf'<ul class="{ul_class}">(.*?)</ul>', page, re.S):
+        out += re.findall(r"<li>(.*?)</li>", ul, re.S)
+    return out
+
+
+def _en_names(fragment):
+    return [html.unescape(x) for x in re.findall(r'<span class="en" lang="en">([^<]*)</span>', fragment)]
+
 
 def _same_numbers(r):
     from pob_agent import cli, report_html
-    page = _text(report_html.render(r, _icons()))
+    raw = report_html.render(r, _icons())
+    page = _text(raw)
     texts = _render(cli.render_checkup, r) + _render(cli.render_guide, r)
     assert set(MULT.findall(page)) == set(MULT.findall(texts))
     assert set(PCT.findall(page)) <= set(PCT.findall(texts))
     assert set(DEC.findall(page)) <= set(DEC.findall(texts))
-    rows = cli._do_now_flags(r)["do_rows"]
+    s = cli._do_now_flags(r)
+    rows = s["do_rows"]
     assert rows
-    for measure, change, cost, m, watch in rows:
-        for part in (measure.replace(" (estimate)", ""), change, cost, cli.fx(m)) + ((watch,) if watch != "—" else ()):
-            assert part in page, part
-    for flag in cli._do_now_flags(r)["flags"]:
-        assert flag in page, flag
+    # Do now: same count and order, same gain, the English names of each change in its row
+    lis = _items(raw, "rows")
+    assert len(lis) == len(rows)
+    for li, (measure, change, cost, m, watch) in zip(lis, rows):
+        t = _text(li)
+        assert cli.fx(m) in t, (change, t)
+        names = re.sub(r"^(supports: (add |remove )?|passive: |ascendancy: |Spirit: )", "", change)
+        for n in re.split(r" \+ | -> ", names):
+            if not change.startswith("gem level"):
+                assert n.rstrip("*") in _en_names(li), (n, li)
+        assert sorted(NUM.findall(t.replace("x", " "))) == sorted(
+            NUM.findall((change + " " + cost + " " + cli.fx(m) + " " + (watch if watch != "—" else ""))
+                        .replace("x", " "))), (change, t)
+    # Flags: same count and order, same numbers, every English name shown is in the English flag
+    fl = _items(raw, "flags")
+    assert len(fl) == len(s["flags"])
+    for li, flag in zip(fl, s["flags"]):
+        t = _text(li)
+        assert sorted(NUM.findall(t.replace("x", " "))) == sorted(NUM.findall(flag.replace("x", " "))), (flag, t)
+        for n in _en_names(li):
+            assert n in flag, (n, flag)
     return page
 
 
 def test_html_carries_the_text_reports_numbers(runs):
+    from pob_agent.report_html import L
     out, _ = runs
     _same_numbers(_guide_fixture())
     page = _same_numbers(json.loads(out[("guide", "json", "bare")][0]))
-    assert "Summary · Do now" in page and page.index("Summary · Do now") < page.index("Skills and supports")
+    assert page.index(L["h_do"]) < page.index(L["h_skills"])
 
 
-# --- 4. Chinese only on base names ---------------------------------------------------------------------------------
+# --- 4. Chinese: only label texts and official names (GV1, V-1, V-2, GV2, GV3, GV6) -----------------------------
+# Supersedes U's test_html_cjk_only_on_base_names (CJK only on base names) and the page language "en" (V-7).
 
-def _cjk_ok(page):
-    spans = [m.span() for m in re.finditer(r'<span class="zh" lang="zh-Hant">[^<]*</span>', page)]
-    zones = []
-    for sec in ("gear", "jewels"):
-        m = re.search(rf'<section class="sec" id="{sec}">.*?(?=<section class="sec"|</div>\n</body>)', page, re.S)
-        if m:
-            zones.append(m.span())
-    m = re.search(r'<div id="bases">.*?</div>', page, re.S)
-    if m:
-        zones.append(m.span())
-    hits = [m.start() for m in CJK.finditer(page)]
-    assert hits
-    for i in hits:
-        assert any(a <= i < b for a, b in spans), page[i - 80:i + 20]
-        assert any(a <= i < b for a, b in zones), page[i - 80:i + 20]
+def _tables():
+    from pob_agent import checkup
+    from pob_agent.report_html import load_names
+    t = load_names()
+    t["bases"] = {}
+    names = checkup.load_zh()
+    return t, lambda en: checkup.zh_name(en, names)
 
 
-def test_html_cjk_only_on_base_names(runs):
+def _guide_bases(r):
+    """en -> zh of every base the guide carries (the guide takes them from the base table; test_guide checks that)."""
+    out = {}
+    gd = r.get("guide") or {}
+    for g in gd.get("gear") or []:
+        for b in ([g["equipped"]] if g.get("equipped") else []) + (g.get("picks") or []):
+            out[b["base"]] = b.get("zh")
+    for j in gd.get("jewels") or []:
+        if j.get("base"):
+            out[j["base"]] = j.get("zh")
+    return out
+
+
+def _gv1(page, r):
+    """Every name element pairs its zh with the table's zh of its English name; no other CJK than label texts."""
+    from pob_agent.report_html import L, NOTES_ZH
+    tables, _ = _tables()
+    base_zh = _guide_bases(r).get
+    assert '<html lang="zh-Hant">' in page
+    rx = re.compile(r'<span class="name" data-kind="(\w+)">(?:<span class="zh" lang="zh-Hant">([^<]*)</span> )?'
+                    r'<span class="en" lang="en">([^<]*)</span></span>')
+    paired = 0
+    for kind, zh, en in rx.findall(page):
+        en, zh = html.unescape(en), html.unescape(zh) if zh else None
+        want = base_zh(en) if kind == "bases" else tables[kind].get(en)
+        assert zh == want, (kind, en, zh, want)
+        paired += bool(zh)
+    rest = rx.sub(" ", page)
+    assert 'class="zh"' not in rest                    # no zh span outside a name element
+    rest = re.sub(r"<[^>]+>", " ", re.sub(r"<style>.*?</style>", " ", rest, flags=re.S))
+    rest = html.unescape(rest)
+    frags = set()
+    for v in list(L.values()) + list(NOTES_ZH.values()):
+        for part in re.split(r"\{\w+\}|<[^>]+>", v):
+            frags.update(re.findall(r"[^\x00-\x7f]+", part))
+    for f in sorted(frags, key=len, reverse=True):
+        rest = rest.replace(f, " ")
+    left = CJK.findall(rest)
+    assert not left, "".join(left)[:80]
+    return paired
+
+
+def test_html_chinese_is_labels_and_official_names(runs):
     from pob_agent import report_html
+    from pob_agent import checkup
+    r = _guide_fixture()
+    assert _gv1(report_html.render(r, _icons()), r) > 3
+    r = json.loads(runs[0][("guide", "json", "bare")][0])
+    assert _gv1(runs[1]["guide_json"], r) > 20
+    names = checkup.load_zh()
+    assert all(zh == checkup.zh_name(en, names) for en, zh in _guide_bases(r).items())
+
+
+def test_html_labels_are_not_game_names_and_glossary_terms_are_used():
+    from pob_agent.report_html import GLOSSARY, L, NOTES_ZH
+    tables, _ = _tables()
+    from pob_agent import checkup
+    zh_values = set().union(*[set(t.values()) for t in tables.values()]) | set(checkup.load_zh().values())
+    en_names = set().union(*[set(t) for t in tables.values()])
+    for k, v in L.items():
+        assert v not in zh_values and v not in en_names, (k, v)
+    text = "".join(L.values()) + "".join(NOTES_ZH.values())
+    for term, page in GLOSSARY.items():
+        assert term in text, term                      # every registered term is used
+        assert page in ("Keystone", "Notable", "Ascendancy_class", "Skill_Gems", "Support_Gems", "Spirit_Gems",
+                        "Charms", "Jewels", "Amulets")
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("POE2DB_PAGES"),
+                    reason="set POE2DB_PAGES to the folder(s) of saved poe2db.tw/tw pages (local check, not in repo)")
+def test_glossary_terms_occur_on_their_source_pages():
+    import os
+    from pob_agent.report_html import GLOSSARY
+    dirs = os.environ["POE2DB_PAGES"].split(os.pathsep)
+    for term, page in GLOSSARY.items():
+        files = [Path(d) / f"{page}.html" for d in dirs if (Path(d) / f"{page}.html").exists()]
+        assert files and term in files[0].read_text(encoding="utf-8"), (term, page)
+
+
+def _gv2(r, page):
+    """Every English name of the check-up shown on the page appears as an English name element; with its zh when
+    the table has it (checked by _gv1)."""
+    from pob_agent import cli
+    shown = set(_en_names(page))
+    want = {("gems", g["skill"]) for g in r["groups"]}
+    for g in r["main"]:
+        want |= {("gems", s_["name"]) for s_ in g.get("supports") or []}
+        for sc in (g.get("support_checks") or {}).values():
+            want |= {("gems", x["name"]) for x in sc.get("best") or []} | {("gems", x) for x in sc.get("current") or []}
+    want |= {("gems", o["name"]) for o in (r.get("spirit_options") or [])[:3]}
+    nx = r.get("next") or {}
+    if nx:
+        want |= {("passives", n["name"]) for _, n in cli._next_rows(nx)[0]}
+        want |= {("passives", n["name"]) for n in nx.get("ascendancy") or []}
+        if nx.get("ascendancyName") not in (None, "None"):
+            want.add(("classes", nx["ascendancyName"]))
+    for g in (r.get("guide") or {}).get("gear") or []:
+        for b in ([g["equipped"]] if g.get("equipped") else []) + (g.get("picks") or []):
+            want.add(("bases", b["base"]))
+    for j in (r.get("guide") or {}).get("jewels") or []:
+        if j.get("base"):
+            want.add(("bases", j["base"]))
+    missing = sorted(n for _, n in want if n not in shown)
+    assert not missing, missing
+
+
+def test_html_every_name_is_searchable_in_english(runs):
+    from pob_agent import report_html
+    r = _guide_fixture()
+    _gv2(r, report_html.render(r, _icons()))
+    r = json.loads(runs[0][("guide", "json", "bare")][0])
+    _gv2(r, runs[1]["guide_json"])
+
+
+def test_name_lookup_is_by_kind():
+    # V-2: the same English name is a gem and a passive with different Chinese names
+    from pob_agent import report_html
+    tables, _ = _tables()
+    both = [n for n in ("Deep Freeze", "Apocalypse") if n in tables["gems"] and n in tables["passives"]
+            and tables["gems"][n] != tables["passives"][n]]
+    assert both
+    p = report_html.Page(_guide_fixture(), None)
+    for n in both:
+        assert tables["gems"][n] in p.name("gems", n) and tables["passives"][n] in p.name("passives", n)
+        assert tables["passives"][n] not in p.name("gems", n)
+    star = p.name("gems", "Pierce I*")
+    assert ">Pierce I</span>" in star and star.endswith('<span class="star">*</span>')
+    opt = p.name("passives", "Conduit (valued without its option)")
+    assert ">Conduit</span>" in opt
+
+
+def test_names_table_keys_coverage_tiers_and_licence():
+    # GV3 / V-3: keys are PoB names, coverage >= 95%, no tier mismatch, source and licence recorded
+    from pob_agent.engine import POB_SRC
+    from pob_agent.icons import tree_version
+    d = json.loads((ROOT / "harness" / "pob_agent" / "data" / "names_zh_tw.json").read_text(encoding="utf-8"))
+    assert d["_source"].startswith("https://poe2db.tw/tw/") and d["_licence"] == "CC BY-NC-SA 3.0"
+    gems_lua = (POB_SRC / "Data" / "Gems.lua").read_text(encoding="utf-8")
+    gem_names = set(re.findall(r'\n\t\tname = "([^"]+)"', gems_lua))
+    skill_names = set()
+    for f in (POB_SRC / "Data" / "Skills").glob("*.lua"):
+        skill_names |= set(re.findall(r'\bname = "([^"]+)"', f.read_text(encoding="utf-8")))
+    tree = json.loads((POB_SRC / "TreeData" / tree_version(POB_SRC) / "tree.json").read_text(encoding="utf-8"))
+    nodes = {n["name"]: n for n in tree["nodes"].values() if isinstance(n, dict) and n.get("name")}
+    classes = {c["name"] for c in tree["classes"]} | {a["name"] for c in tree["classes"] for a in c["ascendancies"]}
+    assert set(d["gems"]) <= gem_names | skill_names
+    assert set(d["passives"]) <= set(nodes) | classes
+    assert set(d["classes"]) <= classes
+    assert len(set(d["gems"]) & gem_names) >= 0.95 * len(gem_names)
+    notables = {k for k, n in nodes.items() if n.get("isNotable") or n.get("isKeystone")}
+    assert len(set(d["passives"]) & notables) >= 0.95 * len(notables)
+    tier = lambda s: (re.search(r"(?<![A-Za-z])([IVX]+|[Ⅰ-Ⅻ])\s*$", s) or [None, None])[1]
+    for kind in ("gems", "passives", "classes"):
+        bad = [(en, zh) for en, zh in d[kind].items() if tier(en) != tier(zh)]
+        assert not bad, bad
+
+
+def test_html_without_the_names_table_prints_english_names(tmp_path, monkeypatch):
+    # GV6
+    from pob_agent import report_html
+    monkeypatch.setattr(report_html, "NAMES_FILE", tmp_path / "missing.json")
     page = report_html.render(_guide_fixture(), _icons())
-    _cjk_ok(page)
-    assert '<div id="bases">' in page and "生鏽巨盔" in page.split('<div id="bases">', 1)[1].split("</div>", 1)[0]
-    _cjk_ok(runs[1]["guide_json"])
+    for kind in ("gems", "passives", "classes"):
+        assert not re.search(rf'data-kind="{kind}"><span class="zh"', page)
+    assert 'data-kind="gems"><span class="en" lang="en">Spark</span>' in page
+    _self_contained(page)
 
 
 # --- 5. escaping ---------------------------------------------------------------------------------------------------
@@ -196,8 +383,8 @@ def test_html_without_guide_key_has_no_bases_or_jewel_cards():
     r = _guide_fixture()
     del r["guide"]
     page = report_html.render(r, _icons())
-    assert 'id="bases"' not in page and 'id="jewels"' not in page and 'class="zh"' not in page
-    assert not CJK.search(page) and "Leveling check-up — level 41" in page
+    assert 'id="bases"' not in page and 'id="jewels"' not in page
+    assert "練功健檢 — 等級 41" in page and 'data-kind="bases"' not in page
     assert "# to maximum Life" in _text(page)       # the report's Gear table instead of the guide's cards
     _self_contained(page)
 
@@ -423,7 +610,7 @@ def test_html_falls_back_without_zstd_or_sheets(tmp_path, monkeypatch, capsys):
         assert res.err.splitlines() == ["icons: no zstd decoder (test); the page uses placeholders", f"wrote {out}"]
         page = out.read_text(encoding="utf-8")
         assert "data:image" not in page and 'class="ic none"' in page and ART not in page
-        assert "Summary · Do now" in page
+        assert "摘要 · 立即可做" in page
     # a missing sheet (a synthetic PoB tree with the text data and no art): same fallback, one error
     src = tmp_path / "pob"
     (src / "Data" / "Skills").mkdir(parents=True)
