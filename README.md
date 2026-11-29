@@ -61,9 +61,11 @@ harness/tools/                 research scripts (build harvesting, overnight sca
 - 涵蓋所有可裝備的物品類型（武器、副手、防具、飾品、珠寶、護符），TrapTool 除外。表中缺少的名稱（TrapTool、Energy Blade、Keyblade 與 Shrine Sceptre 的三個變體等）顯示英文。
 - 檔案不存在時，guide 一律顯示英文名稱。
 
+`harness/pob_agent/data/names_zh_tw.json` 是 `checkup --html` 頁面使用的官方繁體中文技能、輔助、精魂寶石、核心天賦、關鍵天賦、職業與昇華名稱，同樣取自 poe2db.tw/tw（技能寶石、輔助寶石、精魂寶石、關鍵天賦、核心天賦與昇華職業列表頁，2026-11-29 擷取；授權 CC BY-NC-SA 3.0，**不適用** MIT 授權，僅限非商業用途）。以 `harness/tools/extract_zh_names.py` 從已存檔的頁面比對 PoB 英文名稱產生（不連網）；中英階級數字不一致的配對已移除。HTML 頁面中每個名稱都顯示「中文 English」，英文保留供搜尋；表中沒有的名稱只顯示英文，不自行翻譯。詞綴文字與 PoB 設定名稱維持英文。
+
 ## HTML 報告：`checkup --html`
 
-`python3 -m pob_agent.cli checkup <build> --html report.html` 另外寫出一個單檔 HTML 頁面（先摘要，再技能、天賦、裝備、珠寶、續航與註解）；stdout 的文字或 `--json` 輸出不變。`--html` 會執行 guide 流程，但只有加上 `--guide` 時 stdout 才是 guide。
+`python3 -m pob_agent.cli checkup <build> --html report.html` 另外寫出一個單檔繁體中文 HTML 頁面（先摘要，再技能、天賦、裝備、珠寶、續航與註解）；stdout 的文字或 `--json` 輸出不變。`--html` 會執行 guide 流程，但只有加上 `--guide` 時 stdout 才是 guide。
 
 - 頁面沒有 script，也不連網（Content-Security-Policy 由瀏覽器強制）；同一份資料產生同樣的位元組。
 - 技能與天賦圖示是 Grinding Gear Games 的美術，執行時才從本機的 PoB（`vendor/`）解碼並嵌入**你自己的**檔案；本專案不收錄任何圖檔。這樣的檔案僅供個人使用，要分享時請加 `--no-icons`。技能圖示依 PoB 寶石資料（`Data/Gems.lua` 的 grantedEffectId）對應；天賦圖示取自 PoB 最新的天賦樹版本（`GameVersions.lua` 的最後一版），角色若用舊版天賦樹，個別節點可能顯示佔位圖。輔助寶石在 PoB 沒有圖示，以寶石顏色顯示；裝備欄位圖示是本專案原創的線條圖。

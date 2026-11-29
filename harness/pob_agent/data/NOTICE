@@ -14,3 +14,16 @@ No image is stored in this repository. Skill and passive-tree icons are Grinding
 Building ("Skill image data (c) Grinding Gear Games"); `icons.py` decodes them at run time from the user's local PoB
 copy into the user's own HTML file. Such a file is for personal use; `--no-icons` writes one without game art. The
 gear slot glyphs and the page's CSS are original and covered by the repository's MIT licence.
+
+names_zh_tw.json
+
+Source: https://poe2db.tw/tw/ (gem, passive and ascendancy list pages: Skill_Gems, Support_Gems, Spirit_Gems, Keystone,
+Notable, Ascendancy_class)
+Fetched: 2026-11-29
+Licence: CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)
+
+The Traditional Chinese names of skill, support and Spirit gems, passive notables and keystones, classes and
+ascendancies are Grinding Gear Games' in-game text, collected by poe2db. Pairs were matched to Path of Building's
+English names by link slug (harness/tools/extract_zh_names.py, which reads saved pages and fetches nothing); a pair
+whose tier numeral differs between the two names was dropped. This file is not covered by the repository's MIT
+licence and may be used for non-commercial purposes only, under the terms above.
