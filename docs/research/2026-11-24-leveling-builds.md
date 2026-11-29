@@ -1117,6 +1117,10 @@ act1 offered 28 tier-5 skills whose gems cannot drop by level 12.
         gem level 8. Explosive Grenade now leads by 0.1% (1.1217 vs 1.1205).
       - Witch on the target tree: Contagion + Essence Drain → Living Bomb, with the same supports. The pair falls 17%,
         Living Bomb 12%.
+        Disclosure: Living Bomb is a registered negative control (devilcat key, and "not top for Witch" in the
+        section 5 plan), and it is now #1 on this list. The cause is a threshold, not a new Living Bomb gain. At gem
+        level 8 one Essence Drain cast deals about 597 DoT against about 683 white-pack life, so the pair no longer gets
+        full fire-and-forget credit (the soft share is below 1). Living Bomb leads by about 4%. Reported as it is; nothing was reverted or tuned.
     - **Other top-3 changes:**
       - Oil Barrage leaves the Warrior top 3 (Boneshatter enters).
       - Essence Drain leaves the Witch top 3 (Bonestorm, or Living Bomb for Lich, enters).
@@ -1139,3 +1143,53 @@ section above.
 
 The asc1 gain is in used labels only. New labels stay at chance (0.198 vs random 0.238). The ASC2 figures here
 are per entry, not the class-clustered figure published earlier.
+
+### T3: cooldown skills are not used faster than their cooldown allows
+
+**Problem.** In the pack-clear model a cooldown skill could be used faster than its cooldown refills:
+- burst branch: with stored uses >= the uses a pack needs, the pack took need / burst_rate seconds whatever the
+  cooldown (Explosive Grenade act1: a white pack every 3 s against a 4.35 s cooldown);
+- rotation branch: speed x rotation, capped at max_rate, let one cooldown skill fire faster than 1 / cooldown;
+- PoB gives Snap, Frost Wall and Frost Bomb Speed = 2 / Cooldown, so even the plain hp / DPS path broke the bound.
+
+**Fix (formula frozen before code, T-1).** For a row of the Cooldown type with c = Cooldown > 0 and S = StoredUses:
+D = per_target / speed0, n = max(1, ceil(hp / D)); t0 = n / burst_rate if burst and S >= n, else
+max(hp / per_target, 1 / speed0); after fire-and-forget, t = max(t, (n - S) x c, n x c - travel). When
+fire-and-forget blends with share f, the floor blends the same way (1 use for the f part, n for the rest). Rotation and
+max_rate are inert for cooldown rows. The old branches stay behind `cooldown_cap: False`, used only by the ablation
+table. Skills without a cooldown are untouched; Contagion keeps its once-per-pack rule. No new constant.
+
+**Gates.**
+- GT3a: 1,660 cooldown rows, 8,300 pack evaluations over all stages and caches: 0 violations of
+  n <= S + t / c and n <= (t + travel) / c. A test checks a synthetic Snap row (Speed = 2 / Cooldown); it fails on the
+  old code (kill time 1.0 s against a 2.026 s floor). 537 row-files have a new n different from the old need (the old
+  need used AverageDamage, the new one PoB's damage per use, dps / speed).
+- GT3b: a synthetic Explosive Grenade row over the campaign mix, damage set so the uses each pack needs step at
+  x0.9 / x1.0 / x1.1: clear rises strictly (0.163 / 0.212 / 0.218), every pack within the bound. The old code also
+  rises on this row (0.273 / 0.312 / 0.326) but breaks the bound (white pack t = 1.0 s vs a 2.35 s floor). So the
+  monotonicity part of GT3b is not red on the old code. GT3b is red on the old code only through the bound check:
+  the old code has no `cooldown_packs`, and the test fails with a KeyError.
+- Real rows. On the served Explosive Grenade rows the score is a non-decreasing step function of damage, not a
+  smooth one. At x0.9 / x1.0 / x1.1: asc1 Mercenary 0.723 / 0.723 / 1.008, asc2 1.230 / 1.475 / 1.475, pre_asc1
+  0.523 / 0.530 / 0.530. The score moves only when the uses a pack needs change. T3 therefore does **not** remove
+  the earlier finding that a damage change of x0.9 to x1.1 can leave a score unchanged. The formula is not
+  iterated.
+- GT3c: 7,450 rows not involving a cooldown skill are identical in all 78 lists.
+- GT3d: 3 served #1 changes, all asc1 Mercenary (generic, Gemling Legionnaire, Tactician): Explosive Grenade ->
+  Rapid Shot. A white pack needs 2 grenades; the old burst took 2.0 s, the floor 2 x 3.03 - 2 = 4.06 s; Explosive
+  Grenade falls 1.122 -> 0.723 (Rapid Shot 1.1205, unchanged). This restores the 5f3ff33 #1 that T2's gem-level cap
+  had flipped by 0.1%. The expected asc2 Mercenary change does not happen: one grenade per white pack, floor
+  2.70 - 2 = 0.70 s below the 1.0 s burst, so Explosive Grenade stays #1 (1.475 vs 1.448). pre_asc1 Mercenary's
+  dev-key rank falls 2 -> 4 as expected. Top-3: 12 lists (Oil Grenade, Flash Grenade, Forge Hammer, Pounce, Leap Slam,
+  Furious Slam, High Velocity Rounds moving in or out). The three asc1 Mercenary #1 changes were not in the
+  registered expectations; the implementer stopped, and the owner accepted them on 2026-11-29 after review.
+
+Fable recomputed all 1,660 cooldown rows independently: 0 mismatches. One path is latent: a row of the Cooldown
+type with no Cooldown value falls back to the uncapped branch. No cached row hits it; an assert is a follow-up.
+
+Boss DPS stays 2x overstated for Snap, Frost Wall and Frost Bomb (PoB's Speed = 2 / Cooldown in the single-target
+number); out of scope.
+
+**Reference numbers after T3** (served): dev act1 0.792, dev pre_asc1 0.771 -> 0.740, source2 0.771,
+devilcat act1 0.656 (used 0.656 / new 0.057), devilcat pre_asc1 0.671 -> 0.640 (used 0.655 -> 0.624 / new 0.066),
+ASC1 0.444 -> 0.392 (used own 0.579 -> 0.491 / new own 0.198), ASC2 0.617 -> 0.621 (used own 0.562 / new 0.358).

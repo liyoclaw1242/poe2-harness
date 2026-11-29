@@ -18,7 +18,9 @@ from pob_agent import leveling  # noqa: E402
 OFF = {"sets": False, "no_conditional": False, "attrs": False, "attr_pool": False, "clear": False, "pairs": False,
        "mana": False, "class_weapon": False, "caster_family": False, "setup": False,
        "rotation": 1, "burst": False, "fire_forget": False, "family": "weapon", "off_weapon_factor": 0.5,
-       "travel": 0.0, "mix": {"white": (1.0, 1.0)}, "loadout": False}
+       "travel": 0.0, "mix": {"white": (1.0, 1.0)}, "loadout": False,
+       # the legacy cooldown branches (burst / rotation ignore the cooldown) keep the historical steps comparable
+       "cooldown_cap": False}
 ABLATION = [
     ("v0 first stat set, single-target DPS", {**OFF}),
     ("+ all stat sets and minions", {**OFF, "sets": True}),
@@ -58,6 +60,9 @@ ABLATION += [
     ("+ travel 2s between packs (DoT pays its real time to die)", {**_FAM, "travel": 2.0}),
     ("+ campaign pack mix, rares finished by the boss skill", {**_FAM, "travel": 2.0, "mix": leveling.MIX_CAMPAIGN,
                                                                "loadout": True}),
+    ("+ cooldown skills no faster than their cooldown (2026-11-29)", {**_FAM, "travel": 2.0,
+                                                                      "mix": leveling.MIX_CAMPAIGN, "loadout": True,
+                                                                      "cooldown_cap": True}),
 ]
 
 

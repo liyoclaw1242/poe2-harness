@@ -179,7 +179,7 @@ SPREAD = {"Contagion"}
 RARITY_LIFE = {"white": 1.0, "magic": 2.48, "rare": 8.0}
 # campaign pack mix by count (an assumption, not measured): whites, all-magic packs, rare-led packs
 MIX_CAMPAIGN = {"white": (1.0, 0.6), "magic": (RARITY_LIFE["magic"], 0.3), "rare": (RARITY_LIFE["rare"], 0.1, "leader")}
-DEFAULT = {"movement_factor": 0.2, "family": "attr", "area_default": 1.5, "fire_forget": True, "ff_soft": True, "burst": True, "burst_rate": 1.0, "rotation": 3, "max_rate": 1.5, "caster_family": True, "setup": True, "setup_factor": 0.5, "class_weapon": True, "off_weapon_factor": 0.25, "no_conditional": True, "attr_pool": True, "pairs": True, "sets": True, "minion_cap": 3, "attrs": True, "attr_per_point": 5.0, "point_cost": 0.04,
+DEFAULT = {"movement_factor": 0.2, "family": "attr", "area_default": 1.5, "fire_forget": True, "ff_soft": True, "burst": True, "burst_rate": 1.0, "rotation": 3, "max_rate": 1.5, "cooldown_cap": True, "caster_family": True, "setup": True, "setup_factor": 0.5, "class_weapon": True, "off_weapon_factor": 0.25, "no_conditional": True, "attr_pool": True, "pairs": True, "sets": True, "minion_cap": 3, "attrs": True, "attr_per_point": 5.0, "point_cost": 0.04,
            "clear": True, "pack": 6, "density": 0.3, "pierce_cap": 5, "mana": False, "mana_uses": 8,
            "clear_weight": 1.0,
            # pack mix by count: (monster life multiplier, share of packs). Rarity life multipliers are the
@@ -423,6 +423,8 @@ def metrics(r: dict, cfg: dict, cls: str | None = None) -> dict | None:
         targets = cfg["pack"]
     if "Minion" in types:
         targets = min(cfg["pack"], min(v0.get("ActiveMinionLimit") or 1, cfg["minion_cap"]))
+    cd_log = []
+
     def kill(hp, targets=targets, st=st, ref=ref, dot=dot, ddps=None):
         """Seconds the player spends on a pack whose monsters have `hp` life, and the use rate."""
         speed0 = ref.get("Speed") or 1
@@ -430,16 +432,30 @@ def metrics(r: dict, cfg: dict, cls: str | None = None) -> dict | None:
         uses = ref.get("StoredUses") or 0
         speed = speed0
         t = max(hp / per_target, 1 / speed)
-        if "Cooldown" in types and r["skill"] not in SPREAD:
+        cooldown = (ref.get("Cooldown") or 0) if "Cooldown" in types and r["skill"] not in SPREAD else 0
+        capped = cooldown > 0 and cfg["cooldown_cap"]
+        n = 1
+        if capped:
+            # uses a pack needs at PoB's damage per use; stored uses covering them are thrown back to back
+            n = max(1, math.ceil(hp / (per_target / speed0)))
+            if cfg["burst"] and uses >= n:
+                t = n / cfg["burst_rate"]
+        elif "Cooldown" in types and r["skill"] not in SPREAD:
+            # legacy (cooldown_cap off, for the ablation table only): the burst ignores the cooldown and the
+            # rotation lets one cooldown skill fire faster than its cooldown allows
             hit_dmg = ref.get("AverageDamage") or ref.get("AverageHit") or (st / speed)
             need = math.ceil(hp / hit_dmg) if hit_dmg > 0 else 99
             if cfg["burst"] and uses >= need:
-                # stored uses cover a pack: thrown back to back, the cooldown refills between packs
                 t = need / cfg["burst_rate"]
             elif cfg["rotation"] > 1:
-                # otherwise cooldown skills are used in rotation with others of the same kind
                 speed = min(speed * cfg["rotation"], cfg["max_rate"])
                 t = max(hp / per_target, 1 / speed)
+
+        def floor(k):
+            # k uses cannot come faster than the cooldown refills them: beyond the stored uses each waits one
+            # cooldown, and over the pack cycle (kill time + travel) no more than one use per cooldown
+            return max((k - uses) * cooldown, k * cooldown - cfg["travel"])
+        f = 0.0
         if cfg["fire_forget"] and dot and "Minion" not in types:
             # a DoT that kills within its duration does not hold the player: cast, move on. The pack still
             # takes hp / DoT DPS to die; only the part of that overlapping the walk to the next pack is free.
@@ -448,7 +464,16 @@ def metrics(r: dict, cfg: dict, cls: str | None = None) -> dict | None:
                 ddps = _dot_dps(dot, cfg, with_hit=bool(hit) and dot is not hit)
             f = _ff_share(ddps * dur, hp, cfg) if dur else 0.0
             if f > 0:
-                t = f * min(t, max(1 / speed, hp / ddps - cfg["travel"])) + (1 - f) * t
+                t_ff = min(t, max(1 / speed, hp / ddps - cfg["travel"]))
+                if capped:
+                    # the fire-and-forget part needs one use, the rest n
+                    t = f * max(t_ff, floor(1)) + (1 - f) * max(t, floor(n))
+                else:
+                    t = f * t_ff + (1 - f) * t
+        if capped:
+            if not f > 0:
+                t = max(t, floor(n))
+            cd_log.append({"hp": hp, "n": n, "uses": f + (1 - f) * n, "t": t, "cooldown": cooldown, "stored": uses})
         return t, speed
 
     kill_time, speed = kill(life)
@@ -477,6 +502,8 @@ def metrics(r: dict, cfg: dict, cls: str | None = None) -> dict | None:
             b = (mix_clear(wide, lambda mult: kb(life * mult), cfg, life), wide, kb(life))
             clear, targets, kill_time = max(a, b, key=lambda x: x[0])
     m.update(targets=targets, kill_time=kill_time, clear=clear, life=life, speed=speed, speed0=ref.get("Speed") or 1)
+    if cd_log:
+        m["cooldown_packs"] = cd_log   # every pack the cooldown cap was applied to (uses per pack, time, cooldown)
 
     # mana: uses per full pool
     cost = v0.get("ManaCost") or 0

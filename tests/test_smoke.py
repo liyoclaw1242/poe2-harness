@@ -433,6 +433,54 @@ def test_leveling_boss_skill_is_in_family():
     assert used == {(b["st"], b["speed0"])}
 
 
+def _cooldown_bound(m, travel):
+    # every pack the cap was applied to: uses <= stored + t / cooldown, and uses <= (t + travel) / cooldown
+    assert m["cooldown_packs"]
+    for e in m["cooldown_packs"]:
+        c, n, t = e["cooldown"], e["uses"], e["t"]
+        assert n <= e["stored"] + t / c + 1e-9 and n <= (t + travel) / c + 1e-9, e
+
+
+def test_cooldown_skill_is_not_used_faster_than_its_cooldown():
+    # 2026-11-29 (T3): PoB gives Snap / Frost Wall / Frost Bomb Speed = 2 / Cooldown. With one stored use the burst
+    # threw Snap once per 1 s pack and moved on, a use every 3 s against a 4.0 s cooldown. A pack now takes at least
+    # what the cooldown refills: (n - stored) x cooldown, and n x cooldown less the walk to the next pack.
+    from pob_agent import leveling as L
+    snap = {"skill": "Snap", "types": ["Area", "Cold", "Cooldown", "ManualCooldownConsumption", "Spell"],
+            "monsterLife": 366,
+            "variants": [{"label": "Cold", "dps": 191.98, "CombinedDPS": 191.98, "AverageDamage": 386.46,
+                          "AverageHit": 386.46, "Speed": 2 / 4.026, "Cooldown": 4.026, "StoredUses": 1,
+                          "AreaOfEffectRadiusMetres": 1.7, "TotalDot": 0}]}
+    cfg = {**L.DEFAULT, "loadout": False}
+    white = L.metrics(snap, {**cfg, **L.WHITE_ONLY})
+    assert abs(white["kill_time"] - (4.026 - cfg["travel"])) < 1e-9   # one use, the cooldown refilling over the walk
+    assert white["speed"] == snap["variants"][0]["Speed"]             # no rotation speed-up for a cooldown skill
+    _cooldown_bound(L.metrics(snap, cfg), cfg["travel"])
+    # the legacy path (ablation table only) is unchanged; skills without a cooldown are untouched
+    assert L.metrics(snap, {**cfg, **L.WHITE_ONLY, "cooldown_cap": False})["kill_time"] == 1.0
+    plain = {**snap, "skill": "Spark", "types": ["Spell", "Lightning", "Projectile"],
+             "variants": [{k: v for k, v in snap["variants"][0].items() if k not in ("Cooldown", "StoredUses")}]}
+    assert L.metrics(plain, cfg) == L.metrics(plain, {**cfg, "cooldown_cap": False})
+
+
+def test_explosive_grenade_clear_follows_its_damage():
+    # synthetic Explosive Grenade (0.23 uses/s = 1 / cooldown, 3 stored uses) over the campaign pack mix, the
+    # damage set so the uses each pack needs step at x0.9 / x1.0 / x1.1: clear rises strictly with damage, and every
+    # pack respects the cooldown (the old burst threw a white pack's grenade every 3 s against a 4.35 s cooldown)
+    from pob_agent import leveling as L
+
+    def eg(x):
+        v = {"label": "Explosive Grenade", "dps": 24.21 * x, "CombinedDPS": 24.21 * x, "AverageDamage": 24.21 * x / 0.23,
+             "Speed": 0.23, "Cooldown": 4.3478, "StoredUses": 3, "AreaOfEffectRadiusMetres": 1.5, "TotalDot": 0}
+        return {"skill": "Explosive Grenade", "types": ["Area", "Attack", "Cooldown", "Grenade", "Projectile"],
+                "monsterLife": 100, "variants": [v]}
+    cfg = {**L.DEFAULT, "loadout": False}
+    ms = [L.metrics(eg(x), cfg) for x in (0.9, 1.0, 1.1)]
+    assert ms[0]["clear"] < ms[1]["clear"] < ms[2]["clear"]
+    for m in ms:
+        _cooldown_bound(m, cfg["travel"])
+
+
 def test_blank_item_uses_the_base_pob_reports():
     # a Magic item's raw text has no base line (the old third-line read took "Crafted: true" and PoB errored); the
     # blank is built from PoB's base, and an item with no known base cannot be blanked
