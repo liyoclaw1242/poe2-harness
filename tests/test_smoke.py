@@ -693,6 +693,24 @@ def test_leveling_heldout_keys_are_frozen():
     assert hashlib.sha256(json.dumps(L.HELDOUT_ASC2, sort_keys=True).encode()).hexdigest()[:16] == "f9f8b4ba4863bac1"
 
 
+def test_reference_devilcat_is_frozen_and_split_separates_labels():
+    # devilcat labels pre-registered 2026-11-25, frozen in the repo 2026-11-29 as a reference metric (reported only)
+    import hashlib
+    import json
+    from pob_agent import leveling as L
+    assert hashlib.sha256(json.dumps(L.REFERENCE_DEVILCAT, sort_keys=True).encode()).hexdigest()[:16] == "82058a280a648494"
+    assert L.devilcat_key("act1")["Monk"] == {"class": "Monk", "clear": ["Contagion"]}
+    # split: "used" = already a development-key label for the entry's class; empty subsets drop the entry
+    key = {"Witch": {"class": "Witch", "clear": ["Contagion", "Unearth", "Essence Drain"]},
+           "Witch/Lich": {"class": "Witch", "asc": "Lich", "clear": ["Bone Cage"]},
+           "Monk": {"clear": ["Falling Thunder"]}}
+    used, new = L.split_key(key, {"Witch": ["Essence Drain", "Contagion"], "Monk": ["Falling Thunder"]})
+    assert used == {"Witch": {"class": "Witch", "clear": ["Contagion", "Essence Drain"]},
+                    "Monk": {"clear": ["Falling Thunder"]}}
+    assert new == {"Witch": {"class": "Witch", "clear": ["Unearth"]},
+                   "Witch/Lich": {"class": "Witch", "asc": "Lich", "clear": ["Bone Cage"]}}
+
+
 def test_checkpoints_spend_every_point_notable_first():
     from pob_agent import checkpoints
     r = checkpoints.run("Essence Drain", "Witch", ascendancy="Lich")

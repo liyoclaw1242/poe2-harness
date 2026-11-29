@@ -421,8 +421,8 @@ def render_leveling(rows, cls, stage, top, boss=None):
              if st.get("ascPoints") else "no ascendancy"))
     if st.get("ascPoints"):
         print("\n> **Experimental.** Strongest generic class skills at this snapshot, ascendancy-blind. Not a build "
-              "recommendation: at asc1 the per-ascendancy ranking scored at chance on a held-out key, and at asc2 the "
-              "held-out half of the key was not significant. Minions, totems and poison are not modelled. To plan a switch to "
+              "recommendation: at asc1 the per-ascendancy ranking scored at chance on a reference key, and at asc2 the "
+              "check half of the key was not significant. Minions, totems and poison are not modelled. To plan a switch to "
               "a target skill, see the ascendancy checkpoints.")
     print("\n| # | skill | clear (monsters/s) | white packs only | single target DPS | monsters per use | "
           "time per pack | notes |")

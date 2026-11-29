@@ -1038,3 +1038,35 @@ socketed in it, and its supports scale that cost, so "Blasphemy + a curse" never
 
 **Not modelled.** Supports that only widen area or duration read as no gain. Spirit supports that attach to Blasphemy
 itself rather than to the curse are not covered.
+
+## Reference metrics, stage drop tiers and cooldown use rates (2026-11-29)
+
+Three pre-1.0 items, registered before code with gates approved by Fable. Baseline 5f3ff33.
+
+### T1: devilcat and the re-used keys become reference metrics
+
+**Why.** Every devilcat and source2 number since their first run has been read after a model change, and most of
+their labels repeat the development key. Split by label, their new labels score at chance: devilcat act1 new-label
+family MRR 0.053 (random 0.092), pre_asc1 0.066 (random 0.093); source2 new labels 0.346 (random 0.389). They
+measure agreement with picks we tuned on, not generalisation. SOURCE2, ASC1 and ASC2 are therefore renamed
+"reference keys (re-used, informational)" in code comments; none of them is a held-out key any more. They are
+reported, never used to accept or reject a change.
+
+**What changed (reporting only, no model change).**
+- The devilcat labels are frozen in the repo as `REFERENCE_DEVILCAT`: exactly the 2026-11-25 pre-registration,
+  act1 and pre_asc1, 8 classes. They are skill names only; a test pins the hash.
+- `harness/tools/reference_report.py` prints, for each key and stage (never pooled):
+  - the served metric, `leveling.backtest("<stage>,<stage>+clearsup", key=...)`;
+  - the plain collection alone. This is a dated amendment: older numbers were registered on it;
+  - family MRR, random MRR and p;
+  - the used/new split, where "used" means the label is already a development-key label for that class. Each
+    subset is averaged over all of the key's entries, where an entry with no label in the subset counts 0. This is
+    the registered form. Each subset is also averaged over its own entries, and the entry count is printed;
+  - labels the model cannot score, never pruned: not probed for the class, or only off-family.
+
+**Gates.** All passed:
+- **GT1a:** the tool reproduces the baseline served numbers: dev act1 0.781, dev pre_asc1 0.771, source2 0.771,
+  devilcat act1 0.650, pre_asc1 0.671. Used/new split: act1 0.650 / 0.053, pre_asc1 0.655 / 0.066.
+- **GT1b:** a test pins the `REFERENCE_DEVILCAT` hash and checks that the split separates a fixture key's used and
+  new labels. It fails on the old code.
+- **GT1c:** all 78 served ranking lists (every collection pair and class in the cache) are byte-identical.

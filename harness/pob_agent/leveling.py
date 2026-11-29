@@ -27,7 +27,7 @@ EXTRA_SKILLS = ["Shred", "Maul"]
 
 # community leveling picks (research note §1); a class passes when one of its clear picks ranks top 3.
 # FROZEN 2026-11-24: tests/test_smoke.py pins a hash of this table. Do not widen it to make a class pass; new
-# labels go into a separate held-out table and are scored once.
+# labels go into a separate reference table and are scored once.
 BACKTEST = {
     "Witch": {"clear": ["Essence Drain", "Contagion"], "boss": ["Bonestorm", "Essence Drain"]},
     "Sorceress": {"clear": ["Essence Drain", "Contagion", "Ember Fusillade"], "boss": ["Essence Drain"]},
@@ -41,10 +41,11 @@ BACKTEST = {
     "Ranger": {"clear": ["Lightning Arrow", "Poisonburst Arrow"], "boss": []},
     "Warrior": {"clear": ["Boneshatter", "Rolling Slam"], "boss": []},
 }
-# HELD-OUT keys, frozen 2026-11-24 before any model run against them (research note §6, "held-out keys").
-# Scored once; never tuned on. Inclusion rules fixed in advance: 0.5/0.5.5 sources only; drop sources that cite
-# maxroll; drop transient level 1-6 openers (Unearth, Spark, Bow Shot, plain bolts); keep every other clear skill
-# a source names. Skills the stage cannot use (gem tier) simply never rank.
+# REFERENCE keys (re-used, informational). Frozen 2026-11-24 before any model run against them and first scored
+# once as held-out keys (research note §6); every later change has been scored against them again, so they are no
+# longer held out and are reported, never used to accept or reject a change (research note, 2026-11-29). Never
+# tuned on. Inclusion rules fixed in advance: 0.5/0.5.5 sources only; drop sources that cite maxroll; drop
+# transient level 1-6 openers (Unearth, Spark, Bow Shot, plain bolts); keep every other clear skill a source names. Skills the stage cannot use (gem tier) simply never rank.
 # (1) second source, pre-ascendancy: non-maxroll, non-poe-vault guides (game8, mobalytics, sportskeeda, aoeah,
 #     akrpg, mtmmo, exiledascendants), several read from search excerpts only
 HELDOUT_SOURCE2 = {
@@ -131,6 +132,44 @@ HELDOUT_ASC2 = {
     "Warrior/Warbringer": {"class": "Warrior", "asc": "Warbringer",
                            "clear": ["Sunder", "Volcanic Fissure", "Shield Wall", "Earthshatter"]},
 }
+# (4) devilcatpoe.com, a reference metric (re-used, informational): the labels pre-registered on 2026-11-25
+#     (research note, "Third source"), stage -> class -> clear skills. Skill names only, facts taken from the site's
+#     0.5 guides; no text copied. FROZEN: tests/test_smoke.py pins a hash of this table.
+REFERENCE_DEVILCAT = {
+    "act1": {"Witch": ["Unearth", "Contagion", "Entangle", "Essence Drain"],
+             "Huntress": ["Twister", "Explosive Grenade", "Flash Grenade"],
+             "Mercenary": ["Explosive Grenade", "Contagion", "Flash Grenade", "Gas Grenade"],
+             "Ranger": ["Lightning Rod", "Lightning Arrow"], "Monk": ["Contagion"],
+             "Warrior": ["Mace Strike", "Rolling Slam"], "Sorceress": ["Contagion", "Essence Drain", "Volcano"],
+             "Druid": ["Contagion", "Volcano", "Essence Drain"]},
+    "pre_asc1": {"Witch": ["Contagion", "Essence Drain"], "Huntress": ["Twister", "Tear"],
+                 "Mercenary": ["Explosive Grenade", "Flash Grenade", "Gas Grenade"],
+                 "Ranger": ["Lightning Rod", "Lightning Arrow"], "Monk": ["Glacial Cascade", "Frozen Locus"],
+                 "Warrior": ["Mace Strike", "Rolling Slam", "Shield Wall"],
+                 "Sorceress": ["Contagion", "Essence Drain", "Ember Fusillade"],
+                 "Druid": ["Contagion", "Volcano", "Essence Drain", "Cross Slash"]},
+}
+
+
+def devilcat_key(stage: str) -> dict:
+    """REFERENCE_DEVILCAT for one stage in the form `backtest(key=...)` takes."""
+    return {c: {"class": c, "clear": list(v)} for c, v in REFERENCE_DEVILCAT[stage].items()}
+
+
+def split_key(key: dict, used: dict) -> tuple[dict, dict]:
+    """Split a key's labels into those already in `used` for the same class ("used") and the rest ("new").
+    `used` maps class -> labels (the development key). A key entry with no label in a subset is left out of it."""
+    old, new = {}, {}
+    for label, exp in key.items():
+        cls = exp.get("class", label)
+        seen = set(used.get(cls) or [])
+        for out, keep in ((old, True), (new, False)):
+            labels = [s for s in exp["clear"] if (s in seen) == keep]
+            if labels:
+                out[label] = {**exp, "clear": labels}
+    return old, new
+
+
 # skills the research found no leveling evidence for; they should not be a class's top pick
 NEGATIVE = {"Witch": ["Rapid Shot", "Galvanic Shards", "Living Bomb"]}
 
