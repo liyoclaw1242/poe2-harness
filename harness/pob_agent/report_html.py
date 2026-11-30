@@ -93,6 +93,10 @@ L = {
     "pen_endgame": "終局 {v}%", "pen_act": "第 {a} 章 {v}%", "pen_note": "以{pen}懲罰計算",
     "pen_endgame_line": "終局 -60%：{list}",
     "f_dup": "重複的技能組已在本次健檢停用（請在 PoB 刪除）：{list}。", "dup_item": "{skill} 第 {groups} 組",
+    "f_statset": "{skill}：PoB 顯示的是「{label}」這組數值；健檢照升級排名的算法評估這個技能（第 1 組加上最好的持續傷害組），所以數字和 PoB 面板不同；裝備詞綴清單仍依 PoB 選的那組計算。",
+    "f_unmet": "屬性需求未達成的裝備（PoB 仍計入其數值，遊戲中要達成需求才生效；「目前」包含這些裝備本身給的屬性）：{list}。",
+    "unmet_item": "{slot} {name} 需要{attr} {req}，目前 {have}",
+    "attr_Str": "力量", "attr_Dex": "敏捷", "attr_Int": "智慧",
     "f_unspent": "尚有未分配的天賦點：已分配 {a}，光靠等級可得 {b}。",
     "f_gem_above": "{skill} 的寶石等級為 {l}，高於此角色等級的寶石等級上限 {m}（規劃器匯出？）。",
     "f_sup_costs": "{sup} 降低 {skill} 的單一目標 DPS（{x}）。",
@@ -534,6 +538,22 @@ class Page:
                 e, _, v = x.partition(" ")
                 items.append(f"{self.element(e)} {esc(v)}")
             return L["f_res"].format(pen=penalty_zh(m.group(1)), list=L["enum"].join(items))
+        m = re.fullmatch(r"(.+): PoB shows the stat set '(.*)'; the check-up values the skill from its stat sets as the "
+                         r"leveling ranking does \(first set plus the best DoT set\), so its numbers differ from PoB's "
+                         r"panel; the gear affix list still follows PoB's selected set\.", f)
+        if m:
+            return L["f_statset"].format(skill=self.name("gems", m.group(1)), label=esc(m.group(2)))
+        m = re.fullmatch(r"Gear whose attribute requirement is not met \(PoB counts it, the game does not until it is met; "
+                         r"'have' includes what these items give\): (.+)\.", f)
+        if m:
+            items = []
+            for x in m.group(1).split("; "):
+                mm = re.fullmatch(r"(Weapon \d(?: Swap)?|Helmet|Body Armour|Gloves|Boots|Amulet|Ring \d|Belt) (.+) "
+                                  r"needs (Str|Dex|Int) (\d+), have (\d+)", x)
+                items.append(L["unmet_item"].format(slot=self.slot(mm.group(1)), name=esc(mm.group(2)),
+                                                    attr=L["attr_" + mm.group(3)], req=mm.group(4), have=mm.group(5))
+                             if mm else esc(x))
+            return L["f_unmet"].format(list=L["enum"].join(items))
         m = re.fullmatch(r"Unspent passive points: (\d+) allocated, levels alone give (\d+)\.", f)
         if m:
             return L["f_unspent"].format(a=m.group(1), b=m.group(2))

@@ -442,7 +442,7 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         for g in main:
             # a skill granted by an item (a wand's Chaos Bolt) has no gem to level
             if not g.get("source"):
-                g["levels"] = eng.call("checkup_gem_levels", group=g["index"], maxLevel=gem_max)
+                g["levels"] = eng.call("checkup_gem_levels", group=g["index"], maxLevel=gem_max, charLevel=level)
             g["support_checks"] = support_checks(eng, g["index"], sup_tier, spreader)
         tree = eng.call("checkup_tree", group=main[0]["index"]) if main else None
         val = eng.call("checkup_value", group=main[0]["index"]) if main else {}
@@ -450,6 +450,7 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         # selects the main group the same way)
         nexts = eng.call("checkup_next", group=main[0]["index"]) if main and nxt else None
         th = eng.call("thresholds", label=True, **({"penalty": ACT_PENALTY[act]} if act else {}))
+        unmet = eng.call("checkup_unmet_requirements", **({"group": main[0]["index"]} if main else {}))["items"]
         sg = (eng.call("checkup_spirit_gems", maxTier=gem_max, spirit=val.get("spiritUnreserved") or 0)
               if spirit else {})
         spirit_gems = sg.get("gems") or []
@@ -476,6 +477,8 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
                     tg = None
                 if tg:
                     out["spirit_together"] = tg
+    if unmet:
+        out["unmet_requirements"] = unmet
     if gear_rows is not None:
         out["gear"] = gear_rows
     return out

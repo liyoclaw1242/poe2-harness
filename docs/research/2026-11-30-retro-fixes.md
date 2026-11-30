@@ -142,3 +142,81 @@ R2 gate edits from Fable's review (2026-11-30, approved with changes):
    "not a regular drop", "lineage", "cannot", "must". No per-class product table.
 9. `--json` carries the same class strings (RD1 asserts on JSON); uniques absent from PoB's list print "not in PoB's
    unique list"; weapon-swap slots excluded; RD6 includes a test for the SKILL.md line.
+
+# Check-up fixes found on a real lv62 export (registered 2026-11-30, before implementation)
+
+Found while comparing two exports of one private character (no character data here). All three are output that is
+served and wrong. "Red on old" means the new test fails on dd11188.
+
+## S1 — the value ignores the stat set the player selected in PoB
+`setsValue` (rpc.lua) evaluates its "first set" with whatever stat set the export has selected. With Essence Drain's
+"Damage over Time" set selected, the first set is DoT-only, so the projectile hit is never added and every
+support/passive/gear multiplier is scored on the DoT alone (the export valued at 11,821 instead of 20,389).
+Fix: the first-set calc uses stat set 1 regardless of the selection; the selection is restored afterwards.
+- S1a. Synthetic build (Essence Drain main, a level-60 character): `checkup_value` with stat set 2 selected equals
+  `checkup_value` with stat set 1 selected (both > 0), and the selection is still 2 afterwards (saved XML carries it).
+  Red on old.
+- S1b. A skill with one stat set, and every build whose selection is set 1 or none: `setsValue` result identical
+  (the code path only differs when a non-first set is selected). Sunder example: `checkup --json` byte-identical
+  before and after; leveling ranking (`campaign`/`leveling` served lists) identical, since fresh builds carry no
+  selection.
+- S1c. The check-up says so when it happens: a flag "<skill>: PoB shows the stat set '<label>'; the check-up values
+  the skill from its stat sets as the leveling ranking does (first set plus the best DoT set), so its numbers differ
+  from PoB's panel." Shown only when a main group's active gem has a non-first set selected. Red on old.
+- S1d. `firstSetOnly` callers also judge set 1 (they meant "first", not "selected"); no current caller passes an
+  export with a selection, so no served list moves (covered by S1b).
+- S1e. Other commands that load a player's or target's export (`bridge --build`, `switch --build`, `readiness`,
+  `decompose`) move only when that export selects a non-first set of a multi-set main skill; that is the bug being
+  fixed. Sunder (set 1 selected) is byte-identical for each.
+
+## S2 — gear whose attribute requirement is not met is not flagged
+PoB still counts such an item's stats; in game the item does nothing until the requirement is met. The check-up
+gives no sign, so its numbers include two inactive pieces on the export that showed it (boots Str 72, gloves Str 56,
+character Str 52).
+Fix: a new RPC reads PoB's own full-calc output (`<Attr>RequirementsOn<slot>` vs `Str`/`Dex`/`Int`, skipped when
+`IgnoreAttributeRequirements` is set) for the equipped item slots; the check-up adds one flag listing them.
+- S2a. Synthetic build: a body armour whose Str requirement exceeds the character's Str → flag "Gear whose attribute
+  requirement is not met (PoB counts it, the game does not until it is met): Body Armour <name> needs Str N, have M."
+  zh string in the HTML. Red on old.
+- S2b. Same build with the requirement met (or no such item): no flag. Sunder example: no flag, output byte-identical.
+- S2c. Items only; gem attribute requirements are out of scope (not stated either way).
+- S2d. No value changes: the flag is a fact, nothing is re-measured without the item.
+
+## S3 — the gem-level row ignores PoB's character-level requirement
+`checkup_gem_levels` offers levels up to the uncut-gem drop cap for the character's level (`GEM_DROP`, 15 at 62),
+but PoB's data says gem level 15 needs character level 64. The row offered a level the character cannot use.
+Fix: rows stop at the highest level whose PoB `levelRequirement` is ≤ the character level (the existing
+`gemLevelFor`), as well as the drop cap; the result carries that `usable` level; the "above the cap" flag compares
+against min(drop cap, usable).
+- S3a. Synthetic build, level-62 character, Essence Drain gem level 13: rows offer 14 and not 15. Red on old.
+- S3b. A character whose usable level is at or above the drop cap (Sunder example, high level): rows identical.
+- S3c. Existing check-up tests pass; the HTML parses the same "gem level N" row text (no wording change).
+
+Not changed: no constants, no ranking rule, off-family x0.25 untouched. Any served #1 that moves outside S1's
+stat-set case stops the work and goes to the owner.
+
+S1–S3 gate edits from Fable's review (2026-11-30, approved with changes):
+1. S1 keeps `setsValue`'s gem (`socketGroupList[main].gemList[1]`); the S1c flag reads that same gem and is not shown
+   when the group's active gem (`activeGem`) is a different gem. Test: a group whose active gem is not first.
+2. S1 restores the selection on every return path (pcall failure, one set / `firstSetOnly`, normal end). S1a also
+   asserts the selection is still 2 after a `firstSetOnly` call and after `checkup_groups`.
+3. The selection is `gi.statSet[ge.id]` (nil or 1 = first). Forcing copies the saved table and overrides only
+   `[ge.id]`, so other effects' keys survive. `gem.statSet.index` (rpc.lua duplicate signature) is always nil in this
+   PoB and is not used.
+4. S2 mirrors PoB's comparison: the requirement is PoB's already-multiplied `<Attr>RequirementsOn<slot>`; for a melee
+   weapon with `StrengthSatisfiesMeleeWeaponsAndSkills`, a Dex/Int requirement is met by max(attr, Str); skipped under
+   `IgnoreAttributeRequirements`; read from `mainOutput` after a full `recalc()`, never a misc-calculator output.
+5. S2 coverage: the active weapon set only; item level requirements not checked; jewels, flasks and charms carry no
+   attribute requirement.
+6. S2a "have M" is PoB's total, which includes attributes from the flagged items themselves; the flag says so.
+7. S3b: rows are identical where usable ≥ min(drop cap, level + 4). Characters at 80–89 legitimately lose a level-20
+   row (20 needs 90, the drop cap reaches 20 at 80). Sunder is level 95 with Sunder at 20: outside that band.
+8. S3: `usable` is computed on the gem's own level and data (`gi.level`, `gi.gemData`); gear +levels and corruption
+   apply at calc time and do not raise the requirement. S3d: a gem already above usable gives no rows and the flag
+   fires against min(drop cap, usable).
+Registered separately, not in this change: `checkup_spirit_gems`, `spirit_sweep`, `blasphemy_sweep` still use the
+uncapped `gem_max`; the duplicate-group signature ignores stat sets (nil `.index`).
+Found during verification, not changed by S1: the gear affix list (`trade_query`, PoB's TradeQueryGenerator) ranks
+on PoB's DPS of the selected stat set, as PoB itself does; it does not go through `setsValue`. Forcing set 1 there
+would rank Essence Drain gear on the hit alone. Left as is; the S1c flag tells the player that a non-first set is selected, so the gear list's dependence on it is
+visible. To be registered separately if the gear list should use the check-up's value.

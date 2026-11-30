@@ -806,15 +806,24 @@ function setsValue(calcFunc, req, override, opts)
 	local gi = group and group.gemList[1]
 	local ge = gi and gi.gemData and gi.gemData.grantedEffect
 	local n = ge and ge.statSets and #ge.statSets or 0
+	-- the first set is set 1 whatever stat set the export selected in PoB (gi.statSet[ge.id], nil = 1): with a DoT-only
+	-- set selected the hit was dropped. Only this effect's key is overridden; the selection is restored on every return.
+	local saved = gi and gi.statSet
+	local function withSet(i)
+		local t = {}
+		for k, v in pairs(saved or {}) do t[k] = v end
+		t[ge.id] = i
+		gi.statSet = t
+	end
+	if n > 1 then withSet(1) end
 	local ok, o1 = pcall(calcFunc, override, false, opts)
-	if not ok or not o1 then return nil end
+	if not ok or not o1 then if gi then gi.statSet = saved end return nil end
 	local first = supportValue(o1, req)
 	if not finite(first) then first = nil end
-	if n <= 1 or req.firstSetOnly or SETS_FIRST_ONLY then return first end
+	if n <= 1 or req.firstSetOnly or SETS_FIRST_ONLY then if gi then gi.statSet = saved end return first end
 	-- DoT-only exactly as the ranking classifies it: TotalDot (not TotalDotDPS, which counts ailments) and no hit
 	local function dotOnly(o) return (o.TotalDot or 0) > 0 and not ((o.AverageHit or 0) > 0) end
 	-- same pool as leveling._main_variants: conditional sets dropped
-	local saved = gi.statSet
 	local bestDot
 	-- when the first set's hit is counted, its ailments (poison, bleed) are already in its combined DPS; a DoT-only
 	-- set's TotalDotDPS repeats them (Vine Arrow's Vines), so it adds only its own DoT (TotalDot)
@@ -826,7 +835,7 @@ function setsValue(calcFunc, req, override, opts)
 			if label:find(k, 1, true) then cond = true break end
 		end
 		if not cond then
-			gi.statSet = { [ge.id] = i }
+			withSet(i)
 			local okI, o = pcall(calcFunc, override, false, opts)
 			if okI and o and dotOnly(o) then
 				-- capped at TotalDotDPS or TotalDot, as _dot_dps does (TotalDot alone next to a counted hit)
@@ -2526,6 +2535,13 @@ function commands.checkup_groups()
 			if v > 0 then
 				local row = { index = i, skill = gi.gemData.name, level = gi.level, value = v, slot = g.slot,
 					source = g.source, supports = {} }
+				-- a non-first stat set selected in PoB, on the gem setsValue values (gemList[1]); not stated when the
+				-- group's active gem is another gem, since setsValue does not reach that one's selection
+				local ge = gi.gemData.grantedEffect
+				local sel = ge and gi.statSet and gi.statSet[ge.id]
+				if g.gemList[1] == gi and ge.statSets and #ge.statSets > 1 and sel and sel > 1 and ge.statSets[sel] then
+					row.statSetShown = ge.statSets[sel].label or tostring(sel)
+				end
 				for _, s in ipairs(g.gemList) do
 					local sge = s.gemData and s.gemData.grantedEffect
 					if sge and sge.support and s.enabled ~= false then
@@ -2550,7 +2566,10 @@ function commands.checkup_gem_levels(req)
 	local g = build.skillsTab.socketGroupList[req.group]
 	local gi = activeGem(g)
 	local base, lvl0, rows = groupValue(req.group), gi.level, {}
-	for l = lvl0 + 1, math.min(req.maxLevel or lvl0, lvl0 + 4) do
+	-- PoB's character-level requirement of each gem level, on the gem's own level and data (gear +levels apply at
+	-- calc time and do not raise it), besides the drop cap the caller passes
+	local usable = gemLevelFor(gi.gemData, req.charLevel or build.characterLevel or 1, 40)
+	for l = lvl0 + 1, math.min(req.maxLevel or lvl0, lvl0 + 4, usable) do
 		gi.level = l
 		build.skillsTab:ProcessSocketGroup(g)
 		rows[#rows + 1] = { level = l, value = groupValue(req.group), mult = nil }
@@ -2559,7 +2578,7 @@ function commands.checkup_gem_levels(req)
 	gi.level = lvl0
 	build.skillsTab:ProcessSocketGroup(g)
 	recalc()
-	return { base = base, level = lvl0, rows = rows }
+	return { base = base, level = lvl0, rows = rows, usable = usable }
 end
 
 -- Best support set of the current size (at least `slots`) for one group, greedy over tier-capped supports,
@@ -2804,6 +2823,49 @@ function commands.checkup_value(req)
 	recalc()
 	o = build.calcsTab.mainOutput or {}
 	return { value = v, spirit = o.Spirit, spiritUnreserved = o.SpiritUnreserved }
+end
+
+-- Equipped gear whose attribute requirement is not met, as PoB's own requirement check sees it (CalcPerform): the
+-- already-multiplied <Attr>RequirementsOn<slot> of the full calc (mainOutput; a misc calculator with
+-- requirementsItems has no such keys) against the character's attribute. Only the active weapon set is in that
+-- output. PoB keeps counting such an item's stats.
+function commands.checkup_unmet_requirements(req)
+	-- the active weapon set follows the main group, so pin the check-up's main group for the calc
+	local savedMain = build.mainSocketGroup
+	if req and req.group then build.mainSocketGroup = req.group end
+	recalc()
+	local o = build.calcsTab.mainOutput or {}
+	local env = build.calcsTab.mainEnv
+	build.mainSocketGroup = savedMain
+	local modDB = env and env.modDB
+	local ignore = modDB and modDB:Flag(nil, "IgnoreAttributeRequirements")
+	local strMelee = modDB and modDB:Flag(nil, "StrengthSatisfiesMeleeWeaponsAndSkills")
+	local rows = {}
+	for key, req in pairs(ignore and {} or o) do
+		local attr, slotName = tostring(key):match("^(%a%a%a)RequirementsOn(.+)$")
+		if attr and (attr == "Str" or attr == "Dex" or attr == "Int") and type(req) == "number" and req > 0 then
+			-- with weapon set 2 active PoB drops " Swap" from the slot name (CalcSetup), so the item is in the swap slot
+			if env and env.weaponSet == 2 and (slotName == "Weapon 1" or slotName == "Weapon 2") then
+				slotName = slotName .. " Swap"
+			end
+			local slot = build.itemsTab.slots[slotName]
+			local item = slot and build.itemsTab.items[slot.selItemId]
+			local have = o[attr] or 0
+			local melee = item and item.base and item.base.weapon and data.weaponTypeInfo[item.base.type]
+				and data.weaponTypeInfo[item.base.type].melee
+			if strMelee and melee and attr ~= "Str" then have = math.max(have, o.Str or 0) end
+			if item and req > have then
+				rows[#rows + 1] = { slot = slotName, name = item.name, attr = attr, req = req, have = o[attr] or 0 }
+			end
+		end
+	end
+	local order = { Str = 1, Dex = 2, Int = 3 }
+	table.sort(rows, function(a, b)
+		if a.slot ~= b.slot then return a.slot < b.slot end
+		return order[a.attr] < order[b.attr]
+	end)
+	if req and req.group then recalc() end
+	return { items = rows }
 end
 
 -- Configuration options as the check-up's Spirit sweep reads them. A Spirit skill (or the build itself) can make PoB

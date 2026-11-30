@@ -853,6 +853,11 @@ def _setting_watch(c):
     return f"needs PoB setting '{c['label']}'"
 
 
+def _gem_cap(r, g):
+    """Highest gem level the check-up offers for this group: the drop cap, and PoB's character-level requirement."""
+    return min(r["gem_max"], (g.get("levels") or {}).get("usable") or r["gem_max"])
+
+
 def _do_now_flags(r):
     """The Do now rows and the Flags, as both the report and the guide print them: value rows + clear rows, the clear
     rows, the flags, the dead supports and the PoB-setting flags in size order."""
@@ -933,6 +938,11 @@ def _do_now_flags(r):
         flags.append("Duplicate socket groups disabled for this check-up (delete them in PoB): "
                      + ", ".join(f"{d['skill']} group{'s' if len(d['disabled']) > 1 else ''} "
                                  + ", ".join(str(i) for i in d["disabled"]) for d in dups) + ".")
+    for g in main:
+        if g.get("statSetShown"):
+            flags.append(f"{g['skill']}: PoB shows the stat set '{g['statSetShown']}'; the check-up values the skill from "
+                         "its stat sets as the leveling ranking does (first set plus the best DoT set), so its numbers "
+                         "differ from PoB's panel; the gear affix list still follows PoB's selected set.")
     if nx and main and nx["sustain"]["state"] in ("drains", "already_low"):
         m = nx["sustain"]
         flags.append(f"Mana: {main[0]['skill']} is already at low mana." if m["state"] == "already_low" else
@@ -942,13 +952,20 @@ def _do_now_flags(r):
     if low_res:
         flags.append(f"Resistances below cap at the {_penalty(r)} penalty: "
                      + ", ".join(f"{e} {th[e]['value']:.0f}%" for e in low_res) + ".")
+    unmet = r.get("unmet_requirements") or []
+    if unmet:
+        flags.append("Gear whose attribute requirement is not met (PoB counts it, the game does not until it is met; "
+                     "'have' includes what these items give): "
+                     + "; ".join(f"{u['slot']} {u['name']} needs {u['attr']} {u['req']:.0f}, have {u['have']:.0f}"
+                                 for u in unmet) + ".")
     t = r.get("tree")
     expected = max(0, level - 1)
     if t and t["allocated"] < expected:
         flags.append(f"Unspent passive points: {t['allocated']} allocated, levels alone give {expected}.")
     for g in main:
-        if not g.get("source") and not (g.get("levels") or {}).get("rows") and g["level"] > r["gem_max"]:
-            flags.append(f"{g['skill']} is gem level {g['level']}, above the level-{r['gem_max']} cap for this "
+        cap = _gem_cap(r, g)
+        if not g.get("source") and not (g.get("levels") or {}).get("rows") and g["level"] > cap:
+            flags.append(f"{g['skill']} is gem level {g['level']}, above the level-{cap} cap for this "
                          "character level (a planner export?).")
     dead = []
     for g in main:
@@ -1044,8 +1061,8 @@ def render_checkup(r):
                 up = "item-granted, no gem to level"
             elif (g.get("levels") or {}).get("rows"):
                 up = ", ".join(f"{e['level']} -> {fmt(e['value'])} ({fx(e['mult'])})" for e in g["levels"]["rows"])
-            elif g["level"] > r["gem_max"]:
-                up = f"above cap {r['gem_max']}; valued at the socketed level"
+            elif g["level"] > _gem_cap(r, g):
+                up = f"above cap {_gem_cap(r, g)}; valued at the socketed level"
             else:
                 up = "at cap"
             sup = ", ".join(f"{s['name']} {fx(s.get('mult'))}" for s in g["supports"]) or "none"
