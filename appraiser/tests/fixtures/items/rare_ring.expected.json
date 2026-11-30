@@ -1,0 +1,26 @@
+{
+  "item_class": "Rings",
+  "rarity": "Rare",
+  "name": "Gloom Loop",
+  "base_type": "Sapphire Ring",
+  "requirements": { "level": 52 },
+  "item_level": 79,
+  "modifiers": [
+    { "kind": "implicit", "lines": ["+24% to Cold Resistance (implicit)"], "values": [24],
+      "template": "+#% to Cold Resistance", "stat": { "id": "implicit.stat_4220027924", "value": 24 } },
+    { "kind": "explicit", "lines": ["+35 to Accuracy Rating"], "values": [35],
+      "template": "+# to Accuracy Rating", "stat": { "id": "explicit.stat_803737631", "value": 35 } },
+    { "kind": "explicit", "lines": ["Adds 3 to 7 Physical Damage to Attacks"], "values": [3, 7],
+      "template": "Adds # to # Physical Damage to Attacks", "stat": { "id": "explicit.stat_3032590688", "value": 5 } },
+    { "kind": "explicit", "lines": ["+52 to maximum Life"], "values": [52],
+      "template": "+# to maximum Life", "stat": { "id": "explicit.stat_3299347043", "value": 52 } },
+    { "kind": "explicit", "lines": ["+28 to maximum Mana"], "values": [28],
+      "template": "+# to maximum Mana", "stat": { "id": "explicit.stat_1050105434", "value": 28 } },
+    { "kind": "explicit", "lines": ["+11 to Strength"], "values": [11],
+      "template": "+# to Strength", "stat": { "id": "explicit.stat_4080418644", "value": 11 } },
+    { "kind": "explicit", "lines": ["+31% to Fire Resistance"], "values": [31],
+      "template": "+#% to Fire Resistance", "stat": { "id": "explicit.stat_3372524247", "value": 31 } },
+    { "kind": "explicit", "lines": ["+18% to Lightning Resistance"], "values": [18],
+      "template": "+#% to Lightning Resistance", "stat": { "id": "explicit.stat_1671376347", "value": 18 } }
+  ]
+}

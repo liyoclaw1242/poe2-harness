@@ -1,0 +1,16 @@
+Item Class: Gloves
+Rarity: Rare
+Ashen Grip
+Sectioned Bracers
+--------
+Evasion Rating: 120
+--------
+Requires: Level 60, 80 Dex
+--------
+Item Level: 78
+--------
++15% to Fire Resistance (enchant)
+--------
++60 to maximum Life
++30% to Cold Resistance
++18% to Chaos Resistance (desecrated)

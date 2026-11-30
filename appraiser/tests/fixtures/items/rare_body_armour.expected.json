@@ -1,0 +1,31 @@
+{
+  "item_class": "Body Armours",
+  "rarity": "Rare",
+  "name": "Dusk Carapace",
+  "base_type": "Sacrificial Regalia",
+  "quality": 20,
+  "properties": [
+    { "name": "Armour", "values": [612], "augmented": true },
+    { "name": "Evasion Rating", "values": [556], "augmented": true },
+    { "name": "Energy Shield", "values": [171], "augmented": true }
+  ],
+  "requirements": { "level": 65, "str": 72, "dex": 72, "int": 72 },
+  "sockets": 2,
+  "item_level": 80,
+  "modifiers": [
+    { "kind": "rune", "lines": ["+12% to Fire Resistance (rune)"], "values": [12],
+      "template": "+#% to Fire Resistance", "stat": { "id": "rune.stat_3372524247", "value": 12 } },
+    { "kind": "explicit", "lines": ["+80 to Armour"], "values": [80],
+      "template": "+# to Armour", "stat": { "id": "explicit.stat_3484657501", "value": 80 } },
+    { "kind": "explicit", "lines": ["+45 to maximum Energy Shield"], "values": [45],
+      "template": "+# to maximum Energy Shield", "stat": { "id": "explicit.stat_4052037485", "value": 45 } },
+    { "kind": "explicit", "lines": ["24% increased Armour"], "values": [24],
+      "template": "#% increased Armour", "stat": { "id": "explicit.stat_1062208444", "value": 24 } },
+    { "kind": "explicit", "lines": ["+35% to Cold Resistance"], "values": [35],
+      "template": "+#% to Cold Resistance", "stat": { "id": "explicit.stat_4220027924", "value": 35 } },
+    { "kind": "explicit", "lines": ["+14 to Strength"], "values": [14],
+      "template": "+# to Strength", "stat": { "id": "explicit.stat_4080418644", "value": 14 } },
+    { "kind": "explicit", "lines": ["+22% to Chaos Resistance"], "values": [22],
+      "template": "+#% to Chaos Resistance", "stat": { "id": "explicit.stat_2923486259", "value": 22 } }
+  ]
+}

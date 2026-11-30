@@ -1,0 +1,12 @@
+Item Class: Waystones
+Rarity: Rare
+Hollow Reach
+Waystone (Tier 15)
+--------
+Waystone Tier: 15
+Item Quantity: +32% (augmented)
+--------
+Item Level: 79
+--------
+Monsters deal 25% of Damage as Extra Fire
+22% increased Quantity of Waystones found in Map

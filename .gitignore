@@ -14,3 +14,7 @@ data/ninja/
 data/results/ninja_compare.*
 # leveling probe cache: regenerable, and error strings carry local paths
 data/results/leveling_cache/
+# appraiser (Rust): build output, generated data pack, owner-local item copies
+appraiser/target/
+appraiser/data/generated/
+appraiser/local/

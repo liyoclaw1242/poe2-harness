@@ -1,0 +1,8 @@
+{ "query": { "status": { "option": "securable" },
+  "stats": [{ "type": "and", "filters": [
+    { "id": "explicit.stat_3299347043", "value": { "min": 63 } },
+    { "id": "explicit.stat_3372524247", "value": { "min": 22 } },
+    { "id": "explicit.stat_4080418644", "value": { "min": 18 } }
+  ] }],
+  "filters": { "type_filters": { "filters": { "category": { "option": "accessory.belt" }, "rarity": { "option": "nonunique" } } } } },
+  "sort": { "price": "asc" } }

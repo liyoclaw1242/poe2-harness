@@ -1,0 +1,19 @@
+{
+  "item_class": "Belts",
+  "rarity": "Rare",
+  "name": "Iron Coil",
+  "base_type": "Plate Belt",
+  "requirements": { "level": 40 },
+  "item_level": 72,
+  "note": "~b/o 5 exalted",
+  "modifiers": [
+    { "kind": "implicit", "lines": ["+152 to Armour (implicit)"], "values": [152],
+      "template": "+# to Armour", "stat": { "id": "implicit.stat_809229260", "value": 152 } },
+    { "kind": "explicit", "lines": ["+70 to maximum Life"], "values": [70],
+      "template": "+# to maximum Life", "stat": { "id": "explicit.stat_3299347043", "value": 70 } },
+    { "kind": "explicit", "lines": ["+25% to Fire Resistance"], "values": [25],
+      "template": "+#% to Fire Resistance", "stat": { "id": "explicit.stat_3372524247", "value": 25 } },
+    { "kind": "explicit", "lines": ["+20 to Strength"], "values": [20],
+      "template": "+# to Strength", "stat": { "id": "explicit.stat_4080418644", "value": 20 } }
+  ]
+}

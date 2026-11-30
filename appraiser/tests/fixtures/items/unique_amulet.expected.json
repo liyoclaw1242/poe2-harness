@@ -1,0 +1,28 @@
+{
+  "item_class": "Amulets",
+  "rarity": "Unique",
+  "name": "Hollow Choir",
+  "base_type": "Gold Amulet",
+  "requirements": { "level": 35 },
+  "item_level": 70,
+  "corrupted": true,
+  "modifiers": [
+    { "kind": "implicit", "lines": ["16% increased Rarity of Items found (implicit)"], "values": [16],
+      "template": "#% increased Rarity of Items found", "stat": { "id": "implicit.stat_3917489142", "value": 16 } },
+    { "kind": "explicit", "lines": ["+18 to Intelligence"], "values": [18],
+      "template": "+# to Intelligence", "stat": { "id": "explicit.stat_328541901", "value": 18 } },
+    { "kind": "explicit", "lines": ["+40 to maximum Mana"], "values": [40],
+      "template": "+# to maximum Mana", "stat": { "id": "explicit.stat_1050105434", "value": 40 } },
+    { "kind": "explicit", "lines": ["+23% to Lightning Resistance"], "values": [23],
+      "template": "+#% to Lightning Resistance", "stat": { "id": "explicit.stat_1671376347", "value": 23 } },
+    { "kind": "explicit",
+      "lines": ["Burning Enemies you kill have a 20% chance to Explode, dealing a", "tenth of their maximum Life as Fire Damage"],
+      "values": [20],
+      "template": "Burning Enemies you kill have a #% chance to Explode, dealing a tenth of their maximum Life as Fire Damage",
+      "stat": { "id": "explicit.stat_1617268696", "value": 20 } }
+  ],
+  "unmatched": [
+    { "section": 5, "text": "The choir sings on" },
+    { "section": 5, "text": "long after the singers are gone." }
+  ]
+}

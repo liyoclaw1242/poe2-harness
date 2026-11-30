@@ -1,0 +1,16 @@
+{
+  "item_class": "Skill Gems",
+  "rarity": "Gem",
+  "base_type": "Spark",
+  "quality": 10,
+  "properties": [
+    { "name": "Cost", "values": [22] },
+    { "name": "Cast Time", "values": [0.7] }
+  ],
+  "requirements": { "level": 52 },
+  "gem_level": 15,
+  "unmatched": [
+    { "section": 3, "text": "Launches a scatter of sparks that move erratically." },
+    { "section": 4, "text": "Place into a Skill Gem socket in the gem menu to use this skill." }
+  ]
+}

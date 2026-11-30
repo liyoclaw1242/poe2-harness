@@ -1,0 +1,27 @@
+{
+  "item_class": "Amulets",
+  "rarity": "Unique",
+  "name": "Hollow Choir",
+  "base_type": "Gold Amulet",
+  "requirements": { "level": 35 },
+  "item_level": 70,
+  "corrupted": true,
+  "modifiers": [
+    { "kind": "implicit", "lines": ["16(12-20)% increased Rarity of Items found (implicit)"], "values": [16],
+      "template": "#% increased Rarity of Items found", "stat": { "id": "implicit.stat_3917489142", "value": 16 },
+      "affix": { "type": "Implicit", "tags": ["Drop"] }, "ranges": [[12, 20]] },
+    { "kind": "explicit", "lines": ["+18(15-20) to Intelligence"], "values": [18],
+      "template": "+# to Intelligence", "stat": { "id": "explicit.stat_328541901", "value": 18 },
+      "affix": { "type": "Unique" }, "ranges": [[15, 20]] },
+    { "kind": "explicit", "lines": ["+40(30-50) to maximum Mana"], "values": [40],
+      "template": "+# to maximum Mana", "stat": { "id": "explicit.stat_1050105434", "value": 40 },
+      "affix": { "type": "Unique", "tags": ["Resource", "Mana"] }, "ranges": [[30, 50]] },
+    { "kind": "explicit", "lines": ["+23(20-25)% to Lightning Resistance"], "values": [23],
+      "template": "+#% to Lightning Resistance", "stat": { "id": "explicit.stat_1671376347", "value": 23 },
+      "affix": { "type": "Unique", "tags": ["Elemental", "Lightning", "Resistance"] }, "ranges": [[20, 25]] }
+  ],
+  "unmatched": [
+    { "section": 5, "text": "The choir sings on" },
+    { "section": 5, "text": "long after the singers are gone." }
+  ]
+}

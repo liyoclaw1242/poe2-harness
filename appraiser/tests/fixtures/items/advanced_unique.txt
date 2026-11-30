@@ -1,0 +1,23 @@
+Item Class: Amulets
+Rarity: Unique
+Hollow Choir
+Gold Amulet
+--------
+Requires: Level 35
+--------
+Item Level: 70
+--------
+{ Implicit Modifier — Drop }
+16(12-20)% increased Rarity of Items found (implicit)
+--------
+{ Unique Modifier }
++18(15-20) to Intelligence
+{ Unique Modifier — Resource, Mana }
++40(30-50) to maximum Mana
+{ Unique Modifier — Elemental, Lightning, Resistance }
++23(20-25)% to Lightning Resistance
+--------
+The choir sings on
+long after the singers are gone.
+--------
+Corrupted

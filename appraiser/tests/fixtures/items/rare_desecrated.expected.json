@@ -1,0 +1,19 @@
+{
+  "item_class": "Gloves",
+  "rarity": "Rare",
+  "name": "Ashen Grip",
+  "base_type": "Sectioned Bracers",
+  "properties": [ { "name": "Evasion Rating", "values": [120] } ],
+  "requirements": { "level": 60, "dex": 80 },
+  "item_level": 78,
+  "modifiers": [
+    { "kind": "enchant", "lines": ["+15% to Fire Resistance (enchant)"], "values": [15],
+      "template": "+#% to Fire Resistance", "stat": { "id": "enchant.stat_3372524247", "value": 15 } },
+    { "kind": "explicit", "lines": ["+60 to maximum Life"], "values": [60],
+      "template": "+# to maximum Life", "stat": { "id": "explicit.stat_3299347043", "value": 60 } },
+    { "kind": "explicit", "lines": ["+30% to Cold Resistance"], "values": [30],
+      "template": "+#% to Cold Resistance", "stat": { "id": "explicit.stat_4220027924", "value": 30 } },
+    { "kind": "desecrated", "lines": ["+18% to Chaos Resistance (desecrated)"], "values": [18],
+      "template": "+#% to Chaos Resistance", "stat": { "id": "desecrated.stat_2923486259", "value": 18 } }
+  ]
+}

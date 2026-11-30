@@ -1,0 +1,12 @@
+{
+  "item_class": "Stackable Currency",
+  "rarity": "Currency",
+  "base_type": "Exalted Orb",
+  "stack_size": 12,
+  "stack_max": 20,
+  "unmatched": [
+    { "section": 2, "text": "Augments a Rare item with a new random modifier" },
+    { "section": 3, "text": "Right click this item then left click a Rare item to apply it. Rare items can have up to six random modifiers." },
+    { "section": 3, "text": "Shift click to unstack." }
+  ]
+}

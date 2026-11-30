@@ -1,0 +1,10 @@
+Item Class: Wands
+Rarity: Magic
+Glowing Withered Wand of the Spark
+--------
+Requires: Level 18
+--------
+Item Level: 24
+--------
+22% increased Spell Damage
++18 to maximum Mana

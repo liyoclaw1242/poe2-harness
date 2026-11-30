@@ -1,0 +1,8 @@
+{"result":[
+ {"id":"r01","listing":{"method":"psapi","indexed":"2026-11-30T10:00:00Z","stash":{"name":"~b/o","x":1,"y":2},"whisper":"@tester_one Hi, I would like to buy your item","account":{"name":"tester_one","online":{"league":"Standard"},"lastCharacterName":"TesterOneChar"},"price":{"type":"~b/o","amount":3,"currency":"exalted"}},"item":{"name":"Test Loop","typeLine":"Sapphire Ring","ilvl":79}},
+ {"id":"r02","listing":{"method":"psapi","indexed":"2026-11-30T11:00:00Z","whisper":"@tester_two Hi","account":{"name":"tester_two"},"price":{"type":"~price","amount":4,"currency":"exalted"}},"item":{"name":"Test Loop","typeLine":"Sapphire Ring","ilvl":80}},
+ {"id":"r03","listing":{"method":"psapi","indexed":"2026-11-30T12:00:00Z","whisper":"@tester_three Hi","account":{"name":"tester_three"},"price":{"type":"~price","amount":5,"currency":"exalted"}},"item":{"name":"Test Loop","typeLine":"Sapphire Ring","ilvl":81}},
+ {"id":"r04","listing":{"method":"psapi","indexed":"2026-11-30T13:00:00Z","whisper":"@tester_four Hi","account":{"name":"tester_four"},"price":{"type":"~price","amount":6,"currency":"exalted"}},"item":{"name":"Test Loop","typeLine":"Sapphire Ring","ilvl":82}},
+ {"id":"r05","listing":{"method":"psapi","indexed":"2026-11-30T14:00:00Z","whisper":"@tester_five Hi","account":{"name":"tester_five"},"price":{"type":"~price","amount":1,"currency":"divine"}},"item":{"name":"Test Loop","typeLine":"Sapphire Ring","ilvl":83}},
+ {"id":"r06","listing":{"method":"psapi","indexed":"2026-11-30T15:00:00Z","whisper":"@tester_six Hi","account":{"name":"tester_six"}},"item":{"name":"Test Loop","typeLine":"Sapphire Ring","ilvl":84}}
+]}

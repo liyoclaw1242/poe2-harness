@@ -1,0 +1,15 @@
+{
+  "item_class": "Waystones",
+  "rarity": "Rare",
+  "name": "Hollow Reach",
+  "base_type": "Waystone (Tier 15)",
+  "properties": [ { "name": "Item Quantity", "values": [32], "augmented": true } ],
+  "item_level": 79,
+  "waystone_tier": 15,
+  "modifiers": [
+    { "kind": "explicit", "lines": ["Monsters deal 25% of Damage as Extra Fire"], "values": [25],
+      "template": "Monsters deal #% of Damage as Extra Fire", "stat": { "id": "explicit.stat_92381065", "value": 25 } },
+    { "kind": "explicit", "lines": ["22% increased Quantity of Waystones found in Map"], "values": [22],
+      "template": "#% increased Quantity of Waystones found in Map", "stat": { "id": "explicit.stat_2777224821", "value": 22 } }
+  ]
+}

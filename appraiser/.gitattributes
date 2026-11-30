@@ -1,0 +1,2 @@
+# Keep the CRLF fixture byte-exact.
+tests/fixtures/items/crlf_and_note.txt -text

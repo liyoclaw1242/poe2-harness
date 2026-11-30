@@ -1,0 +1,13 @@
+[package]
+name = "appraiser-data"
+description = "Data-pack schema, loader and the hand-written test mini pack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+appraiser-core = { path = "../appraiser-core" }
+serde.workspace = true
+serde_json.workspace = true

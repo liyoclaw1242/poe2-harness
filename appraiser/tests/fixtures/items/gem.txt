@@ -1,0 +1,15 @@
+Item Class: Skill Gems
+Rarity: Gem
+Spark
+--------
+Lightning, Spell, Projectile, Duration
+Level: 15
+Quality: +10%
+Cost: 22 Mana
+Cast Time: 0.70 sec
+--------
+Requires: Level 52
+--------
+Launches a scatter of sparks that move erratically.
+--------
+Place into a Skill Gem socket in the gem menu to use this skill.

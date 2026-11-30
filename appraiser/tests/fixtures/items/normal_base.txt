@@ -1,0 +1,9 @@
+Item Class: Boots
+Rarity: Normal
+Iron Greaves
+--------
+Armour: 57
+--------
+Requires: Level 11, 17 Str
+--------
+Item Level: 15

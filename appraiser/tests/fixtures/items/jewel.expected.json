@@ -1,0 +1,18 @@
+{
+  "item_class": "Jewels",
+  "rarity": "Rare",
+  "name": "Blood Ember",
+  "base_type": "Ruby",
+  "item_level": 75,
+  "modifiers": [
+    { "kind": "explicit", "lines": ["12% increased Armour"], "values": [12],
+      "template": "#% increased Armour", "stat": { "id": "explicit.stat_2866361420", "value": 12 } },
+    { "kind": "explicit", "lines": ["4% increased Attack Speed"], "values": [4],
+      "template": "#% increased Attack Speed", "stat": { "id": "explicit.stat_681332047", "value": 4 } },
+    { "kind": "explicit", "lines": ["+8 to Strength"], "values": [8],
+      "template": "+# to Strength", "stat": { "id": "explicit.stat_4080418644", "value": 8 } }
+  ],
+  "unmatched": [
+    { "section": 3, "text": "Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket." }
+  ]
+}

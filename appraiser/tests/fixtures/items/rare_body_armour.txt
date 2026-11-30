@@ -1,0 +1,24 @@
+Item Class: Body Armours
+Rarity: Rare
+Dusk Carapace
+Sacrificial Regalia
+--------
+Quality: +20% (augmented)
+Armour: 612 (augmented)
+Evasion Rating: 556 (augmented)
+Energy Shield: 171 (augmented)
+--------
+Requires: Level 65, 72 Str, 72 Dex, 72 Int
+--------
+Sockets: S S
+--------
+Item Level: 80
+--------
++12% to Fire Resistance (rune)
+--------
++80 to Armour
++45 to maximum Energy Shield
+24% increased Armour
++35% to Cold Resistance
++14 to Strength
++22% to Chaos Resistance

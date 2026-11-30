@@ -1,0 +1,11 @@
+Item Class: Rings
+Rarity: Unique
+Sapphire Ring
+--------
+Requires: Level 8
+--------
+Item Level: 60
+--------
++26% to Cold Resistance (implicit)
+--------
+Unidentified

@@ -1,0 +1,3 @@
+{ "query": { "status": { "option": "securable" }, "type": "Spark",
+  "filters": { "misc_filters": { "filters": { "gem_level": { "min": 15 } } } } },
+  "sort": { "price": "asc" } }

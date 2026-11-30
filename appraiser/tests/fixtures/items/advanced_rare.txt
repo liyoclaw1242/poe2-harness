@@ -1,0 +1,25 @@
+Item Class: Rings
+Rarity: Rare
+Gloom Loop
+Sapphire Ring
+--------
+Requires: Level 52
+--------
+Item Level: 79
+--------
+{ Implicit Modifier — Elemental, Cold, Resistance }
++24(20-30)% to Cold Resistance (implicit)
+--------
+{ Prefix Modifier "Honed" (Tier: 4) — Damage, Physical, Attack }
++35(30-40) to Accuracy Rating
+Adds 3(2-4) to 7(6-8) Physical Damage to Attacks
+{ Prefix Modifier "Rotund" (Tier: 6) — Life }
++52(45-54) to maximum Life
+{ Prefix Modifier "Azure" (Tier: 7) — Mana }
++28(25-29) to maximum Mana
+{ Suffix Modifier "of the Wrestler" (Tier: 7) — Attribute }
++11(9-12) to Strength
+{ Suffix Modifier "of the Furnace" (Tier: 5) — Elemental, Fire, Resistance }
++31(31-35)% to Fire Resistance
+{ Suffix Modifier "of the Squall" (Tier: 8) — Elemental, Lightning, Resistance }
++18(16-20)% to Lightning Resistance

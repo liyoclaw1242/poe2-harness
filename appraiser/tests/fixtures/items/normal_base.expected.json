@@ -1,0 +1,8 @@
+{
+  "item_class": "Boots",
+  "rarity": "Normal",
+  "base_type": "Iron Greaves",
+  "properties": [ { "name": "Armour", "values": [57] } ],
+  "requirements": { "level": 11, "str": 17 },
+  "item_level": 15
+}

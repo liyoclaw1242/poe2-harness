@@ -1,0 +1,24 @@
+Item Class: Two Hand Maces
+Rarity: Rare
+Grim Knell
+Temple Maul
+--------
+Two Hand Mace
+Quality: +20% (augmented)
+Physical Damage: 101-187 (augmented)
+Fire Damage: 21-38 (augmented)
+Critical Hit Chance: 6.50% (augmented)
+Attacks per Second: 1.32 (augmented)
+--------
+Requires: Level 52, 98 Str
+--------
+Sockets: S S
+--------
+Item Level: 79
+--------
++120 to Accuracy Rating (fractured)
+121% increased Physical Damage
+Adds 9 to 16 Physical Damage
+Adds 21 to 38 Fire Damage
+10% increased Attack Speed
++1.5% to Critical Hit Chance
