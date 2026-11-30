@@ -68,6 +68,14 @@ well (ascendancy picks match real builds ~half the time) but misses cross-layer 
 (Rage, Shocked, power charges) that real builds carry — run `decompose` on a strong real build of the
 same skill and diff.
 
+**F. "What is this target build made of, and what gates it?"**
+```
+pob-agent readiness <target build> [--min 1.05]
+```
+Each source of the target's DPS with how it is acquired (rare weapon, unique with PoB's source line, jewel-gated
+node, ascendancy, condition and its keeper) and the gates PoB data can date (item levels, weapon, gem level
+table, unconnected nodes). Facts only: it gives no switch level. Pair it with the player's own export (rule 5).
+
 ## Caveats to state when relevant
 - Trigger/meta gems, minion behaviour and uptime are approximations in PoB.
 - "No cap in PoB" on a ramp curve means PoB does not limit that stack; check the in-game maximum.

@@ -88,3 +88,57 @@ No 1.0 release-notes file exists yet. The README sentence of R3c (a ladder or pl
 carried into the release notes when they are written.
 
 Gates approved with the edits above by Fable on 2026-11-30.
+
+# R2 — `readiness <target build>` (registered 2026-11-30, before implementation)
+
+Facts only: what the target's DPS is made of, sorted by how each piece is acquired, and the dated gates PoB data
+can state. No verdict, no thresholds, no flags, no cumulative strip (the strip and the switch curve are after 1.0).
+Input: one build (file, code or link). No character, no network.
+
+Output:
+1. Sources table: every `decompose` source at or above `--min` (default x1.05), with its multiplier, layer, one
+   acquisition class, the level it can be worn from (gear), and a note. Classes: weapon (non-unique, rarity in the
+   note; first registered as "rare weapon", renamed in Fable's code review); rare/magic gear;
+   unique: boss drop (PoB's `Source:` line quoted); unique: drop/trade (PoB's league tag if any); rare jewel; unique
+   jewel; tree node; jewel-gated node (the radius jewel that allows it, and that jewel's own class/source); ascendancy
+   node; support (tier N); support with no tier (PoB gives no tier); condition kept by a piece (named); condition with
+   no keeper (the allocated nodes, equipped items and socketed gems whose text names it); enemy-state condition.
+2. Gates table: item level requirements (highest first); the weapon's base level and attribute requirements; the main
+   skill's tier and PoB's gem-level → character-level table (tier 0: "drop level unknown from PoB data", R1 wording);
+   jewel-gated nodes with their host jewel; uniques with a PoB source line; league-tagged uniques; attributes
+   have/required; ascendancy points and notables; supports with no tier.
+
+Gates:
+- RD1. Sunder example: every source ≥ x1.05 has exactly one non-empty class; 0 boss-drop uniques; 0 jewel-gated
+  nodes; the Rage condition row (no keeper) names at least one allocated or socketed piece whose text has "Rage".
+- RD2. Synthetic build: an allocated notable not connected to the tree, allowed by a radius unique jewel (From
+  Nothing) → the node row is "jewel-gated node" naming the jewel, and the gates table lists the jewel with PoB's
+  source line. A unique with a PoB `Source:` line equipped → "unique: boss drop" with that source quoted.
+- RD3. A tier-0 main skill (synthetic): the gates table prints the drop-level-unknown sentence and the level table.
+- RD4. No verdict: the text has no "Flags" section and none of: "should", "not reachable", "WEAPON-GATED",
+  "GEAR-FREE", "switch at", "is ready", "not ready" (the title word "readiness" is allowed).
+- RD5. `decompose` output (text and JSON) on Sunder byte-identical before and after; `decompose.py` only gains
+  fields if anything, no change in served values. Existing tests pass.
+- RD6. Red on old: the `readiness` command does not exist at 9744f8c+49bd20f (new tests fail).
+
+R2 gate edits from Fable's review (2026-11-30, approved with changes):
+1. The unique class is "unique: PoB source line" with the line quoted; "boss drop" only when it starts "Drops from".
+   RD2b: a unique whose line reads "No longer obtainable" is not labelled boss drop.
+2. RD2: From Nothing's radius is around the keystone its variant names. Construction: the jewel with a variant in an
+   allocated, connected socket; a notable within that keystone's radius allocated after the jewel; tree rebuilt; a
+   hard assertion that the node is allocated and unconnected. The unique's raw text has no `Source:` line, so the
+   lookup goes through PoB's unique list.
+3. RD2c (pure Python on fabricated facts): host is a jewel → "jewel-gated node"; host is an allocated node →
+   "node allowed by <node>"; unconnected with no host → "unconnected, no allowing piece found".
+4. RD1: classes come from a closed registered set, no row falls to a default. Enabler rows are classed by the
+   keeper's own piece; `skill_option` and `custom_mod` conditions get "skill option (config)" and "custom modifier
+   (config)".
+5. Conditions without a keyword scan print "not scanned", never "no piece names it". RD1b: Sunder's Armour Broken row
+   is the enemy-state class without "no piece names it".
+6. RD3: a tier-0 skill granted by an ascendancy notable names the notable, without the unknown sentence.
+7. RD5: `decompose` after `readiness` in the same engine equals `decompose` before it; two `readiness` runs are
+   byte-identical (sorted Lua iteration); `switch`, `enablers` and existing RPC handlers unchanged.
+8. RD4 banned strings also: "JEWEL-GATED", "BOSS DROPS", "Cumulative strip", "Product of", "orders of magnitude",
+   "not a regular drop", "lineage", "cannot", "must". No per-class product table.
+9. `--json` carries the same class strings (RD1 asserts on JSON); uniques absent from PoB's list print "not in PoB's
+   unique list"; weapon-swap slots excluded; RD6 includes a test for the SKILL.md line.

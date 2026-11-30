@@ -1498,6 +1498,33 @@ def cmd_checkup(args):
         report_html.write(args.html, dict(r, guide=guide), icons=not args.no_icons)
 
 
+def render_readiness(r):
+    print(f"## Target readiness: {r['skill']} — {r['ascendancy'] or r['class']} (level {r['level']}), "
+          f"panel DPS {fmt(r['base_dps'])}")
+    print("\nFrom the build file alone, with PoB data. Facts only: what each piece is worth (leave-one-out, x2.00 = "
+          "removing it halves DPS) and how it is acquired; no judgement of when the build becomes playable.")
+    print(f"\n### Sources at x{r['min_mult']:.2f} or more, by acquisition\n")
+    print("| mult | piece | layer | acquisition | wearable from | note |\n|---|---|---|---|---|---|")
+    for x in r["sources"]:
+        m = "inf" if x["mult"] == float("inf") else f"x{x['mult']:.2f}"
+        print(f"| {m} | {x['name']} | {x['layer']} | {x['class']} | {x['wearable_from'] or ''} | {x['note']} |")
+    if r.get("unmeasured"):
+        print("\nNot measured (no blank of the base): " + ", ".join(f"{u['slot']} ({u['item']})" for u in r["unmeasured"]))
+    print("\n### Gates PoB data can state\n")
+    print("| gate | fact |\n|---|---|")
+    for g in r["gates"]:
+        print(f"| {g['gate']} | {g['fact']} |")
+    print("\nDrop sources are PoB's own Source lines; PoB has none for most uniques and no prices. Conditions are "
+          "scanned for keepers only for Rage, Low Life and Shock (others read \"not scanned\"). To decide a switch, "
+          "measure your own export at the time (SKILL.md rule 5).")
+
+
+def cmd_readiness(args):
+    """What a target build's DPS is made of, by how each piece is acquired, and the gates PoB data can state."""
+    from . import readiness
+    emit(args, readiness.run(args.build, min_mult=args.min, verbose=args.verbose), render_readiness)
+
+
 def cmd_switch(args):
     """Switch-readiness checklist: when a target skill becomes usable and what gates it."""
     emit(args, switch.gates(args.skill, args.cls), render_switch)
@@ -1814,6 +1841,8 @@ def main(argv=None):
     p.add_argument("--no-icons", action="store_true",
                    help="with --html: no skill or passive icons (Grinding Gear Games' art) in the page, e.g. to share it")
     p.set_defaults(fn=cmd_checkup)
+    p = build_cmd("readiness", cmd_readiness, "target build: each source by how it is acquired, and dated gates (facts only)")
+    p.add_argument("--min", type=float, default=1.05, help="smallest multiplier listed (default 1.05)")
     p = sub.add_parser("switch", help="switch readiness: when a target skill becomes usable and what gates it")
     p.add_argument("--skill", required=True)
     p.add_argument("--class", dest="cls", required=True)

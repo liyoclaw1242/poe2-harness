@@ -1771,6 +1771,122 @@ function commands.export_build(req)
 	return { build = jsonText }
 end
 
+-- Readiness facts of the loaded build (target), from PoB data only: equipped items (the active weapon set) with
+-- their requirements and, for uniques, PoB's Source line and league tag from its unique list; allocated nodes not
+-- connected to the class start, with what allows each (a radius jewel or an allocated node); ascendancy notables;
+-- main-group gems with tier; attributes. Every list is sorted so two runs give the same output.
+function commands.readiness_facts()
+	recalc()
+	local res = { items = {}, unconnected = {}, asc = {}, ascNodes = {}, gems = {} }
+	local set = build.itemsTab.activeItemSet
+	local swap = set and set.useSecondWeaponSet and true or false
+	local udb = {}
+	for name, item in pairs(main.uniqueDB and main.uniqueDB.list or {}) do
+		udb[((item.title or name):gsub(",.*", ""))] = { source = item.source, league = item.league }
+	end
+	local bySocket = {}
+	for slotName, slot in pairs(build.itemsTab.slots) do
+		local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
+		local isWeapon = slotName:match("^Weapon") ~= nil
+		local isSwap = slotName:match("Swap") ~= nil
+		if item and (not isWeapon or isSwap == swap) then
+			local title = ((item.title or item.name):gsub(",.*", ""))
+			local u = item.rarity == "UNIQUE" and udb[title] or nil
+			local r = item.requirements or {}
+			local row = { slot = slotName, name = item.name, rarity = item.rarity, base = item.baseName, type = item.type,
+				reqLevel = r.level or 0, reqStr = r.str or 0, reqDex = r.dex or 0, reqInt = r.int or 0,
+				source = u and u.source, league = u and u.league, inDb = u ~= nil,
+				weapon = (item.base and item.base.weapon) ~= nil, socket = slot.nodeId }
+			res.items[#res.items + 1] = row
+			if slot.nodeId then bySocket[slot.nodeId] = row end
+		end
+	end
+	table.sort(res.items, function(a, b) return a.slot < b.slot end)
+	-- PoB's own connection flag (BuildAllDependsAndPaths: weapon-set passives and alternate class starts included)
+	local spec = build.spec
+	local regular, ascN = 0, 0
+	for id, n in pairs(spec.allocNodes) do
+		if n.type ~= "ClassStart" and n.type ~= "AscendClassStart" then
+			if n.ascendancyName then
+				ascN = ascN + 1
+				res.ascNodes[#res.ascNodes + 1] = n.dn
+				if n.type == "Notable" then res.asc[#res.asc + 1] = n.dn end
+			else
+				regular = regular + 1
+			end
+			if not n.connectedToStart and not n.ascendancyName then
+				local hosts = {}
+				for _, h in ipairs(n.intuitiveLeapLikesAffecting or {}) do
+					local it = bySocket[h.id]
+					hosts[#hosts + 1] = it and { kind = "jewel", name = it.name } or { kind = "node", name = h.dn }
+				end
+				table.sort(hosts, function(a, b) return a.kind .. a.name < b.kind .. b.name end)
+				res.unconnected[#res.unconnected + 1] = { id = id, name = n.dn, type = n.type, hosts = hosts }
+			end
+		end
+	end
+	table.sort(res.unconnected, function(a, b) return a.id < b.id end)
+	table.sort(res.asc)
+	table.sort(res.ascNodes)
+	res.regularPoints, res.ascPoints = regular, ascN
+	local g = build.skillsTab.socketGroupList[build.mainSocketGroup]
+	for _, gem in ipairs(g and g.gemList or {}) do
+		local gd = gem.gemData
+		local ge = gd and gd.grantedEffect
+		if gd then
+			res.gems[#res.gems + 1] = { name = gd.name, level = gem.level, tier = gd.Tier or 0,
+				support = ge and ge.support or false, enabled = gem.enabled ~= false }
+		end
+	end
+	local o = build.calcsTab.mainOutput
+	res.out = { level = build.characterLevel, class = spec.curClassName, ascendancy = spec.curAscendClassName,
+		Str = o.Str, Dex = o.Dex, Int = o.Int, ReqStr = o.ReqStr, ReqDex = o.ReqDex, ReqInt = o.ReqInt,
+		Life = o.Life, ES = o.EnergyShield }
+	return res
+end
+
+-- Text scan for condition keepers: allocated nodes, equipped items (active set) and enabled gems in enabled groups
+-- whose name has each keyword. Sorted.
+function commands.readiness_text_scan(req)
+	local out = {}
+	local set = build.itemsTab.activeItemSet
+	local swap = set and set.useSecondWeaponSet and true or false
+	for _, kw in ipairs(req.keywords or {}) do
+		local hits = {}
+		for _, n in pairs(build.spec.allocNodes) do
+			for _, line in ipairs(n.sd or {}) do
+				if line:find(kw, 1, true) then
+					hits[#hits + 1] = { kind = n.ascendancyName and "ascendancy node" or "node", name = n.dn }
+					break
+				end
+			end
+		end
+		for slotName, slot in pairs(build.itemsTab.slots) do
+			local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
+			local isWeapon = slotName:match("^Weapon") ~= nil
+			if item and (not isWeapon or (slotName:match("Swap") ~= nil) == swap) then
+				for line in item:BuildRaw():gmatch("[^\n]+") do
+					if line:find(kw, 1, true) and not line:find("^Unique ID") and not line:find("^Source:") then
+						hits[#hits + 1] = { kind = "item", name = item.name }
+						break
+					end
+				end
+			end
+		end
+		for _, grp in ipairs(build.skillsTab.socketGroupList) do
+			if grp.enabled ~= false then
+				for _, gem in ipairs(grp.gemList) do
+					local nm = gem.gemData and gem.gemData.name or gem.nameSpec or ""
+					if gem.enabled ~= false and nm:find(kw, 1, true) then hits[#hits + 1] = { kind = "gem", name = nm } end
+				end
+			end
+		end
+		table.sort(hits, function(a, b) return a.kind .. a.name < b.kind .. b.name end)
+		out[kw] = hits
+	end
+	return out
+end
+
 -- Multiplier decomposition of the loaded build's main skill: how much DPS each
 -- support gem, ascendancy node, keystone/notable and jewel socket is worth.
 -- Each entry = DPS with everything / DPS with that one thing removed ("leave-one-out").
