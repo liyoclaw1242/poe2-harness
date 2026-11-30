@@ -1,0 +1,4 @@
+{"id":"Xtest02","result":[
+ {"id":"bbb1","listing":{"account":{"name":"tester_one"},"offers":[{"exchange":{"currency":"exalted","amount":405},"item":{"currency":"divine","amount":1,"stock":2}}]}},
+ {"id":"bbb2","listing":{"account":{"name":"tester_two"},"offers":[{"exchange":{"currency":"exalted","amount":415},"item":{"currency":"divine","amount":1,"stock":6}}]}}
+],"total":2}

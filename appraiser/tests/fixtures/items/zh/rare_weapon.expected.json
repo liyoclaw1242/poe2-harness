@@ -1,0 +1,32 @@
+{
+  "language": "zh-TW",
+  "item_class": "Two Hand Maces",
+  "item_class_text": "雙手錘",
+  "rarity": "Rare",
+  "name": "悲鳴喪鐘",
+  "base_type": "眾神之錘",
+  "quality": 20,
+  "properties": [
+    { "name": "Physical Damage", "values": [101, 187], "augmented": true },
+    { "name": "Fire Damage", "values": [21, 38], "augmented": true },
+    { "name": "Critical Hit Chance", "values": [6.5], "augmented": true },
+    { "name": "Attacks per Second", "values": [1.32], "augmented": true }
+  ],
+  "requirements": { "level": 52, "str": 98 },
+  "sockets": 2,
+  "item_level": 79,
+  "modifiers": [
+    { "kind": "fractured", "lines": ["+120 命中值 (fractured)"], "values": [120], "template": "+# 命中值",
+      "stat": { "id": "fractured.stat_691932474", "value": 120 } },
+    { "kind": "explicit", "lines": ["增加 121% 物理傷害"], "values": [121], "template": "增加 #% 物理傷害",
+      "stat": { "id": "explicit.stat_1509134228", "value": 121 } },
+    { "kind": "explicit", "lines": ["附加 9 至 16 物理傷害"], "values": [9, 16], "template": "附加 # 至 # 物理傷害",
+      "stat": { "id": "explicit.stat_1940865751", "value": 12.5 } },
+    { "kind": "explicit", "lines": ["附加 21 至 38 火焰傷害"], "values": [21, 38], "template": "附加 # 至 # 火焰傷害",
+      "stat": { "id": "explicit.stat_709508406", "value": 29.5 } },
+    { "kind": "explicit", "lines": ["增加 10% 攻擊速度"], "values": [10], "template": "增加 #% 攻擊速度",
+      "stat": { "id": "explicit.stat_210067635", "value": 10 } },
+    { "kind": "explicit", "lines": ["+1.5% 暴擊率"], "values": [1.5], "template": "+#% 暴擊率",
+      "stat": { "id": "explicit.stat_518292764", "value": 1.5 } }
+  ]
+}

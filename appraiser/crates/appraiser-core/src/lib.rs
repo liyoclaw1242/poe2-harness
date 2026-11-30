@@ -3,14 +3,21 @@
 //!
 //! This crate does no I/O: no files, no clock, no network. Everything it needs is passed in.
 
+pub mod exchange;
 pub mod item;
+pub mod lang;
 pub mod link;
+pub mod ninja;
 pub mod num;
 pub mod pack;
 pub mod price;
+pub mod pseudo;
 pub mod query;
+pub mod related;
 pub mod stats;
 pub mod text;
+pub mod tiers;
+pub mod uniques;
 
 pub use item::{parse, Item, Modifier, ParseError};
 pub use num::Num;

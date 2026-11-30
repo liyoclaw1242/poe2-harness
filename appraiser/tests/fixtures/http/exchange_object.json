@@ -1,0 +1,6 @@
+{"id":"Xtest01","complexity":null,"result":{
+ "aaa1":{"id":"aaa1","item":null,"listing":{"indexed":"2026-11-30T10:00:00Z","account":{"name":"tester_one","online":{"league":"Standard"}},"offers":[{"exchange":{"currency":"exalted","amount":410,"whisper":"tester_one offers"},"item":{"currency":"divine","amount":1,"stock":4,"id":"aaa1"}}]}},
+ "aaa2":{"id":"aaa2","item":null,"listing":{"indexed":"2026-11-30T10:05:00Z","account":{"name":"tester_two"},"offers":[{"exchange":{"currency":"exalted","amount":800},"item":{"currency":"divine","amount":2,"stock":10}}]}},
+ "aaa3":{"id":"aaa3","item":null,"listing":{"indexed":"2026-11-30T10:10:00Z","account":{"name":"tester_three"},"offers":[{"exchange":{"currency":"exalted","amount":420},"item":{"currency":"divine","amount":1,"stock":1}}]}},
+ "aaa4":{"id":"aaa4","item":null,"listing":{"indexed":"2026-11-30T10:15:00Z","account":{"name":"tester_four"},"offers":[{"exchange":{"currency":"exalted"},"item":{"currency":"divine","amount":1}}]}}
+},"total":4}

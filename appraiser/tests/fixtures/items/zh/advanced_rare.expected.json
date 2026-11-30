@@ -1,0 +1,251 @@
+{
+  "language": "zh-TW",
+  "item_class": "Rings",
+  "item_class_text": "戒指",
+  "rarity": "Rare",
+  "name": "幽暗之環",
+  "base_type": "藍玉戒指",
+  "requirements": {
+    "level": 52
+  },
+  "item_level": 79,
+  "modifiers": [
+    {
+      "kind": "implicit",
+      "lines": [
+        "+24(20-30)% 冰冷抗性 (implicit)"
+      ],
+      "values": [
+        24
+      ],
+      "template": "+#% 冰冷抗性",
+      "stat": {
+        "id": "implicit.stat_4220027924",
+        "value": 24
+      },
+      "affix": {
+        "type": "Implicit",
+        "tags": [
+          "元素",
+          "冰冷",
+          "抗性"
+        ]
+      },
+      "ranges": [
+        [
+          20,
+          30
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+35(30-40) 命中值"
+      ],
+      "values": [
+        35
+      ],
+      "template": "+# 命中值",
+      "stat": {
+        "id": "explicit.stat_803737631",
+        "value": 35
+      },
+      "affix": {
+        "type": "Prefix",
+        "name": "精準",
+        "tier": 4,
+        "tags": [
+          "傷害",
+          "物理",
+          "攻擊"
+        ]
+      },
+      "ranges": [
+        [
+          30,
+          40
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "攻擊附加 3(2-4) 至 7(6-8) 物理傷害"
+      ],
+      "values": [
+        3,
+        7
+      ],
+      "template": "攻擊附加 # 至 # 物理傷害",
+      "stat": {
+        "id": "explicit.stat_3032590688",
+        "value": 5
+      },
+      "affix": {
+        "type": "Prefix",
+        "name": "精準",
+        "tier": 4,
+        "tags": [
+          "傷害",
+          "物理",
+          "攻擊"
+        ]
+      },
+      "ranges": [
+        [
+          2,
+          4
+        ],
+        [
+          6,
+          8
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+52(45-54) 最大生命"
+      ],
+      "values": [
+        52
+      ],
+      "template": "+# 最大生命",
+      "stat": {
+        "id": "explicit.stat_3299347043",
+        "value": 52
+      },
+      "affix": {
+        "type": "Prefix",
+        "name": "肥碩",
+        "tier": 6,
+        "tags": [
+          "生命"
+        ]
+      },
+      "ranges": [
+        [
+          45,
+          54
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+28(25-29) 最大魔力"
+      ],
+      "values": [
+        28
+      ],
+      "template": "+# 最大魔力",
+      "stat": {
+        "id": "explicit.stat_1050105434",
+        "value": 28
+      },
+      "affix": {
+        "type": "Prefix",
+        "name": "湛藍",
+        "tier": 7,
+        "tags": [
+          "魔力"
+        ]
+      },
+      "ranges": [
+        [
+          25,
+          29
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+11(9-12) 點力量"
+      ],
+      "values": [
+        11
+      ],
+      "template": "+# 點力量",
+      "stat": {
+        "id": "explicit.stat_4080418644",
+        "value": 11
+      },
+      "affix": {
+        "type": "Suffix",
+        "name": "角力士",
+        "tier": 7,
+        "tags": [
+          "能力"
+        ]
+      },
+      "ranges": [
+        [
+          9,
+          12
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+31(31-35)% 火焰抗性"
+      ],
+      "values": [
+        31
+      ],
+      "template": "+#% 火焰抗性",
+      "stat": {
+        "id": "explicit.stat_3372524247",
+        "value": 31
+      },
+      "affix": {
+        "type": "Suffix",
+        "name": "熔爐",
+        "tier": 5,
+        "tags": [
+          "元素",
+          "火焰",
+          "抗性"
+        ]
+      },
+      "ranges": [
+        [
+          31,
+          35
+        ]
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+18(16-20)% 閃電抗性"
+      ],
+      "values": [
+        18
+      ],
+      "template": "+#% 閃電抗性",
+      "stat": {
+        "id": "explicit.stat_1671376347",
+        "value": 18
+      },
+      "affix": {
+        "type": "Suffix",
+        "name": "暴風",
+        "tier": 8,
+        "tags": [
+          "元素",
+          "閃電",
+          "抗性"
+        ]
+      },
+      "ranges": [
+        [
+          16,
+          20
+        ]
+      ]
+    }
+  ]
+}

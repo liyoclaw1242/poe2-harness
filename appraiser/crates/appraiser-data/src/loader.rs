@@ -1,6 +1,8 @@
 //! Reads and writes a pack directory (`stats.json`, `mods.json`, `bases.json`, `meta.json`).
 
-use appraiser_core::pack::{BaseEntry, Meta, ModEntry, Pack, StatEntry, SCHEMA_VERSION};
+use appraiser_core::pack::{
+    BaseEntry, Meta, ModEntry, Pack, StatEntry, UniqueEntry, SCHEMA_VERSION,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::ffi::OsStr;
@@ -11,7 +13,13 @@ pub const DATAGEN_COMMAND: &str =
     "cargo run -p appraiser-datagen -- --pob ../vendor/PathOfBuilding-PoE2 --out data/generated";
 
 /// Files of a pack directory.
-pub const PACK_FILES: [&str; 4] = ["stats.json", "mods.json", "bases.json", "meta.json"];
+pub const PACK_FILES: [&str; 5] = [
+    "stats.json",
+    "mods.json",
+    "bases.json",
+    "uniques.json",
+    "meta.json",
+];
 
 #[derive(Debug)]
 pub enum LoadError {
@@ -103,7 +111,8 @@ pub fn load_pack(dir: &Path) -> Result<(Pack, Meta), LoadError> {
     let stats: Vec<StatEntry> = read_json(dir, "stats.json")?;
     let mods: Vec<ModEntry> = read_json(dir, "mods.json")?;
     let bases: Vec<BaseEntry> = read_json(dir, "bases.json")?;
-    Ok((Pack::new(stats, mods, bases), meta))
+    let uniques: Vec<UniqueEntry> = read_json(dir, "uniques.json")?;
+    Ok((Pack::new(stats, mods, bases).with_uniques(uniques), meta))
 }
 
 /// Pretty JSON with sorted object keys (serde_json's map is ordered by key).
@@ -114,7 +123,8 @@ fn write_sorted<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     std::fs::write(path, text)
 }
 
-/// Writes a pack directory as pretty JSON with sorted keys, in the order given.
+/// Writes a pack directory as pretty JSON with sorted keys, in the order given, with an empty
+/// `uniques.json`.
 pub fn write_pack(
     dir: &Path,
     stats: &[StatEntry],
@@ -122,7 +132,20 @@ pub fn write_pack(
     bases: &[BaseEntry],
     meta: &Meta,
 ) -> std::io::Result<()> {
+    write_pack_full(dir, stats, mods, bases, &[], meta)
+}
+
+/// Writes every file of a schema-2 pack.
+pub fn write_pack_full(
+    dir: &Path,
+    stats: &[StatEntry],
+    mods: &[ModEntry],
+    bases: &[BaseEntry],
+    uniques: &[UniqueEntry],
+    meta: &Meta,
+) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
+    write_sorted(&dir.join("uniques.json"), &uniques)?;
     write_sorted(&dir.join("stats.json"), &stats)?;
     write_sorted(&dir.join("mods.json"), &mods)?;
     write_sorted(&dir.join("bases.json"), &bases)?;

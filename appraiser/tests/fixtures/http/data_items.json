@@ -1,0 +1,8 @@
+{"result":[
+ {"id":"accessory","label":"Accessories","entries":[
+  {"type":"Sapphire Ring","text":"Test Band Sapphire Ring","name":"Test Band","flags":{"unique":true}},
+  {"type":"Sapphire Ring","text":"Trade Only Band Sapphire Ring","name":"Trade Only Band","flags":{"unique":true}},
+  {"type":"Sapphire Ring"},
+  {"type":"Gold Amulet","text":"Hollow Choir Gold Amulet","name":"Hollow Choir","flags":{"unique":true}}
+ ]}
+]}

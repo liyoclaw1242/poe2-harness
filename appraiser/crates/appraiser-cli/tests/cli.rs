@@ -558,6 +558,7 @@ fn q4_q9_cli_says_basic_and_refuses_tw() {
         "{}",
         o.out
     );
+    // DR1 (deliberate update): tw is accepted now; English text on tw is refused (RL3)
     let (o, _) = run_guarded(
         &[
             "query",
@@ -573,7 +574,7 @@ fn q4_q9_cli_says_basic_and_refuses_tw() {
         &cache,
     );
     assert_eq!(o.code, 2);
-    assert!(o.err.contains("phase 2"), "{}", o.err);
+    assert!(o.err.contains("TW realm"), "{}", o.err);
     let _ = std::fs::remove_dir_all(&cache);
 }
 

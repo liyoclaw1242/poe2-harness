@@ -1,0 +1,28 @@
+{
+  "language": "zh-TW",
+  "item_class": "Rings",
+  "item_class_text": "戒指",
+  "rarity": "Rare",
+  "name": "幽暗之環",
+  "base_type": "藍玉戒指",
+  "requirements": { "level": 52 },
+  "item_level": 79,
+  "modifiers": [
+    { "kind": "implicit", "lines": ["+24% 冰冷抗性 (implicit)"], "values": [24], "template": "+#% 冰冷抗性",
+      "stat": { "id": "implicit.stat_4220027924", "value": 24 } },
+    { "kind": "explicit", "lines": ["+35 命中值"], "values": [35], "template": "+# 命中值",
+      "stat": { "id": "explicit.stat_803737631", "value": 35 } },
+    { "kind": "explicit", "lines": ["攻擊附加 3 至 7 物理傷害"], "values": [3, 7], "template": "攻擊附加 # 至 # 物理傷害",
+      "stat": { "id": "explicit.stat_3032590688", "value": 5 } },
+    { "kind": "explicit", "lines": ["+52 最大生命"], "values": [52], "template": "+# 最大生命",
+      "stat": { "id": "explicit.stat_3299347043", "value": 52 } },
+    { "kind": "explicit", "lines": ["+28 最大魔力"], "values": [28], "template": "+# 最大魔力",
+      "stat": { "id": "explicit.stat_1050105434", "value": 28 } },
+    { "kind": "explicit", "lines": ["+11 點力量"], "values": [11], "template": "+# 點力量",
+      "stat": { "id": "explicit.stat_4080418644", "value": 11 } },
+    { "kind": "explicit", "lines": ["+31% 火焰抗性"], "values": [31], "template": "+#% 火焰抗性",
+      "stat": { "id": "explicit.stat_3372524247", "value": 31 } },
+    { "kind": "explicit", "lines": ["+18% 閃電抗性"], "values": [18], "template": "+#% 閃電抗性",
+      "stat": { "id": "explicit.stat_1671376347", "value": 18 } }
+  ]
+}

@@ -28,8 +28,10 @@ impl Templated {
     }
 }
 
+/// A character that glues to a following digit (so `x2` is not the number 2). ASCII only:
+/// Traditional Chinese text writes numbers directly after characters (`附加9至16`).
 fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 fn starts_number(chars: &[char], i: usize) -> bool {

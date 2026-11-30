@@ -1,0 +1,10 @@
+{"result":[
+ {"id":"pseudo","label":"Pseudo","entries":[{"id":"pseudo.pseudo_total_life","text":"+# total maximum Life","type":"pseudo"}]},
+ {"id":"explicit","label":"Explicit","entries":[
+  {"id":"explicit.stat_3299347043","text":"# to maximum Life","type":"explicit"},
+  {"id":"explicit.stat_4080418644","text":"# to Strength","type":"explicit"},
+  {"id":"explicit.stat_9000000002","text":"#% increased Test Quantity in Area","type":"explicit"},
+  {"id":"explicit.stat_9000000002","text":"#% increased Test Quantity in Map","type":"explicit"}
+ ]},
+ {"id":"implicit","label":"Implicit","entries":[{"id":"implicit.stat_4220027924","text":"#% to Cold Resistance","type":"implicit"}]}
+]}

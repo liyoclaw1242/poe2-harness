@@ -1,0 +1,14 @@
+{
+  "language": "zh-TW",
+  "item_class": "Wands",
+  "item_class_text": "法杖",
+  "rarity": "Magic",
+  "requirements": { "level": 18 },
+  "item_level": 24,
+  "modifiers": [
+    { "kind": "explicit", "lines": ["增加 22% 法術傷害"], "values": [22], "template": "增加 #% 法術傷害",
+      "stat": { "id": "explicit.stat_2974417149", "value": 22 } },
+    { "kind": "explicit", "lines": ["+18 最大魔力"], "values": [18], "template": "+# 最大魔力",
+      "stat": { "id": "explicit.stat_1050105434", "value": 18 } }
+  ]
+}

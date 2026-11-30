@@ -60,6 +60,25 @@ pub enum ModSelection {
     Indices(Vec<usize>),
 }
 
+/// How a modifier is searched (ME1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mechanism {
+    /// The group the line was copied with (phase-1 behaviour).
+    Copied,
+    Explicit,
+    Fractured,
+    Desecrated,
+    Crafted,
+    Rune,
+    /// Any of explicit, fractured, desecrated, crafted (a `count` group).
+    Any,
+}
+
+/// Property filter names (PF1) and the `equipment_filters` id each one sends.
+pub const PROPERTY_FILTERS: [&str; 10] = [
+    "dps", "pdps", "edps", "aps", "crit", "ar", "ev", "es", "block", "spirit",
+];
+
 #[derive(Clone, Debug)]
 pub struct QueryOptions {
     pub status: String,
@@ -67,6 +86,22 @@ pub struct QueryOptions {
     pub mods: ModSelection,
     /// `--base`: add the base type to rare and magic queries.
     pub include_base: bool,
+    /// Pseudo totals for rare and magic equipment (PS3). The library default is off so that
+    /// `QueryOptions::default()` keeps phase-1 bodies; the CLI turns it on unless `--no-pseudo`.
+    pub pseudo: bool,
+    /// Target realm (RL3 checks).
+    pub realm: Realm,
+    /// Ids the target realm lists (DR3); `None` means every matched id is searchable.
+    pub realm_ids: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    /// Per-modifier mechanisms: `(None, m)` applies to every selected modifier, `(Some(i), m)` to
+    /// the 1-based index `i` and wins over a general one.
+    pub mechanisms: Vec<(Option<usize>, Mechanism)>,
+    /// `--props` names (PF1).
+    pub props: Vec<String>,
+    /// `--ilvl-min` (PF3).
+    pub ilvl_min: Option<u32>,
+    /// `--corrupted yes|no` (PF3).
+    pub corrupted: Option<bool>,
 }
 
 impl Default for QueryOptions {
@@ -76,6 +111,13 @@ impl Default for QueryOptions {
             tolerance_pct: DEFAULT_TOLERANCE_PCT,
             mods: ModSelection::Default,
             include_base: false,
+            pseudo: false,
+            realm: Realm::Intl,
+            realm_ids: None,
+            mechanisms: Vec::new(),
+            props: Vec::new(),
+            ilvl_min: None,
+            corrupted: None,
         }
     }
 }
@@ -89,6 +131,15 @@ pub enum QueryError {
     /// `tw` is accepted from phase 2.
     RealmNotYet(String),
     UnknownRealm(String),
+    /// English item text on the TW realm (RL3).
+    EnglishOnTw,
+    /// Traditional Chinese text on `intl` where an English name would be needed (RL3).
+    NeedsEnglishName(String),
+    InvalidMechanism(String),
+    InvalidProperty(String),
+    /// `securable`/`available` on the bulk exchange (BX1).
+    InvalidExchangeStatus(String),
+    Unimplemented,
 }
 
 impl std::fmt::Display for QueryError {
@@ -109,7 +160,29 @@ impl std::fmt::Display for QueryError {
                 f,
                 "realm '{r}' arrives in phase 2; phase 1 supports the international realm (intl) only"
             ),
-            QueryError::UnknownRealm(r) => write!(f, "unknown realm '{r}'; phase 1 accepts intl"),
+            QueryError::UnknownRealm(r) => write!(f, "unknown realm '{r}'; use intl or tw"),
+            QueryError::EnglishOnTw => write!(
+                f,
+                "English item text on the TW realm is refused: whether the TW site accepts English names is unverified; use a Traditional Chinese client or --realm intl"
+            ),
+            QueryError::NeedsEnglishName(what) => write!(
+                f,
+                "{what} needs the English name, which is unknown for Traditional Chinese text on the international realm; use --realm tw or an English client"
+            ),
+            QueryError::InvalidMechanism(m) => write!(
+                f,
+                "invalid --mechanism '{m}'; use copied, explicit, fractured, desecrated, crafted, rune or any, optionally as <index>=<mechanism>"
+            ),
+            QueryError::InvalidProperty(p) => write!(
+                f,
+                "invalid --props name '{p}'; use {}",
+                PROPERTY_FILTERS.join(", ")
+            ),
+            QueryError::InvalidExchangeStatus(s) => write!(
+                f,
+                "status '{s}' is not offered on the bulk exchange; use online, onlineleague or any"
+            ),
+            QueryError::Unimplemented => write!(f, "not implemented"),
         }
     }
 }
@@ -120,13 +193,23 @@ impl std::error::Error for QueryError {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Realm {
     Intl,
+    Tw,
+}
+
+impl Realm {
+    pub fn name(self) -> &'static str {
+        match self {
+            Realm::Intl => "intl",
+            Realm::Tw => "tw",
+        }
+    }
 }
 
 /// `--realm` value.
 pub fn parse_realm(s: &str) -> Result<Realm, QueryError> {
     match s {
         "intl" => Ok(Realm::Intl),
-        "tw" => Err(QueryError::RealmNotYet(s.to_string())),
+        "tw" => Ok(Realm::Tw),
         _ => Err(QueryError::UnknownRealm(s.to_string())),
     }
 }
@@ -240,6 +323,45 @@ pub struct BuiltQuery {
     pub filters: Vec<FilterRow>,
     /// Notes for the user, e.g. a requested modifier that cannot become a filter.
     pub notes: Vec<String>,
+    /// Pseudo filters, sent first (PS3).
+    pub pseudo: Vec<PseudoRow>,
+    /// Modifiers absorbed into a pseudo total: (1-based index, pseudo id) (PS4).
+    pub absorbed: Vec<(usize, String)>,
+    /// `count` groups for `--mechanism any` (ME3).
+    pub count_groups: Vec<CountGroup>,
+    /// Property filters sent (PF1).
+    pub props: Vec<PropRow>,
+}
+
+/// One pseudo filter.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PseudoRow {
+    pub id: String,
+    pub sum: Num,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<Num>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<Num>,
+}
+
+/// One `count` group of `--mechanism any`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct CountGroup {
+    pub index: usize,
+    pub ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<Num>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<Num>,
+}
+
+/// One property filter.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PropRow {
+    pub name: String,
+    pub value: Num,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<Num>,
 }
 
 impl BuiltQuery {
@@ -264,8 +386,154 @@ fn default_selected(kind: ModKind) -> bool {
     )
 }
 
+/// `--mechanism` value: `<m>` or `<index>=<m>`.
+pub fn parse_mechanism(s: &str) -> Result<(Option<usize>, Mechanism), QueryError> {
+    let bad = || QueryError::InvalidMechanism(s.to_string());
+    let (index, name) = match s.split_once('=') {
+        Some((i, m)) => {
+            let i: usize = i.trim().parse().map_err(|_| bad())?;
+            if i == 0 {
+                return Err(bad());
+            }
+            (Some(i), m.trim())
+        }
+        None => (None, s.trim()),
+    };
+    let m = match name {
+        "copied" => Mechanism::Copied,
+        "explicit" => Mechanism::Explicit,
+        "fractured" => Mechanism::Fractured,
+        "desecrated" => Mechanism::Desecrated,
+        "crafted" => Mechanism::Crafted,
+        "rune" => Mechanism::Rune,
+        "any" => Mechanism::Any,
+        _ => return Err(bad()),
+    };
+    Ok((index, m))
+}
+
+/// `--props` value: a comma list of `PROPERTY_FILTERS` names.
+pub fn parse_props(s: &str) -> Result<Vec<String>, QueryError> {
+    let mut out = Vec::new();
+    for p in s.split(',').map(str::trim) {
+        if !PROPERTY_FILTERS.contains(&p) {
+            return Err(QueryError::InvalidProperty(p.to_string()));
+        }
+        if !out.iter().any(|x: &String| x == p) {
+            out.push(p.to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn property<'a>(item: &'a Item, name: &str) -> Option<&'a crate::item::Property> {
+    item.properties.iter().find(|p| p.name == name)
+}
+
+/// Sum of the means of the min-max pairs of a damage property.
+fn damage_mean(item: &Item, name: &str) -> Option<f64> {
+    let p = property(item, name)?;
+    let v: Vec<f64> = p.values.iter().map(|n| n.0).collect();
+    if v.len() < 2 {
+        return None;
+    }
+    Some(
+        v.chunks(2)
+            .filter(|c| c.len() == 2)
+            .map(|c| (c[0] + c[1]) / 2.0)
+            .sum(),
+    )
+}
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// PF2: the value of a property filter from the parsed properties (damage rounded to 0.1).
+pub fn property_value(item: &Item, name: &str) -> Option<f64> {
+    let first = |p: &str| {
+        property(item, p)
+            .and_then(|x| x.values.first())
+            .map(|n| n.0)
+    };
+    let aps = first("Attacks per Second");
+    let ele = || -> Option<f64> {
+        let parts: Vec<f64> = ["Fire Damage", "Cold Damage", "Lightning Damage"]
+            .iter()
+            .filter_map(|n| damage_mean(item, n))
+            .collect();
+        if parts.is_empty() {
+            damage_mean(item, "Elemental Damage")
+        } else {
+            Some(parts.iter().sum())
+        }
+    };
+    match name {
+        "pdps" => Some(round1(damage_mean(item, "Physical Damage")? * aps?)),
+        "edps" => Some(round1(ele()? * aps?)),
+        "dps" => {
+            let a = aps?;
+            let phys = damage_mean(item, "Physical Damage");
+            let e = ele();
+            let chaos = damage_mean(item, "Chaos Damage");
+            if phys.is_none() && e.is_none() && chaos.is_none() {
+                return None;
+            }
+            Some(round1(
+                (phys.unwrap_or(0.0) + e.unwrap_or(0.0) + chaos.unwrap_or(0.0)) * a,
+            ))
+        }
+        "aps" => aps,
+        "crit" => first("Critical Hit Chance"),
+        "ar" => first("Armour"),
+        "ev" => first("Evasion Rating"),
+        "es" => first("Energy Shield"),
+        "block" => first("Block chance"),
+        "spirit" => first("Spirit"),
+        _ => None,
+    }
+}
+
+fn mechanism_for(opts: &QueryOptions, index: usize) -> Mechanism {
+    opts.mechanisms
+        .iter()
+        .find(|(i, _)| *i == Some(index))
+        .or_else(|| opts.mechanisms.iter().find(|(i, _)| i.is_none()))
+        .map(|(_, m)| *m)
+        .unwrap_or(Mechanism::Copied)
+}
+
+fn group_of(m: Mechanism) -> Option<&'static str> {
+    match m {
+        Mechanism::Explicit => Some("explicit"),
+        Mechanism::Fractured => Some("fractured"),
+        Mechanism::Desecrated => Some("desecrated"),
+        Mechanism::Crafted => Some("crafted"),
+        Mechanism::Rune => Some("rune"),
+        Mechanism::Copied | Mechanism::Any => None,
+    }
+}
+
+fn filter_json(id: &str, b: &Bounds) -> Value {
+    let mut f = Map::new();
+    f.insert("id".into(), json!(id));
+    let mut v = Map::new();
+    if let Some(m) = b.min {
+        v.insert("min".into(), json!(m));
+    }
+    if let Some(m) = b.max {
+        v.insert("max".into(), json!(m));
+    }
+    if !v.is_empty() {
+        f.insert("value".into(), Value::Object(v));
+    }
+    Value::Object(f)
+}
+
 /// Builds the search request body for an item.
 pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, QueryError> {
+    use crate::lang::Language;
+    use crate::pseudo;
     let status = parse_status(&opts.status)?;
     if opts.tolerance_pct > 100 {
         return Err(QueryError::InvalidTolerance(opts.tolerance_pct));
@@ -275,16 +543,50 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             return Err(QueryError::ModIndexOutOfRange(*bad));
         }
     }
+    let zh = item.language == Some(Language::ZhTw);
     let rarity = item.rarity.as_deref().unwrap_or("");
     let class = item.item_class.as_deref().unwrap_or("");
     let category = category_for_class(class);
     let unique = rarity == "Unique";
-    let equipment = matches!(rarity, "Rare" | "Magic") && category.is_some();
+    let equipment = matches!(rarity, "Rare" | "Magic")
+        && (category.is_some() || (zh && item.item_class.is_none()));
+    let mut notes = Vec::new();
+
+    // RL3
+    match (opts.realm, zh) {
+        (Realm::Tw, false) => return Err(QueryError::EnglishOnTw),
+        (Realm::Intl, true) => {
+            let what = if unique && item.unidentified {
+                Some("an unidentified unique")
+            } else if unique {
+                Some("a unique")
+            } else if !equipment {
+                Some("this kind of item (currency, gem or other base-type search)")
+            } else if opts.include_base {
+                Some("--base")
+            } else {
+                None
+            };
+            if let Some(w) = what {
+                return Err(QueryError::NeedsEnglishName(w.to_string()));
+            }
+        }
+        _ => {}
+    }
+    if zh && item.item_class.is_none() {
+        notes.push(format!(
+            "unknown item class '{}'; searching without a category",
+            item.item_class_text.as_deref().unwrap_or("?")
+        ));
+    }
+    let realm_ok = |id: &str| opts.realm_ids.as_ref().is_none_or(|s| s.contains(id));
 
     let mut query = Map::new();
     query.insert("status".into(), json!({ "option": status }));
     let mut type_filters = Map::new();
     let mut misc_filters = Map::new();
+    let mut map_filters = Map::new();
+    let mut equipment_filters = Map::new();
     let mut basic = false;
 
     if unique {
@@ -318,16 +620,75 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                 misc_filters.insert("gem_level".into(), json!({ "min": l }));
             }
         }
+        if let Some(t) = item.waystone_tier {
+            map_filters.insert("map_tier".into(), json!({ "min": t, "max": t }));
+        }
+    }
+
+    // pseudo totals (PS)
+    let mut pseudo_rows = Vec::new();
+    let mut absorbed: Vec<(usize, String)> = Vec::new();
+    if opts.pseudo && equipment && !unique {
+        let mut sums: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+        for m in &item.modifiers {
+            let Some(v) = m.stat.as_ref().and_then(|s| s.value) else {
+                continue;
+            };
+            for (pid, w) in &m.pseudo {
+                let key = if pseudo::ELEMENTS.contains(&pid.as_str()) {
+                    pseudo::TOTAL_ELEMENTAL
+                } else {
+                    pseudo::EMIT_ORDER
+                        .iter()
+                        .find(|e| **e == pid.as_str())
+                        .copied()
+                        .unwrap_or("")
+                };
+                if !key.is_empty() {
+                    *sums.entry(key).or_insert(0.0) += v.0 * w;
+                }
+            }
+        }
+        for pid in pseudo::EMIT_ORDER {
+            let sum = sums.get(pid).copied().unwrap_or(0.0);
+            if sum == 0.0 || !realm_ok(pid) {
+                continue;
+            }
+            let b = filter_bounds(sum, opts.tolerance_pct);
+            pseudo_rows.push(PseudoRow {
+                id: pid.to_string(),
+                sum: Num(sum),
+                min: b.min,
+                max: b.max,
+            });
+        }
+        for (i, m) in item.modifiers.iter().enumerate() {
+            let hit = m.pseudo.iter().find_map(|(pid, _)| {
+                let key = if pseudo::ELEMENTS.contains(&pid.as_str()) {
+                    pseudo::TOTAL_ELEMENTAL
+                } else {
+                    pid.as_str()
+                };
+                pseudo_rows
+                    .iter()
+                    .find(|r| r.id == key)
+                    .map(|r| r.id.clone())
+            });
+            if let Some(pid) = hit {
+                absorbed.push((i + 1, pid));
+            }
+        }
     }
 
     // stat filters (not for basic queries)
     let mut rows = Vec::new();
-    let mut notes = Vec::new();
+    let mut count_groups = Vec::new();
     if !basic {
         for (i, m) in item.modifiers.iter().enumerate() {
             let index = i + 1;
+            let is_absorbed = absorbed.iter().any(|(a, _)| *a == index);
             let selected = match &opts.mods {
-                ModSelection::Default => !unique && default_selected(m.kind),
+                ModSelection::Default => !unique && default_selected(m.kind) && !is_absorbed,
                 ModSelection::All => true,
                 ModSelection::None => false,
                 ModSelection::Indices(ix) => ix.contains(&index),
@@ -355,45 +716,149 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                     max: None,
                 },
             };
+            let rest = stat.id.split_once('.').map(|(_, r)| r).unwrap_or("");
+            let available =
+                |id: &str| (id == stat.id || m.mech_ids.iter().any(|x| x == id)) && realm_ok(id);
+            let mechanism = mechanism_for(opts, index);
+            let id = match mechanism {
+                Mechanism::Copied => stat.id.clone(),
+                Mechanism::Any => {
+                    let ids: Vec<String> = ["explicit", "fractured", "desecrated", "crafted"]
+                        .iter()
+                        .map(|g| format!("{g}.{rest}"))
+                        .filter(|id| available(id))
+                        .collect();
+                    match ids.len() {
+                        0 => {
+                            notes.push(format!("modifier [{index}] is not searchable under any mechanism on this realm"));
+                            continue;
+                        }
+                        1 => ids[0].clone(),
+                        _ => {
+                            count_groups.push(CountGroup {
+                                index,
+                                ids,
+                                min: bounds.min,
+                                max: bounds.max,
+                            });
+                            continue;
+                        }
+                    }
+                }
+                named => {
+                    let g = group_of(named).unwrap_or("explicit");
+                    let id = format!("{g}.{rest}");
+                    if !available(&id) {
+                        notes.push(format!(
+                            "modifier [{index}] is not searchable as {g}; it is not sent"
+                        ));
+                        continue;
+                    }
+                    id
+                }
+            };
+            if !realm_ok(&id) {
+                notes.push(format!(
+                    "modifier [{index}] is not searchable on this realm; it is not sent"
+                ));
+                continue;
+            }
             rows.push(FilterRow {
                 index,
-                id: stat.id.clone(),
+                id,
                 text: m.lines.join(" "),
                 min: bounds.min,
                 max: bounds.max,
             });
         }
     }
-    if !rows.is_empty() {
-        let filters: Vec<Value> = rows
+    let mut groups = Vec::new();
+    let mut and: Vec<Value> = pseudo_rows
+        .iter()
+        .map(|r| {
+            filter_json(
+                &r.id,
+                &Bounds {
+                    min: r.min,
+                    max: r.max,
+                },
+            )
+        })
+        .collect();
+    and.extend(rows.iter().map(|r| {
+        filter_json(
+            &r.id,
+            &Bounds {
+                min: r.min,
+                max: r.max,
+            },
+        )
+    }));
+    if !and.is_empty() {
+        groups.push(json!({ "type": "and", "filters": and }));
+    }
+    for g in &count_groups {
+        let filters: Vec<Value> = g
+            .ids
             .iter()
-            .map(|r| {
-                let mut f = Map::new();
-                f.insert("id".into(), json!(r.id));
-                let mut v = Map::new();
-                if let Some(m) = r.min {
-                    v.insert("min".into(), json!(m));
-                }
-                if let Some(m) = r.max {
-                    v.insert("max".into(), json!(m));
-                }
-                if !v.is_empty() {
-                    f.insert("value".into(), Value::Object(v));
-                }
-                Value::Object(f)
+            .map(|id| {
+                filter_json(
+                    id,
+                    &Bounds {
+                        min: g.min,
+                        max: g.max,
+                    },
+                )
             })
             .collect();
-        query.insert(
-            "stats".into(),
-            json!([{ "type": "and", "filters": filters }]),
+        groups.push(json!({ "type": "count", "value": { "min": 1 }, "filters": filters }));
+    }
+    if !groups.is_empty() {
+        query.insert("stats".into(), Value::Array(groups));
+    }
+
+    // property and item filters (PF)
+    let mut props = Vec::new();
+    for name in &opts.props {
+        match property_value(item, name) {
+            Some(v) => {
+                let b = filter_bounds(v, opts.tolerance_pct);
+                let mut f = Map::new();
+                if let Some(m) = b.min {
+                    f.insert("min".into(), json!(m));
+                }
+                if !f.is_empty() {
+                    equipment_filters.insert(name.clone(), Value::Object(f));
+                }
+                props.push(PropRow {
+                    name: name.clone(),
+                    value: Num(v),
+                    min: b.min,
+                });
+            }
+            None => notes.push(format!("the item has no property for --props {name}")),
+        }
+    }
+    if let Some(l) = opts.ilvl_min {
+        type_filters.insert("ilvl".into(), json!({ "min": l }));
+    }
+    if let Some(c) = opts.corrupted {
+        misc_filters.insert(
+            "corrupted".into(),
+            json!({ "option": if c { "true" } else { "false" } }),
         );
     }
+
     let mut filters = Map::new();
-    if !type_filters.is_empty() {
-        filters.insert("type_filters".into(), json!({ "filters": type_filters }));
-    }
-    if !misc_filters.is_empty() {
-        filters.insert("misc_filters".into(), json!({ "filters": misc_filters }));
+    for (name, group) in [
+        ("type_filters", type_filters),
+        ("misc_filters", misc_filters),
+        ("map_filters", map_filters),
+        ("equipment_filters", equipment_filters),
+    ] {
+        if !group.is_empty() {
+            filters.insert(name.into(), json!({ "filters": group }));
+        }
     }
     if !filters.is_empty() {
         query.insert("filters".into(), Value::Object(filters));
@@ -404,5 +869,9 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         basic,
         filters: rows,
         notes,
+        pseudo: pseudo_rows,
+        absorbed,
+        count_groups,
+        props,
     })
 }

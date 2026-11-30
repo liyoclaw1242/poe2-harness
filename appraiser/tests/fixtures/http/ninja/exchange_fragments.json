@@ -1,0 +1,11 @@
+{"core":{"items":[],"rates":{"exalted":400.0},"primary":"divine"},
+"lines":[
+ {"id":"primary-calamity-fragment","primaryValue":0.02,"volumePrimaryValue":3.0},
+ {"id":"secondary-calamity-fragment","primaryValue":0.03,"volumePrimaryValue":2.0},
+ {"id":"tertiary-calamity-fragment","primaryValue":0.04,"volumePrimaryValue":1.0}
+],
+"items":[
+ {"id":"primary-calamity-fragment","name":"Primary Calamity Fragment","category":"Fragments"},
+ {"id":"secondary-calamity-fragment","name":"Secondary Calamity Fragment","category":"Fragments"},
+ {"id":"tertiary-calamity-fragment","name":"Tertiary Calamity Fragment","category":"Fragments"}
+]}

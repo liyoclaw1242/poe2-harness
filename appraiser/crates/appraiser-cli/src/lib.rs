@@ -1,29 +1,32 @@
 //! The `appraiser` command line. `run` takes everything it touches as arguments so tests can
 //! replace the HTTP layer, the clock and the environment.
 
+mod session;
+
+use appraiser_core::exchange::{self, StaticEntry};
 use appraiser_core::item::{parse, Item};
-use appraiser_core::link::{query_link, search_link};
+use appraiser_core::lang::{self, Language};
+use appraiser_core::link::{exchange_link, percent_encode, query_link_realm, search_link_realm};
+use appraiser_core::ninja::{self, ExchangeOverview, NinjaItem};
 use appraiser_core::pack::Pack;
-use appraiser_core::price::summarize;
+use appraiser_core::price::{summarize, Listing};
 use appraiser_core::query::{
-    build_query, parse_mod_selection, parse_realm, parse_status, BuiltQuery, ModSelection,
-    QueryOptions,
+    build_query, parse_mechanism, parse_mod_selection, parse_props, parse_realm, parse_status,
+    BuiltQuery, ModSelection, QueryOptions, Realm, DEFAULT_STATUS,
 };
+use appraiser_core::related;
+use appraiser_core::tiers::{infer_tiers, TierInference, TIER_ONE_IS_LOWEST};
+use appraiser_core::uniques::{candidates, Candidate, TradeItemEntry};
 use appraiser_core::Num;
-use appraiser_data::{checkout_default_dir, load_pack, resolve_data_dir, DATAGEN_COMMAND};
-use appraiser_net::{
-    ApiError, Clock, HttpRequest, HttpResponse, RateLimiter, TradeClient, Transport,
-    TransportError, Url, WaitInfo, INTL_BASE,
-};
-use clap::{Args, Parser, Subcommand};
+use appraiser_data::{checkout_default_dir, load_pack, refresh, resolve_data_dir, DATAGEN_COMMAND};
+use appraiser_net::{ApiError, Clock, Transport, Url, INTL_BASE};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use session::{NinjaFetch, Sessions};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// Exit codes (X1).
@@ -47,16 +50,16 @@ pub struct Env {
 
 /// Name of the per-user cache folder.
 const APP_DIR: &str = "poe2-harness-appraiser";
-const STATE_FILE: &str = "limiter.json";
-const LOCK_FILE: &str = "limiter.lock";
-/// Times of recent invalid (4xx) requests, kept so the C6 stop holds across runs.
-const INVALID_FILE: &str = "invalid.json";
+/// poe.ninja data is reused for this long (N4); `--ninja-max-age` may only raise it.
+const NINJA_MAX_AGE_MIN: u32 = 30;
+/// A cached poe.ninja copy is used, labelled stale, up to this age when a refresh fails.
+const NINJA_STALE_MAX_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Parser)]
 #[command(
     name = "appraiser",
     version,
-    about = "Price checker for Path of Exile 2 items (phase 1: command line, international realm, English item text)",
+    about = "Price checker for Path of Exile 2 items (command line; international and TW realms; English and Traditional Chinese item text)",
     after_help = "Exit codes: 0 success, 2 usage, 3 parse error, 4 network or rate-limit error, 5 Cloudflare challenge or block."
 )]
 struct Cli {
@@ -72,10 +75,14 @@ enum Cmd {
     Query(QueryArgs),
     /// Print a browser link to the trade site's search for an item (no network)
     Link(QueryArgs),
-    /// Search the trade site and summarise the cheapest listings (anonymous, rate limited)
+    /// Price an item: poe.ninja, trade listings or the bulk exchange (anonymous, rate limited)
     Price(PriceArgs),
     /// List the trade site's Path of Exile 2 leagues
     Leagues(LeaguesArgs),
+    /// List the uniques an unidentified unique can be, with poe.ninja prices on intl
+    Candidates(CandidatesArgs),
+    /// Reference data from the official trade endpoints
+    Data(DataArgs),
 }
 
 #[derive(Args)]
@@ -93,6 +100,12 @@ struct ParseArgs {
     data_dir: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum YesNo {
+    Yes,
+    No,
+}
+
 #[derive(Args)]
 struct QueryArgs {
     /// Item text file, or - for standard input (the default)
@@ -100,9 +113,9 @@ struct QueryArgs {
     /// League id as the trade site lists it (see `appraiser leagues`)
     #[arg(long)]
     league: String,
-    /// Listing status: securable (Instant Buyout), available, onlineleague, online, any
-    #[arg(long, default_value = "securable")]
-    status: String,
+    /// Listing status: securable (Instant Buyout, default), available, onlineleague, online, any; for the bulk exchange: online (default), onlineleague, any
+    #[arg(long)]
+    status: Option<String>,
     /// Tolerance below each rolled value, in percent (0..100)
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(0..=100))]
     tolerance: u32,
@@ -112,15 +125,39 @@ struct QueryArgs {
     /// Also filter on the base type (rare and magic items)
     #[arg(long)]
     base: bool,
-    /// Realm: intl (tw arrives in phase 2)
+    /// Realm: intl or tw
     #[arg(long, default_value = "intl")]
     realm: String,
+    /// Do not send pseudo totals (phase-1 requests)
+    #[arg(long)]
+    no_pseudo: bool,
+    /// Property filters: dps, pdps, edps, aps, crit, ar, ev, es, block, spirit (comma list)
+    #[arg(long)]
+    props: Option<String>,
+    /// Minimum item level
+    #[arg(long, value_name = "N")]
+    ilvl_min: Option<u32>,
+    /// Filter on corruption
+    #[arg(long, value_enum)]
+    corrupted: Option<YesNo>,
+    /// Mechanism per modifier: <m> or <index>=<m>, m one of copied, explicit, fractured, desecrated, crafted, rune, any (repeatable)
+    #[arg(long, value_name = "M")]
+    mechanism: Vec<String>,
     /// Print one JSON document
     #[arg(long)]
     json: bool,
     /// Data-pack directory (default: APPRAISER_DATA_DIR, then data/generated of this checkout)
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Source {
+    /// poe.ninja for currency, poe.ninja and trade for uniques, trade otherwise (intl); exchange for currency and trade otherwise (tw)
+    Auto,
+    Ninja,
+    Trade,
+    Both,
 }
 
 #[derive(Args)]
@@ -130,11 +167,28 @@ struct PriceArgs {
     /// Number of listings to fetch (1..20)
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=20))]
     listings: u32,
-    /// Print the request and the link without contacting the trade site
+    /// Print the request and the link without contacting any site
     #[arg(long)]
     dry_run: bool,
+    /// Send the search only (no fetch); prints the total and the link
+    #[arg(long)]
+    search_only: bool,
+    /// Price source
+    #[arg(long, value_enum, default_value = "auto")]
+    source: Source,
+    /// Bulk exchange: the currency id to pay with (default exalted, divine for the exalted orb)
+    #[arg(long, value_name = "ID")]
+    have: Option<String>,
+    /// Unidentified unique: search for this candidate by name
+    #[arg(long)]
+    name: Option<String>,
+    /// Reuse poe.ninja data up to this many minutes (at least 30)
+    #[arg(long, value_name = "MINUTES")]
+    ninja_max_age: Option<u32>,
     #[arg(long, hide = true)]
     base_url: Option<String>,
+    #[arg(long, hide = true)]
+    ninja_url: Option<String>,
 }
 
 #[derive(Args)]
@@ -142,22 +196,67 @@ struct LeaguesArgs {
     /// Print one JSON document
     #[arg(long)]
     json: bool,
-    /// Realm: intl (tw arrives in phase 2)
+    /// Realm: intl or tw
     #[arg(long, default_value = "intl")]
     realm: String,
     #[arg(long, hide = true)]
     base_url: Option<String>,
 }
 
-struct Io<'a> {
+#[derive(Args)]
+struct CandidatesArgs {
+    /// Item text file, or - for standard input (the default)
+    input: Option<String>,
+    /// League id (for poe.ninja prices)
+    #[arg(long)]
+    league: String,
+    /// Realm: intl or tw
+    #[arg(long, default_value = "intl")]
+    realm: String,
+    /// Print one JSON document
+    #[arg(long)]
+    json: bool,
+    /// Reuse poe.ninja data up to this many minutes (at least 30)
+    #[arg(long, value_name = "MINUTES")]
+    ninja_max_age: Option<u32>,
+    /// Data-pack directory
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    #[arg(long, hide = true)]
+    ninja_url: Option<String>,
+}
+
+#[derive(Args)]
+struct DataArgs {
+    #[command(subcommand)]
+    cmd: DataCmd,
+}
+
+#[derive(Subcommand)]
+enum DataCmd {
+    /// Fetch the realm's stat, item and static lists (three requests) into the cache folder
+    Refresh(RefreshArgs),
+}
+
+#[derive(Args)]
+struct RefreshArgs {
+    /// Realm: intl or tw
+    #[arg(long, default_value = "intl")]
+    realm: String,
+    #[arg(long, hide = true)]
+    base_url: Option<String>,
+}
+
+pub(crate) struct Io<'a> {
     stdin: &'a mut dyn Read,
-    out: &'a mut dyn Write,
-    err: &'a mut dyn Write,
+    pub(crate) out: &'a mut dyn Write,
+    pub(crate) err: &'a mut dyn Write,
 }
 
 macro_rules! say {
     ($w:expr, $($t:tt)*) => {{ let _ = writeln!($w, $($t)*); }};
 }
+pub(crate) use say;
 
 /// Runs one command line (`args[0]` is the program name). Returns the exit code.
 pub fn run(
@@ -191,29 +290,16 @@ pub fn run(
         Cmd::Link(a) => cmd_query(a, true, &mut io, env),
         Cmd::Price(a) => cmd_price(a, &mut io, env),
         Cmd::Leagues(a) => cmd_leagues(a, &mut io, env),
+        Cmd::Candidates(a) => cmd_candidates(a, &mut io, env),
+        Cmd::Data(a) => match a.cmd {
+            DataCmd::Refresh(r) => cmd_refresh(r, &mut io, env),
+        },
     };
     let _ = io.out.flush();
     code
 }
 
-fn load(dir: &Option<PathBuf>, io: &mut Io, env: &Env) -> Result<Pack, i32> {
-    let checkout = checkout_default_dir();
-    let envdir = env.vars.get("APPRAISER_DATA_DIR").map(OsStr::new);
-    let Some(d) = resolve_data_dir(dir.as_deref(), envdir, checkout.as_deref()) else {
-        say!(
-            io.err,
-            "error: no data pack; generate one from appraiser/ with: {DATAGEN_COMMAND}"
-        );
-        return Err(exit::USAGE);
-    };
-    match load_pack(&d) {
-        Ok((p, _)) => Ok(p),
-        Err(e) => {
-            say!(io.err, "error: {e}");
-            Err(exit::USAGE)
-        }
-    }
-}
+// ---------------------------------------------------------------- inputs and data
 
 fn read_input(input: &Option<String>, io: &mut Io) -> Result<String, i32> {
     match input.as_deref() {
@@ -234,6 +320,128 @@ fn read_input(input: &Option<String>, io: &mut Io) -> Result<String, i32> {
     }
 }
 
+fn realm_of(s: &str, io: &mut Io) -> Result<Realm, i32> {
+    parse_realm(s).map_err(|e| {
+        say!(io.err, "error: {e}");
+        exit::USAGE
+    })
+}
+
+/// `dirs`-style per-user cache folder, overridable with `APPRAISER_CACHE_DIR`.
+pub(crate) fn cache_dir(env: &Env) -> Option<PathBuf> {
+    let v = |k: &str| env.vars.get(k).filter(|s| !s.is_empty()).map(PathBuf::from);
+    if let Some(d) = v("APPRAISER_CACHE_DIR") {
+        return Some(d);
+    }
+    let base = if cfg!(windows) {
+        v("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        v("HOME").map(|h| h.join("Library").join("Caches"))
+    } else {
+        v("XDG_CACHE_HOME").or_else(|| v("HOME").map(|h| h.join(".cache")))
+    };
+    base.map(|b| b.join(APP_DIR))
+}
+
+fn load_base_pack(dir: &Option<PathBuf>, io: &mut Io, env: &Env) -> Result<Pack, i32> {
+    let checkout = checkout_default_dir();
+    let envdir = env.vars.get("APPRAISER_DATA_DIR").map(OsStr::new);
+    let Some(d) = resolve_data_dir(dir.as_deref(), envdir, checkout.as_deref()) else {
+        say!(
+            io.err,
+            "error: no data pack; generate one from appraiser/ with: {DATAGEN_COMMAND}"
+        );
+        return Err(exit::USAGE);
+    };
+    match load_pack(&d) {
+        Ok((p, _)) => Ok(p),
+        Err(e) => {
+            say!(io.err, "error: {e}");
+            Err(exit::USAGE)
+        }
+    }
+}
+
+/// Everything a command needs to match and search for one realm (DR2).
+struct Catalog {
+    pack: Pack,
+    realm: Realm,
+    realm_ids: Option<Arc<HashSet<String>>>,
+    static_entries: Option<Vec<StaticEntry>>,
+    trade_items: Option<Vec<TradeItemEntry>>,
+}
+
+/// Loads the pack and the refreshed lists. `lang` is the copied text's language; `strict`
+/// makes a missing TW list an error (DR2) instead of a warning (for `parse`).
+fn load_catalog(
+    data_dir: &Option<PathBuf>,
+    realm: Realm,
+    lang: Language,
+    strict: bool,
+    io: &mut Io,
+    env: &Env,
+) -> Result<Catalog, i32> {
+    let pob = load_base_pack(data_dir, io, env)?;
+    let now = env.clock.now_ms();
+    let cache = cache_dir(env);
+    let mut load_stats = |r: &str| -> Option<Vec<appraiser_core::pack::StatEntry>> {
+        let c = cache.as_deref()?;
+        let (loaded, warnings) = refresh::load_stats(c, r, now);
+        for w in warnings {
+            say!(io.err, "warning: {w}");
+        }
+        let l = loaded?;
+        if let Some(n) = refresh::age_note("stats", r, l.age_ms) {
+            say!(io.err, "{n}");
+        }
+        Some(l.value)
+    };
+    let need_tw = realm == Realm::Tw || lang == Language::ZhTw;
+    let tw = if need_tw { load_stats("tw") } else { None };
+    let intl = if realm == Realm::Intl {
+        load_stats("intl")
+    } else {
+        None
+    };
+    if need_tw && tw.is_none() {
+        let msg = "the TW stat list is missing; fetch it with: appraiser data refresh --realm tw";
+        if strict {
+            say!(io.err, "error: {msg}");
+            return Err(exit::USAGE);
+        }
+        say!(io.err, "warning: {msg}");
+    }
+    let uniques = pob.uniques().to_vec();
+    let mut pack = match &intl {
+        Some(list) => {
+            Pack::new(list.clone(), pob.mods().to_vec(), pob.bases().to_vec()).with_uniques(uniques)
+        }
+        None => pob,
+    };
+    let realm_list: HashSet<String> = match realm {
+        Realm::Intl => pack.stat_ids(),
+        Realm::Tw => tw.iter().flatten().map(|s| s.id.clone()).collect(),
+    };
+    if let Some(tw) = tw {
+        pack = pack.with_zh_stats(tw);
+    }
+    let rname = realm.name();
+    let (static_entries, items) = match cache.as_deref() {
+        Some(c) => (
+            refresh::load_static(c, rname, now).0.map(|l| l.value),
+            refresh::load_items(c, rname, now).0.map(|l| l.value),
+        ),
+        None => (None, None),
+    };
+    Ok(Catalog {
+        pack,
+        realm,
+        realm_ids: Some(Arc::new(realm_list)),
+        static_entries,
+        trade_items: items,
+    })
+}
+
 fn parse_item(text: &str, pack: &Pack, io: &mut Io) -> Result<Item, i32> {
     parse(text, pack).map_err(|e| {
         say!(io.err, "error: {e}");
@@ -241,8 +449,9 @@ fn parse_item(text: &str, pack: &Pack, io: &mut Io) -> Result<Item, i32> {
     })
 }
 
-fn fmt_num(v: f64) -> String {
-    serde_json::to_string(&Num(v)).unwrap_or_default()
+pub(crate) fn fmt_num(v: f64) -> String {
+    let r = (v * 1e6).round() / 1e6;
+    serde_json::to_string(&Num(r)).unwrap_or_default()
 }
 
 fn header_line(item: &Item) -> String {
@@ -253,19 +462,29 @@ fn header_line(item: &Item) -> String {
         (Some(n), None) => s.push_str(&format!(" {n}, unknown base")),
         (None, None) => s.push_str(" (unknown base)"),
     }
-    if let Some(c) = &item.item_class {
-        s.push_str(&format!(" ({c})"));
+    match (&item.item_class, &item.item_class_text) {
+        (Some(c), _) => s.push_str(&format!(" ({c})")),
+        (None, Some(t)) => s.push_str(&format!(" ({t}, unknown class)")),
+        _ => {}
     }
     s
 }
 
 fn item_summary_json(item: &Item) -> Value {
-    json!({
+    let mut v = json!({
         "item_class": item.item_class,
         "rarity": item.rarity,
         "name": item.name,
         "base_type": item.base_type,
-    })
+    });
+    if let Some(l) = item.language {
+        v["language"] = json!(l);
+    }
+    v
+}
+
+fn kind_name(m: &appraiser_core::item::Modifier) -> String {
+    format!("{:?}", m.kind).to_lowercase()
 }
 
 fn print_modifiers(item: &Item, io: &mut Io) {
@@ -293,7 +512,7 @@ fn print_modifiers(item: &Item, io: &mut Io) {
             io.out,
             "  [{}] {:<10} {}  {}",
             i + 1,
-            format!("{:?}", m.kind).to_lowercase(),
+            kind_name(m),
             m.lines.join(" / "),
             stat
         );
@@ -311,19 +530,26 @@ fn print_unmatched(item: &Item, io: &mut Io) {
     }
 }
 
+// ---------------------------------------------------------------- parse
+
 fn cmd_parse(a: ParseArgs, io: &mut Io, env: &Env) -> i32 {
-    let pack = match load(&a.data_dir, io, env) {
-        Ok(p) => p,
-        Err(c) => return c,
-    };
     if let Some(dir) = &a.check_dir {
-        return check_dir(dir, &pack, io);
+        let catalog = match load_catalog(&a.data_dir, Realm::Intl, Language::ZhTw, false, io, env) {
+            Ok(c) => c,
+            Err(c) => return c,
+        };
+        return check_dir(dir, &catalog.pack, io);
     }
     let text = match read_input(&a.input, io) {
         Ok(t) => t,
         Err(c) => return c,
     };
-    let item = match parse_item(&text, &pack, io) {
+    let lang = lang::detect(&text).unwrap_or(Language::En);
+    let catalog = match load_catalog(&a.data_dir, Realm::Intl, lang, false, io, env) {
+        Ok(c) => c,
+        Err(c) => return c,
+    };
+    let item = match parse_item(&text, &catalog.pack, io) {
         Ok(i) => i,
         Err(c) => return c,
     };
@@ -347,6 +573,8 @@ fn check_dir(dir: &Path, pack: &Pack, io: &mut Io) -> i32 {
         }
     };
     files.sort();
+    // TI4: stated tiers against both rank conventions, over advanced copies
+    let (mut stated, mut eq_low, mut eq_high) = (0usize, 0usize, 0usize);
     for f in files {
         let name = f
             .file_name()
@@ -360,46 +588,114 @@ fn check_dir(dir: &Path, pack: &Pack, io: &mut Io) -> i32 {
                     "{name}: matched {matched}, unmatched {}",
                     item.unmatched.len()
                 );
+                for t in infer_tiers(&item, pack) {
+                    if let Some(s) = t.stated {
+                        stated += 1;
+                        if t.candidates
+                            .iter()
+                            .any(|c| c.rank_from_lowest == s as usize)
+                        {
+                            eq_low += 1;
+                        }
+                        if t.candidates
+                            .iter()
+                            .any(|c| c.rank_from_highest == s as usize)
+                        {
+                            eq_high += 1;
+                        }
+                    }
+                }
             }
             Ok(Err(e)) => say!(io.out, "{name}: parse error: {e}"),
             Err(e) => say!(io.out, "{name}: unreadable: {e}"),
         }
     }
+    if stated > 0 {
+        say!(
+            io.out,
+            "tiers: {stated} stated; equal to the rank from the lowest: {eq_low}; from the highest: {eq_high} (TIER_ONE_IS_LOWEST = {TIER_ONE_IS_LOWEST})"
+        );
+    }
     exit::OK
 }
+
+// ---------------------------------------------------------------- query and link
 
 struct Prepared {
     item: Item,
     built: BuiltQuery,
     compact: String,
     link: String,
+    catalog: Catalog,
 }
 
-fn prepare(q: &QueryArgs, io: &mut Io, env: &Env) -> Result<Prepared, i32> {
-    if let Err(e) = parse_realm(&q.realm) {
-        say!(io.err, "error: {e}");
-        return Err(exit::USAGE);
-    }
-    let status = parse_status(&q.status).map_err(|e| {
+fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryOptions, i32> {
+    let usage = |io: &mut Io, e: &dyn std::fmt::Display| {
         say!(io.err, "error: {e}");
         exit::USAGE
-    })?;
+    };
+    let status = match &q.status {
+        Some(s) => parse_status(s).map_err(|e| usage(io, &e))?,
+        None => DEFAULT_STATUS.to_string(),
+    };
     let mods = match &q.mods {
-        Some(m) => parse_mod_selection(m).map_err(|e| {
-            say!(io.err, "error: {e}");
-            exit::USAGE
-        })?,
+        Some(m) => parse_mod_selection(m).map_err(|e| usage(io, &e))?,
         None => ModSelection::Default,
     };
-    let pack = load(&q.data_dir, io, env)?;
-    let text = read_input(&q.input, io)?;
-    let item = parse_item(&text, &pack, io)?;
-    let opts = QueryOptions {
+    let mut mechanisms = Vec::new();
+    for m in &q.mechanism {
+        mechanisms.push(parse_mechanism(m).map_err(|e| usage(io, &e))?);
+    }
+    let props = match &q.props {
+        Some(p) => parse_props(p).map_err(|e| usage(io, &e))?,
+        None => Vec::new(),
+    };
+    Ok(QueryOptions {
         status,
         tolerance_pct: q.tolerance,
         mods,
         include_base: q.base,
+        pseudo: !q.no_pseudo,
+        realm: catalog.realm,
+        realm_ids: catalog.realm_ids.clone(),
+        mechanisms,
+        props,
+        ilvl_min: q.ilvl_min,
+        corrupted: q.corrupted.map(|c| matches!(c, YesNo::Yes)),
+    })
+}
+
+fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Result<Prepared, i32> {
+    let realm = realm_of(&q.realm, io)?;
+    if let Some(s) = &q.status {
+        // validated per use: search statuses here, exchange statuses at the exchange
+        if !exchange_status {
+            parse_status(s).map_err(|e| {
+                say!(io.err, "error: {e}");
+                exit::USAGE
+            })?;
+        }
+    }
+    let text = read_input(&q.input, io)?;
+    let lang = lang::detect(&text).unwrap_or(Language::En);
+    if realm == Realm::Tw && lang == Language::En {
+        say!(
+            io.err,
+            "error: {}",
+            appraiser_core::query::QueryError::EnglishOnTw
+        );
+        return Err(exit::USAGE);
+    }
+    let catalog = load_catalog(&q.data_dir, realm, lang, true, io, env)?;
+    let item = parse_item(&text, &catalog.pack, io)?;
+    let mut qa = QueryArgs {
+        status: None,
+        ..clone_query_args(q)
     };
+    if !exchange_status || q.status.as_deref().is_some_and(|s| parse_status(s).is_ok()) {
+        qa.status = q.status.clone();
+    }
+    let opts = query_options(&qa, &catalog, io)?;
     let built = build_query(&item, &opts).map_err(|e| {
         say!(io.err, "error: {e}");
         exit::USAGE
@@ -408,20 +704,40 @@ fn prepare(q: &QueryArgs, io: &mut Io, env: &Env) -> Result<Prepared, i32> {
         say!(io.err, "note: {n}");
     }
     let compact = built.to_compact();
-    let link = query_link(&q.league, &compact);
+    let link = query_link_realm(realm, &q.league, &compact);
     Ok(Prepared {
         item,
         built,
         compact,
         link,
+        catalog,
     })
+}
+
+fn clone_query_args(q: &QueryArgs) -> QueryArgs {
+    QueryArgs {
+        input: q.input.clone(),
+        league: q.league.clone(),
+        status: q.status.clone(),
+        tolerance: q.tolerance,
+        mods: q.mods.clone(),
+        base: q.base,
+        realm: q.realm.clone(),
+        no_pseudo: q.no_pseudo,
+        props: q.props.clone(),
+        ilvl_min: q.ilvl_min,
+        corrupted: q.corrupted,
+        mechanism: q.mechanism.clone(),
+        json: q.json,
+        data_dir: q.data_dir.clone(),
+    }
 }
 
 const BASIC_NOTE: &str =
     "note: basic query (base type only; no stat filters for this kind of item)";
 
 fn cmd_query(a: QueryArgs, link_only: bool, io: &mut Io, env: &Env) -> i32 {
-    let p = match prepare(&a, io, env) {
+    let p = match prepare(&a, false, io, env) {
         Ok(p) => p,
         Err(c) => return c,
     };
@@ -437,11 +753,10 @@ fn cmd_query(a: QueryArgs, link_only: bool, io: &mut Io, env: &Env) -> i32 {
         return exit::OK;
     }
     if a.json {
-        say!(
-            io.out,
-            "{}",
-            json!({ "body": p.built.body, "basic": p.built.basic, "filters": p.built.filters })
-        );
+        let mut v =
+            json!({ "body": p.built.body, "basic": p.built.basic, "filters": p.built.filters });
+        add_query_fields(&mut v, &p);
+        say!(io.out, "{v}");
         if p.built.basic {
             say!(io.err, "{BASIC_NOTE}");
         }
@@ -454,231 +769,180 @@ fn cmd_query(a: QueryArgs, link_only: bool, io: &mut Io, env: &Env) -> i32 {
     exit::OK
 }
 
+/// X2-1: the new JSON fields, only when they have content.
+fn add_query_fields(v: &mut Value, p: &Prepared) {
+    if let Some(l) = p.item.language {
+        v["language"] = json!(l);
+    }
+    if p.catalog.realm != Realm::Intl {
+        v["realm"] = json!(p.catalog.realm.name());
+    }
+    if !p.built.pseudo.is_empty() {
+        v["pseudo"] = json!(p.built.pseudo);
+    }
+    if !p.built.absorbed.is_empty() {
+        let a: Vec<Value> = p
+            .built
+            .absorbed
+            .iter()
+            .map(|(i, id)| json!({ "index": i, "pseudo": id }))
+            .collect();
+        v["absorbed"] = json!(a);
+    }
+}
+
 fn print_filters(p: &Prepared, io: &mut Io) {
     say!(io.out, "{}", header_line(&p.item));
     if p.built.basic {
         say!(io.out, "{BASIC_NOTE}");
     }
     say!(io.out, "Filters:");
-    if p.built.filters.is_empty() {
+    if p.built.filters.is_empty() && p.built.pseudo.is_empty() && p.built.count_groups.is_empty() {
         say!(io.out, "  (none)");
     }
+    let range = |min: Option<Num>, max: Option<Num>| {
+        let mut r = String::new();
+        if let Some(m) = min {
+            r.push_str(&format!("min {}", fmt_num(m.0)));
+        }
+        if let Some(m) = max {
+            r.push_str(&format!("max {}", fmt_num(m.0)));
+        }
+        if r.is_empty() {
+            r.push_str("present");
+        }
+        r
+    };
+    for ps in &p.built.pseudo {
+        say!(
+            io.out,
+            "  [pseudo] {}  sum {}  {}",
+            ps.id,
+            fmt_num(ps.sum.0),
+            range(ps.min, ps.max)
+        );
+    }
     for f in &p.built.filters {
-        let mut range = String::new();
-        if let Some(m) = f.min {
-            range.push_str(&format!("min {}", fmt_num(m.0)));
+        say!(
+            io.out,
+            "  [{}] {}  {}  {}",
+            f.index,
+            f.text,
+            f.id,
+            range(f.min, f.max)
+        );
+    }
+    for g in &p.built.count_groups {
+        say!(
+            io.out,
+            "  [{}] any of {}  {}",
+            g.index,
+            g.ids.join(", "),
+            range(g.min, g.max)
+        );
+    }
+    for pr in &p.built.props {
+        say!(
+            io.out,
+            "  [property] {} {}  {}",
+            pr.name,
+            fmt_num(pr.value.0),
+            range(pr.min, None)
+        );
+    }
+    if !p.built.absorbed.is_empty() {
+        say!(io.out, "Absorbed into totals:");
+        for (i, pid) in &p.built.absorbed {
+            if let Some(m) = p.item.modifiers.get(i - 1) {
+                let id = m.stat.as_ref().map(|s| s.id.as_str()).unwrap_or("-");
+                say!(io.out, "  [{i}] {}  {id} -> {pid}", m.lines.join(" "));
+            }
         }
-        if let Some(m) = f.max {
-            range.push_str(&format!("max {}", fmt_num(m.0)));
-        }
-        if range.is_empty() {
-            range.push_str("present");
-        }
-        say!(io.out, "  [{}] {}  {}  {}", f.index, f.text, f.id, range);
     }
     print_unmatched(&p.item, io);
 }
 
-/// `dirs`-style per-user cache folder, overridable with `APPRAISER_CACHE_DIR`.
-fn cache_dir(env: &Env) -> Option<PathBuf> {
-    let v = |k: &str| env.vars.get(k).filter(|s| !s.is_empty()).map(PathBuf::from);
-    if let Some(d) = v("APPRAISER_CACHE_DIR") {
-        return Some(d);
+fn print_tiers(tiers: &[TierInference], item: &Item, io: &mut Io) {
+    let shown: Vec<&TierInference> = tiers.iter().collect();
+    if shown.is_empty() {
+        return;
     }
-    let base = if cfg!(windows) {
-        v("LOCALAPPDATA")
-    } else if cfg!(target_os = "macos") {
-        v("HOME").map(|h| h.join("Library").join("Caches"))
+    let convention = if TIER_ONE_IS_LOWEST {
+        "tier 1 = lowest"
     } else {
-        v("XDG_CACHE_HOME").or_else(|| v("HOME").map(|h| h.join(".cache")))
+        "tier 1 = highest"
     };
-    base.map(|b| b.join(APP_DIR))
+    say!(io.out, "Tiers (inferred from PoB data; {convention}):");
+    for t in shown {
+        let line = item
+            .modifiers
+            .get(t.index - 1)
+            .map(|m| m.lines.join(" "))
+            .unwrap_or_default();
+        let base_note = if t.base_unknown {
+            " (base unknown: common to the class)"
+        } else {
+            ""
+        };
+        if t.candidates.is_empty() {
+            say!(io.out, "  [{}] {line}: unknown{base_note}", t.index);
+        }
+        for c in &t.candidates {
+            let range: Vec<String> = c
+                .range
+                .iter()
+                .map(|r| format!("{}-{}", fmt_num(r[0]), fmt_num(r[1])))
+                .collect();
+            say!(
+                io.out,
+                "  [{}] {line}: {} {} \"{}\" level {}, tier {} of {}, range {}{base_note}",
+                t.index,
+                c.key,
+                c.affix_type,
+                c.affix_name,
+                c.level,
+                c.tier,
+                c.tier_count,
+                range.join(", ")
+            );
+        }
+        if let Some(s) = t.stated {
+            say!(io.out, "      stated tier {s}");
+        }
+        if let Some(n) = &t.note {
+            say!(io.out, "      note: {n}");
+        }
+    }
 }
 
-fn base_url(arg: &Option<String>, io: &mut Io) -> Result<String, i32> {
-    let Some(u) = arg else {
-        return Ok(INTL_BASE.to_string());
-    };
+// ---------------------------------------------------------------- network helpers
+
+pub(crate) fn loopback_url(
+    arg: &Option<String>,
+    flag: &str,
+    io: &mut Io,
+) -> Result<Option<String>, i32> {
+    let Some(u) = arg else { return Ok(None) };
     let ok = Url::parse(u).ok().is_some_and(|p| {
         matches!(p.scheme(), "http" | "https")
             && matches!(p.host_str(), Some("127.0.0.1") | Some("[::1]"))
     });
     if ok {
-        Ok(u.clone())
+        Ok(Some(u.clone()))
     } else {
         say!(
             io.err,
-            "error: --base-url must be a loopback address (127.0.0.1 or [::1]); got '{u}'"
+            "error: {flag} must be a loopback address (127.0.0.1 or [::1]); got '{u}'"
         );
         Err(exit::USAGE)
     }
 }
 
-/// `APPRAISER_HTTP_LOG=1`: one line per request on standard error (method, path, status and the
-/// rate-limit, Retry-After and Cloudflare headers). Never logs bodies or other headers.
-struct LoggingTransport {
-    inner: Box<dyn Transport>,
-}
-
-impl Transport for LoggingTransport {
-    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
-        let path = Url::parse(&req.url)
-            .map(|u| u.path().to_string())
-            .unwrap_or_default();
-        let r = self.inner.send(req);
-        match &r {
-            Ok(resp) => {
-                let picked: Vec<String> = resp
-                    .headers
-                    .iter()
-                    .filter(|(k, _)| {
-                        let k = k.to_ascii_lowercase();
-                        k.starts_with("x-rate-limit") || k == "retry-after" || k == "cf-mitigated"
-                    })
-                    .map(|(k, v)| format!("{k}: {v}"))
-                    .collect();
-                eprintln!(
-                    "http: {:?} {path} -> {} [{}]",
-                    req.method,
-                    resp.status,
-                    picked.join("; ")
-                );
-            }
-            Err(e) => eprintln!("http: {:?} {path} -> error: {e}", req.method),
-        }
-        r
-    }
-}
-
-struct Session {
-    client: TradeClient<RateLimiter>,
-    state: Option<PathBuf>,
-    invalid_path: Option<PathBuf>,
-    _lock: Option<File>,
-    waits: Rc<RefCell<Vec<WaitInfo>>>,
-}
-
-fn open_session(base: &str, io: &mut Io, env: &Env) -> Result<Session, i32> {
-    let dir = cache_dir(env);
-    let mut lock = None;
-    let mut state = None;
-    let mut invalid_path = None;
-    let mut invalid: Vec<u64> = Vec::new();
-    let mut limiter = RateLimiter::default();
-    match &dir {
-        Some(d) => {
-            if let Err(e) = std::fs::create_dir_all(d) {
-                say!(
-                    io.err,
-                    "warning: cannot create cache folder {}: {e}",
-                    d.display()
-                );
-            } else {
-                if let Ok(f) = File::create(d.join(LOCK_FILE)) {
-                    if f.lock().is_ok() {
-                        lock = Some(f);
-                    }
-                }
-                let path = d.join(STATE_FILE);
-                let (l, warn) = RateLimiter::load(&path);
-                if let Some(w) = warn {
-                    say!(io.err, "warning: {w}");
-                }
-                limiter = l;
-                state = Some(path);
-                let ip = d.join(INVALID_FILE);
-                if let Ok(t) = std::fs::read_to_string(&ip) {
-                    match serde_json::from_str(&t) {
-                        Ok(v) => invalid = v,
-                        Err(e) => say!(io.err, "warning: {} is unreadable ({e})", ip.display()),
-                    }
-                }
-                invalid_path = Some(ip);
-            }
-        }
-        None => say!(
-            io.err,
-            "warning: no cache folder; rate-limit state is kept for this run only"
-        ),
-    }
-    let mut transport = (env.transport)().map_err(|e| {
-        say!(io.err, "error: {e}");
-        exit::NETWORK
-    })?;
-    if env.vars.get("APPRAISER_HTTP_LOG").is_some_and(|v| v == "1") {
-        transport = Box::new(LoggingTransport { inner: transport });
-    }
-    let mut client =
-        TradeClient::new(base, transport, env.clock.clone(), limiter).map_err(|e| {
-            say!(io.err, "error: {e}");
-            exit::USAGE
-        })?;
-    client.set_invalid(invalid);
-    // persist after every recorded response and before every sleep, so an interrupted wait
-    // never loses a block or spent requests
-    let (sp, ip) = (state.clone(), invalid_path.clone());
-    client.on_persist(move |limiter, invalid| save_state(&sp, &ip, limiter, invalid));
-    let waits = Rc::new(RefCell::new(Vec::new()));
-    let w = waits.clone();
-    client.on_wait(move |info| {
-        eprintln!(
-            "rate limit: waiting {:.1} s before the next {} request ({})",
-            info.wait_ms as f64 / 1000.0,
-            info.policy,
-            info.reason
-        );
-        w.borrow_mut().push(info.clone());
-    });
-    Ok(Session {
-        client,
-        state,
-        invalid_path,
-        _lock: lock,
-        waits,
+fn trade_base(realm: Realm, override_url: Option<String>) -> String {
+    override_url.unwrap_or_else(|| match realm {
+        Realm::Intl => INTL_BASE.to_string(),
+        Realm::Tw => appraiser_net::client::TW_BASE.to_string(),
     })
-}
-
-fn save_state(
-    state: &Option<PathBuf>,
-    invalid_path: &Option<PathBuf>,
-    limiter: &RateLimiter,
-    invalid: &[u64],
-) {
-    if let Some(p) = state {
-        if let Err(e) = limiter.save(p) {
-            eprintln!(
-                "warning: cannot save rate-limit state to {}: {e}",
-                p.display()
-            );
-        }
-    }
-    if let Some(p) = invalid_path {
-        let text = serde_json::to_string(invalid).unwrap_or_else(|_| "[]".into());
-        if let Err(e) = std::fs::write(p, text) {
-            eprintln!("warning: cannot save {}: {e}", p.display());
-        }
-    }
-}
-
-fn close_session(s: Session, io: &mut Io) -> Vec<WaitInfo> {
-    let waits = s.waits.borrow().clone();
-    if let Some(p) = &s.invalid_path {
-        let text = serde_json::to_string(s.client.invalid_times()).unwrap_or_else(|_| "[]".into());
-        if let Err(e) = std::fs::write(p, text) {
-            say!(io.err, "warning: cannot save {}: {e}", p.display());
-        }
-    }
-    let limiter = s.client.into_gate();
-    if let Some(p) = &s.state {
-        if let Err(e) = limiter.save(p) {
-            say!(
-                io.err,
-                "warning: cannot save rate-limit state to {}: {e}",
-                p.display()
-            );
-        }
-    }
-    waits
 }
 
 fn api_error(e: &ApiError, browser_link: &str, io: &mut Io) -> i32 {
@@ -695,89 +959,773 @@ fn api_error(e: &ApiError, browser_link: &str, io: &mut Io) -> i32 {
     }
 }
 
-fn cmd_price(a: PriceArgs, io: &mut Io, env: &Env) -> i32 {
-    let base = match base_url(&a.base_url, io) {
-        Ok(b) => b,
-        Err(c) => return c,
-    };
-    let p = match prepare(&a.q, io, env) {
-        Ok(p) => p,
-        Err(c) => return c,
-    };
-    let unmatched: Vec<Value> = p
-        .item
-        .unmatched
-        .iter()
-        .map(|u| json!({ "section": u.section, "text": u.text }))
-        .collect();
-    if a.dry_run {
-        if a.q.json {
+fn ninja_error(e: &ApiError, io: &mut Io) -> i32 {
+    say!(io.err, "error: poe.ninja: {e}");
+    match e {
+        ApiError::Challenge { .. } | ApiError::Blocked { .. } => {
+            say!(io.err, "No retry and no workaround: open poe.ninja in your browser: https://poe.ninja/poe2/economy");
+            exit::CHALLENGE
+        }
+        _ => exit::NETWORK,
+    }
+}
+
+fn ninja_max_age(arg: Option<u32>, io: &mut Io) -> Result<u64, i32> {
+    match arg {
+        Some(m) if m < NINJA_MAX_AGE_MIN => {
             say!(
-                io.out,
-                "{}",
-                json!({
-                    "item": item_summary_json(&p.item),
-                    "basic": p.built.basic,
-                    "filters": p.built.filters,
-                    "unmatched": unmatched,
-                    "request": p.built.body,
-                    "link": p.link,
-                })
+                io.err,
+                "error: --ninja-max-age may only raise the {NINJA_MAX_AGE_MIN} minutes"
             );
+            Err(exit::USAGE)
+        }
+        Some(m) => Ok(m as u64 * 60_000),
+        None => Ok(NINJA_MAX_AGE_MIN as u64 * 60_000),
+    }
+}
+
+/// Outcome of asking poe.ninja for one type through the cache (N4).
+enum NinjaData {
+    Fresh(String),
+    Stale(String, u64),
+    Unavailable(String),
+    Failed(ApiError),
+}
+
+fn ninja_get(
+    sessions: &mut Sessions,
+    exchange: bool,
+    league: &str,
+    kind: &str,
+    max_age_ms: u64,
+    env: &Env,
+) -> NinjaData {
+    let now = env.clock.now_ms();
+    let cache = cache_dir(env).map(|c| {
+        c.join("ninja")
+            .join("poe2")
+            .join(percent_encode(league))
+            .join(format!("{kind}.json"))
+    });
+    let cached: Option<(String, u64)> = cache.as_ref().and_then(|p| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        Some((
+            v["response"].to_string(),
+            now.saturating_sub(v["fetched_at"].as_u64()?),
+        ))
+    });
+    if let Some((body, age)) = &cached {
+        if *age <= max_age_ms {
+            return NinjaData::Fresh(body.clone());
+        }
+    }
+    let fetched = sessions.ninja_fetch(
+        if exchange {
+            NinjaFetch::Exchange
+        } else {
+            NinjaFetch::Items
+        },
+        league,
+        kind,
+    );
+    match fetched {
+        Ok(body) => {
+            if let (Some(p), Ok(v)) = (&cache, serde_json::from_str::<Value>(&body)) {
+                if let Some(dir) = p.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let tmp = p.with_extension("json.tmp");
+                if std::fs::write(
+                    &tmp,
+                    json!({ "fetched_at": now, "response": v }).to_string(),
+                )
+                .is_ok()
+                {
+                    let _ = std::fs::rename(&tmp, p);
+                }
+            }
+            NinjaData::Fresh(body)
+        }
+        Err(
+            e @ (ApiError::Challenge { .. }
+            | ApiError::Blocked { .. }
+            | ApiError::RateLimited { .. }),
+        ) => match cached {
+            Some((body, age)) if age <= NINJA_STALE_MAX_MS => NinjaData::Stale(body, age),
+            _ => NinjaData::Failed(e),
+        },
+        Err(ApiError::BadRequest { status: 404, .. }) => {
+            NinjaData::Unavailable("no poe.ninja data for this league".into())
+        }
+        Err(e) => match cached {
+            Some((body, age)) if age <= NINJA_STALE_MAX_MS => NinjaData::Stale(body, age),
+            _ => NinjaData::Unavailable(format!("poe.ninja price unavailable ({e})")),
+        },
+    }
+}
+
+fn age_text(ms: u64) -> String {
+    let min = ms / 60_000;
+    if min >= 120 {
+        format!("{} h", min / 60)
+    } else {
+        format!("{min} min")
+    }
+}
+
+fn find_ninja_item<'a>(
+    items: &'a [NinjaItem],
+    name: &str,
+    base: Option<&str>,
+) -> Option<&'a NinjaItem> {
+    items
+        .iter()
+        .find(|i| i.name == name && (base.is_none() || i.base_type.as_deref() == base))
+        .or_else(|| items.iter().find(|i| i.name == name))
+}
+
+fn ninja_item_text(i: &NinjaItem, primary: &str) -> String {
+    let mut s = format!("{} {primary}", fmt_num(i.price));
+    if let Some(c) = i.count {
+        s.push_str(&format!(" ({c} listings)"));
+    }
+    if i.low_confidence {
+        s.push_str(", low confidence");
+    }
+    if let Some(ch) = i.change {
+        s.push_str(&format!(", 7-day {}%", fmt_num(ch)));
+    }
+    s
+}
+
+// ---------------------------------------------------------------- price
+
+#[derive(PartialEq)]
+enum Plan {
+    Ninja,
+    Trade,
+    Exchange,
+    NinjaTrade,
+    NinjaExchange,
+}
+
+fn cmd_price(a: PriceArgs, io: &mut Io, env: &Env) -> i32 {
+    match price_inner(a, io, env) {
+        Ok(c) | Err(c) => c,
+    }
+}
+
+fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
+    let base_override = loopback_url(&a.base_url, "--base-url", io)?;
+    let ninja_override = loopback_url(&a.ninja_url, "--ninja-url", io)?;
+    let max_age = ninja_max_age(a.ninja_max_age, io)?;
+    let mut p = prepare(&a.q, true, io, env)?;
+    let realm = p.catalog.realm;
+    let rarity = p.item.rarity.clone().unwrap_or_default();
+    let stackable = rarity == "Currency" || p.item.stack_size.is_some();
+    let unique = rarity == "Unique";
+    let identified_unique = unique && !p.item.unidentified;
+    // poe.ninja on intl only (N7); against a mock trade site only with a mock ninja too
+    let ninja_ok = realm == Realm::Intl && (a.base_url.is_none() || ninja_override.is_some());
+    let plan = match (a.source, realm) {
+        (Source::Ninja, Realm::Tw) => {
+            say!(
+                io.err,
+                "error: poe.ninja has no TW prices; use --source trade on the TW realm"
+            );
+            return Err(exit::USAGE);
+        }
+        (Source::Auto, Realm::Tw) | (Source::Both, Realm::Tw) | (Source::Trade, _) => {
+            if stackable {
+                Plan::Exchange
+            } else {
+                Plan::Trade
+            }
+        }
+        (Source::Ninja, _) => Plan::Ninja,
+        (Source::Auto, _) => {
+            if stackable {
+                Plan::Ninja
+            } else if identified_unique {
+                Plan::NinjaTrade
+            } else {
+                Plan::Trade
+            }
+        }
+        (Source::Both, _) => {
+            if stackable {
+                Plan::NinjaExchange
+            } else {
+                Plan::NinjaTrade
+            }
+        }
+    };
+    let ninja_only = plan == Plan::Ninja;
+    // UU3: candidates of an unidentified unique, and --name
+    let cands: Vec<Candidate> = if unique && p.item.unidentified {
+        candidates(
+            &p.item,
+            &p.catalog.pack,
+            p.catalog.trade_items.as_deref(),
+            realm == Realm::Tw,
+        )
+    } else {
+        Vec::new()
+    };
+    if let Some(name) = &a.name {
+        if !cands.iter().any(|c| &c.name == name) {
+            say!(
+                io.err,
+                "error: '{name}' is not a candidate for this unidentified unique"
+            );
+            return Err(exit::USAGE);
+        }
+        p.item.unidentified = false;
+        p.item.name = Some(name.clone());
+        let mut opts = query_options(&a.q, &p.catalog, io)?;
+        opts.status =
+            a.q.status
+                .clone()
+                .unwrap_or_else(|| DEFAULT_STATUS.to_string());
+        p.built = build_query(&p.item, &opts).map_err(|e| {
+            say!(io.err, "error: {e}");
+            exit::USAGE
+        })?;
+        p.compact = p.built.to_compact();
+        p.link = query_link_realm(realm, &a.q.league, &p.compact);
+    }
+    let tiers = infer_tiers(&p.item, &p.catalog.pack);
+    let json_mode = a.q.json;
+    let mut doc = json!({
+        "item": item_summary_json(&p.item),
+        "basic": p.built.basic,
+        "filters": p.built.filters,
+        "unmatched": p.item.unmatched.iter().map(|u| json!({ "section": u.section, "text": u.text })).collect::<Vec<_>>(),
+    });
+    add_query_fields(&mut doc, &p);
+    if tiers.iter().any(|t| !t.candidates.is_empty()) {
+        doc["tiers"] = json!(tiers);
+    }
+    if !cands.is_empty() {
+        doc["candidates"] = json!(cands);
+    }
+
+    // exchange request parts (BX)
+    let exchange_parts = if matches!(plan, Plan::Exchange | Plan::NinjaExchange) {
+        let status = match &a.q.status {
+            Some(s) => exchange::parse_exchange_status(s).map_err(|e| {
+                say!(io.err, "error: {e}");
+                exit::USAGE
+            })?,
+            None => exchange::DEFAULT_EXCHANGE_STATUS.to_string(),
+        };
+        let name = p.item.base_type.clone().unwrap_or_default();
+        let Some(entry) = p
+            .catalog
+            .static_entries
+            .as_deref()
+            .and_then(|s| exchange::static_id(s, &name))
+        else {
+            say!(
+                io.err,
+                "error: '{name}' is not in the {} static list; fetch it with: appraiser data refresh --realm {}",
+                realm.name(),
+                realm.name()
+            );
+            return Err(exit::USAGE);
+        };
+        let want = entry.id.clone();
+        let have = a
+            .have
+            .clone()
+            .unwrap_or_else(|| exchange::default_have(&want).to_string());
+        Some((want, have, status))
+    } else {
+        None
+    };
+
+    if a.dry_run {
+        if let Some((want, have, status)) = &exchange_parts {
+            let body = exchange::build_exchange(want, have, status);
+            let link = exchange_link(
+                realm,
+                &a.q.league,
+                &exchange::exchange_link_query(want, have, status),
+            );
+            if json_mode {
+                doc["request"] = body;
+                doc["link"] = json!(link);
+                say!(io.out, "{doc}");
+            } else {
+                print_filters(&p, io);
+                say!(
+                    io.out,
+                    "Exchange request (dry run, nothing sent):\n{body}\nLink: {link}"
+                );
+            }
+            return Ok(exit::OK);
+        }
+        if json_mode {
+            doc["request"] = p.built.body.clone();
+            doc["link"] = json!(p.link);
+            say!(io.out, "{doc}");
         } else {
             print_filters(&p, io);
             say!(io.out, "Request (dry run, nothing sent):");
             say!(io.out, "{}", p.compact);
             say!(io.out, "Link: {}", p.link);
         }
-        return exit::OK;
+        return Ok(exit::OK);
     }
-    if !a.q.json {
+
+    if !json_mode {
         print_filters(&p, io);
+        print_tiers(&tiers, &p.item, io);
+        if !cands.is_empty() {
+            say!(io.out, "Candidates ({}):", cands.len());
+            for c in &cands {
+                let mark = if c.from_trade_site {
+                    " (trade site)"
+                } else {
+                    ""
+                };
+                say!(io.out, "  {} ({}){mark}", c.name, c.base_type);
+            }
+        }
+        if realm == Realm::Tw {
+            say!(
+                io.out,
+                "Prices come from the TW trade site only (poe.ninja has no TW prices)."
+            );
+        }
     }
     let _ = io.out.flush();
-    let mut session = match open_session(&base, io, env) {
-        Ok(s) => s,
-        Err(c) => return c,
-    };
-    let result = session
-        .client
-        .price(&a.q.league, &p.compact, a.listings as usize);
-    let waits = close_session(session, io);
-    let (search, listings) = match result {
-        Ok(r) => r,
-        Err(e) => return api_error(&e, &p.link, io),
-    };
-    let summary = summarize(&listings, (env.clock.now_ms() / 1000) as i64);
-    let link = search_link(&a.q.league, &search.id);
-    if a.q.json {
-        let waits: Vec<Value> = waits
-            .iter()
-            .map(|w| json!({ "policy": w.policy, "wait_ms": w.wait_ms }))
-            .collect();
+
+    let mut sessions = Sessions::open(
+        trade_base(realm, base_override),
+        ninja_override.unwrap_or_else(|| appraiser_net::client::NINJA_BASE.to_string()),
+        io,
+        env,
+    )?;
+    let league = a.q.league.clone();
+    let code = exit::OK;
+    let mut currency_ov: Option<ExchangeOverview> = None;
+
+    // poe.ninja price (N6)
+    let want_ninja = matches!(plan, Plan::Ninja | Plan::NinjaTrade | Plan::NinjaExchange);
+    if want_ninja && !ninja_ok && realm == Realm::Intl {
+        say!(
+            io.err,
+            "note: poe.ninja is not used against a test trade site without --ninja-url"
+        );
+    }
+    if want_ninja && ninja_ok {
+        let base = p.item.base_type.clone().unwrap_or_default();
+        let (exchange_kind, kind) = if stackable {
+            let group = p
+                .catalog
+                .static_entries
+                .as_deref()
+                .and_then(|s| exchange::static_id(s, &base))
+                .map(|e| e.group.clone());
+            (
+                true,
+                Some(ninja::exchange_type_for(group.as_deref()).to_string()),
+            )
+        } else {
+            (
+                false,
+                p.item
+                    .item_class
+                    .as_deref()
+                    .and_then(ninja::item_type_for_class)
+                    .map(str::to_string),
+            )
+        };
+        match kind {
+            None => say!(io.out, "poe.ninja: no price type for this item class"),
+            Some(kind) => {
+                match ninja_get(&mut sessions, exchange_kind, &league, &kind, max_age, env) {
+                    NinjaData::Failed(e) => {
+                        if ninja_only {
+                            sessions.close(io);
+                            return Err(ninja_error(&e, io));
+                        }
+                        say!(
+                            io.err,
+                            "note: poe.ninja: {e}; prices below come from the trade site only"
+                        );
+                    }
+                    NinjaData::Unavailable(msg) => {
+                        say!(io.out, "poe.ninja: {msg}");
+                    }
+                    data => {
+                        let (body, stale) = match data {
+                            NinjaData::Fresh(b) => (b, None),
+                            NinjaData::Stale(b, age) => (b, Some(age)),
+                            _ => unreachable_body(),
+                        };
+                        let stale_note = stale
+                            .map(|age| format!(" (stale, {} old)", age_text(age)))
+                            .unwrap_or_default();
+                        if exchange_kind {
+                            match ninja::parse_exchange_overview(&body) {
+                                Ok(ov) => {
+                                    let static_id = p
+                                        .catalog
+                                        .static_entries
+                                        .as_deref()
+                                        .and_then(|s| exchange::static_id(s, &base))
+                                        .map(|e| e.id.clone());
+                                    let quote =
+                                        ninja::currency_quote(&ov, &base, p.item.stack_size)
+                                            .or_else(|| {
+                                                static_id.and_then(|id| {
+                                                    ninja::currency_quote(
+                                                        &ov,
+                                                        &id,
+                                                        p.item.stack_size,
+                                                    )
+                                                })
+                                            });
+                                    match quote {
+                                        Some(q) => {
+                                            print_quote(&q, &base, &stale_note, json_mode, io);
+                                            doc["ninja"] = json!(q);
+                                        }
+                                        None => say!(
+                                            io.out,
+                                            "poe.ninja: no price for {base}{stale_note}"
+                                        ),
+                                    }
+                                    if kind == "Currency" {
+                                        currency_ov = Some(ov);
+                                    }
+                                }
+                                Err(e) => say!(io.out, "poe.ninja: unreadable response ({e})"),
+                            }
+                        } else {
+                            let primary =
+                                ninja::overview_primary(&body).unwrap_or_else(|| "divine".into());
+                            match ninja::parse_item_overview(&body) {
+                                Ok(items) => match find_ninja_item(
+                                    &items,
+                                    p.item.name.as_deref().unwrap_or(""),
+                                    p.item.base_type.as_deref(),
+                                ) {
+                                    Some(i) => {
+                                        if !json_mode {
+                                            say!(
+                                                io.out,
+                                                "poe.ninja: {}{stale_note}",
+                                                ninja_item_text(i, &primary)
+                                            );
+                                        }
+                                        doc["ninja"] = json!(i);
+                                    }
+                                    None => say!(
+                                        io.out,
+                                        "poe.ninja: no price for this unique{stale_note}"
+                                    ),
+                                },
+                                Err(e) => say!(io.out, "poe.ninja: unreadable response ({e})"),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // trade listings or exchange
+    let mut listings: Vec<Listing> = Vec::new();
+    let mut final_link = p.link.clone();
+    if let Some((want, have, status)) = &exchange_parts {
+        let body = exchange::build_exchange(want, have, status).to_string();
+        let link = exchange_link(
+            realm,
+            &league,
+            &exchange::exchange_link_query(want, have, status),
+        );
+        match sessions.trade().exchange(&league, &body) {
+            Ok(resp) => match exchange::parse_exchange_response(&resp) {
+                Ok((_, offers)) => {
+                    let s = exchange::summarize_exchange(&offers);
+                    if !json_mode {
+                        let pay = s.pay_currency.clone().unwrap_or_else(|| have.clone());
+                        let mut line = format!("Exchange ({want} for {pay}): {} offers", s.count);
+                        if let Some(b) = s.best_ratio {
+                            line.push_str(&format!(", best {} {pay} each", fmt_num(b.0)));
+                        }
+                        match (&s.median_ratio, &s.label) {
+                            (Some(m), _) => line.push_str(&format!(
+                                ", median of the cheapest 10: {}",
+                                fmt_num(m.0)
+                            )),
+                            (None, Some(l)) => line.push_str(&format!(", {l}")),
+                            _ => {}
+                        }
+                        line.push_str(&format!(", total stock {}", fmt_num(s.total_stock.0)));
+                        line.push_str(" (exchange ratios unverified against live data)");
+                        say!(io.out, "{line}");
+                    }
+                    doc["exchange"] = json!(s);
+                }
+                Err(e) => say!(io.err, "warning: unreadable exchange response ({e})"),
+            },
+            Err(e) => {
+                sessions.close(io);
+                return Err(api_error(&e, &link, io));
+            }
+        }
+        final_link = link;
+    } else if matches!(plan, Plan::Trade | Plan::NinjaTrade) {
+        let result = if a.search_only {
+            sessions
+                .trade()
+                .search(&league, &p.compact)
+                .map(|s| (s, Vec::new()))
+        } else {
+            sessions
+                .trade()
+                .price(&league, &p.compact, a.listings as usize)
+        };
+        let (search, got) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                sessions.close(io);
+                return Err(api_error(&e, &p.link, io));
+            }
+        };
+        listings = got;
+        final_link = search_link_realm(realm, &league, &search.id);
+        doc["search_id"] = json!(search.id);
+        doc["total"] = json!(search.total);
+        if a.search_only {
+            if !json_mode {
+                say!(io.out, "Search: {} found", search.total);
+            }
+        } else {
+            let summary = summarize(&listings, (env.clock.now_ms() / 1000) as i64);
+            if !json_mode {
+                print_summary(&summary, listings.len(), search.total, io);
+            }
+            doc["summary"] = json!(summary);
+        }
+    }
+
+    // converted estimate (N9)
+    if !listings.is_empty() && ninja_ok {
+        if currency_ov.is_none() {
+            if let NinjaData::Fresh(b) | NinjaData::Stale(b, _) =
+                ninja_get(&mut sessions, true, &league, "Currency", max_age, env)
+            {
+                currency_ov = ninja::parse_exchange_overview(&b).ok();
+            }
+        }
+        if let Some(c) = currency_ov
+            .as_ref()
+            .and_then(|ov| ninja::convert(&listings, ov))
+        {
+            if !json_mode {
+                let mut line = format!(
+                    "Converted (poe.ninja rates): {} of {} listings convertible, lowest {} exalted",
+                    c.count,
+                    listings.len(),
+                    fmt_num(c.lowest_exalted.0)
+                );
+                if let Some(m) = c.median_exalted {
+                    line.push_str(&format!(", median {} exalted", fmt_num(m.0)));
+                }
+                if let Some(m) = c.median_divine {
+                    line.push_str(&format!(" ({} divine)", fmt_num(m.0)));
+                }
+                if let Some(l) = &c.label {
+                    line.push_str(&format!(", {l}"));
+                }
+                if c.skipped > 0 {
+                    line.push_str(&format!(", {} skipped (no rate)", c.skipped));
+                }
+                say!(io.out, "{line}");
+            }
+            doc["converted"] = json!(c);
+        }
+    }
+
+    // related items (RI3)
+    if let Some(group) = p
+        .item
+        .base_type
+        .as_deref()
+        .and_then(|b| related::group_for(related::GROUPS, b))
+    {
+        let base = p.item.base_type.clone().unwrap_or_default();
+        let drops = related::drops(group.boss, p.catalog.pack.uniques());
+        let mut rel = Vec::new();
+        let mut prices: HashMap<String, String> = HashMap::new();
+        if ninja_ok {
+            let mut kinds: Vec<(bool, String)> = Vec::new();
+            let group_of = |name: &str| {
+                p.catalog
+                    .static_entries
+                    .as_deref()
+                    .and_then(|s| exchange::static_id(s, name))
+                    .map(|e| e.group.clone())
+            };
+            for m in group.members.iter().filter(|m| **m != base) {
+                let k = ninja::exchange_type_for(group_of(m).as_deref()).to_string();
+                if !kinds.contains(&(true, k.clone())) {
+                    kinds.push((true, k));
+                }
+            }
+            for d in &drops {
+                let class = p
+                    .catalog
+                    .pack
+                    .base(&d.base_type)
+                    .and_then(|b| appraiser_core::tiers::class_for_base_type(&b.item_type));
+                if let Some(k) = class.and_then(ninja::item_type_for_class) {
+                    if !kinds.contains(&(false, k.to_string())) {
+                        kinds.push((false, k.to_string()));
+                    }
+                }
+            }
+            for (exchange_kind, k) in kinds.into_iter().take(3) {
+                if let NinjaData::Fresh(b) | NinjaData::Stale(b, _) =
+                    ninja_get(&mut sessions, exchange_kind, &league, &k, max_age, env)
+                {
+                    if exchange_kind {
+                        if let Ok(ov) = ninja::parse_exchange_overview(&b) {
+                            for l in &ov.lines {
+                                if let Some(n) = &l.name {
+                                    prices
+                                        .insert(n.clone(), format!("{} divine", fmt_num(l.value)));
+                                }
+                            }
+                        }
+                    } else if let Ok(items) = ninja::parse_item_overview(&b) {
+                        let primary =
+                            ninja::overview_primary(&b).unwrap_or_else(|| "divine".into());
+                        for i in &items {
+                            prices.insert(i.name.clone(), ninja_item_text(i, &primary));
+                        }
+                    }
+                }
+            }
+        }
+        if !json_mode {
+            say!(io.out, "Related ({}):", group.boss);
+        }
+        for m in group.members.iter().filter(|m| **m != base) {
+            let price = prices.get(*m).cloned();
+            if !json_mode {
+                say!(
+                    io.out,
+                    "  {m}: {}",
+                    price.clone().unwrap_or_else(|| "price unknown".into())
+                );
+            }
+            rel.push(json!({ "name": m, "price": price }));
+        }
+        for d in &drops {
+            let price = prices.get(&d.name).cloned();
+            if !json_mode {
+                say!(
+                    io.out,
+                    "  {} ({}): {}",
+                    d.name,
+                    d.base_type,
+                    price.clone().unwrap_or_else(|| "price unknown".into())
+                );
+            }
+            rel.push(json!({ "name": d.name, "base_type": d.base_type, "price": price }));
+        }
+        doc["related"] = json!(rel);
+    }
+
+    sessions.close(io);
+    if json_mode {
+        if plan != Plan::Ninja {
+            doc["link"] = json!(final_link);
+        }
+        let waits = sessions_waits_json(&sessions);
+        if !waits.is_empty() {
+            doc["waits"] = json!(waits);
+        }
+        say!(io.out, "{doc}");
+    } else if plan != Plan::Ninja {
+        say!(io.out, "Link: {final_link}");
+    }
+    Ok(code)
+}
+
+fn unreachable_body() -> (String, Option<u64>) {
+    (String::new(), None)
+}
+
+fn sessions_waits_json(s: &Sessions) -> Vec<Value> {
+    s.waits()
+        .iter()
+        .map(|w| json!({ "policy": w.policy, "wait_ms": w.wait_ms }))
+        .collect()
+}
+
+fn print_quote(q: &ninja::CurrencyQuote, name: &str, stale: &str, json_mode: bool, io: &mut Io) {
+    if json_mode {
+        return;
+    }
+    let mut line = format!(
+        "poe.ninja: 1 {name} = {} {}",
+        fmt_num(q.rate_primary.0),
+        q.primary
+    );
+    if let Some(e) = q.rate_exalted {
+        line.push_str(&format!(" = {} exalted", fmt_num(e.0)));
+    }
+    if let Some(c) = q.change_pct {
+        line.push_str(&format!("; 7-day {}%", fmt_num(c.0)));
+    }
+    if !q.sparkline.is_empty() {
+        let pts: Vec<String> = q.sparkline.iter().map(|x| fmt_num(x.0)).collect();
+        line.push_str(&format!(" ({})", pts.join(", ")));
+    }
+    if let Some(v) = q.volume {
+        line.push_str(&format!("; volume {}", fmt_num(v.0)));
+    }
+    line.push_str(stale);
+    say!(io.out, "{line}");
+    if let (Some(tp), Some(stack)) = (q.stack_total_primary, q.stack_total_exalted.map(|e| e.0)) {
         say!(
             io.out,
-            "{}",
-            json!({
-                "item": item_summary_json(&p.item),
-                "basic": p.built.basic,
-                "filters": p.built.filters,
-                "unmatched": unmatched,
-                "waits": waits,
-                "search_id": search.id,
-                "total": search.total,
-                "summary": summary,
-                "link": link,
-            })
+            "  stack of {}: {} {} ({} exalted)",
+            stack_count(q, tp.0),
+            fmt_num(tp.0),
+            q.primary,
+            fmt_num(stack)
         );
-        return exit::OK;
     }
+}
+
+fn stack_count(q: &ninja::CurrencyQuote, total: f64) -> String {
+    if q.rate_primary.0 > 0.0 {
+        fmt_num((total / q.rate_primary.0).round())
+    } else {
+        "?".into()
+    }
+}
+
+fn print_summary(
+    summary: &appraiser_core::price::Summary,
+    fetched: usize,
+    total: u64,
+    io: &mut Io,
+) {
     say!(
         io.out,
         "Summary ({}): {} listings fetched of {} found",
         summary.note,
-        listings.len(),
-        search.total
+        fetched,
+        total
     );
     if summary.currencies.is_empty() {
         say!(io.out, "  no priced listings");
@@ -800,25 +1748,26 @@ fn cmd_price(a: PriceArgs, io: &mut Io, env: &Env) -> i32 {
     if summary.unpriced > 0 {
         say!(io.out, "  without price: {}", summary.unpriced);
     }
-    say!(io.out, "Link: {link}");
-    exit::OK
 }
 
+// ---------------------------------------------------------------- leagues, candidates, refresh
+
 fn cmd_leagues(a: LeaguesArgs, io: &mut Io, env: &Env) -> i32 {
-    if let Err(e) = parse_realm(&a.realm) {
-        say!(io.err, "error: {e}");
-        return exit::USAGE;
-    }
-    let base = match base_url(&a.base_url, io) {
-        Ok(b) => b,
+    let realm = match realm_of(&a.realm, io) {
+        Ok(r) => r,
         Err(c) => return c,
     };
-    let mut session = match open_session(&base, io, env) {
-        Ok(s) => s,
+    let base = match loopback_url(&a.base_url, "--base-url", io) {
+        Ok(b) => trade_base(realm, b),
         Err(c) => return c,
     };
-    let result = session.client.leagues();
-    close_session(session, io);
+    let mut sessions =
+        match Sessions::open(base, appraiser_net::client::NINJA_BASE.to_string(), io, env) {
+            Ok(s) => s,
+            Err(c) => return c,
+        };
+    let result = sessions.trade().leagues();
+    sessions.close(io);
     match result {
         Ok(leagues) => {
             if a.json {
@@ -834,6 +1783,137 @@ fn cmd_leagues(a: LeaguesArgs, io: &mut Io, env: &Env) -> i32 {
             }
             exit::OK
         }
-        Err(e) => api_error(&e, "https://www.pathofexile.com/trade2", io),
+        Err(e) => api_error(
+            &e,
+            &format!("{}/trade2", appraiser_core::link::site_for(realm)),
+            io,
+        ),
     }
+}
+
+fn cmd_candidates(a: CandidatesArgs, io: &mut Io, env: &Env) -> i32 {
+    let inner = |io: &mut Io| -> Result<i32, i32> {
+        let realm = realm_of(&a.realm, io)?;
+        let ninja_override = loopback_url(&a.ninja_url, "--ninja-url", io)?;
+        let max_age = ninja_max_age(a.ninja_max_age, io)?;
+        let text = read_input(&a.input, io)?;
+        let lang = lang::detect(&text).unwrap_or(Language::En);
+        let catalog = load_catalog(&a.data_dir, realm, lang, true, io, env)?;
+        let item = parse_item(&text, &catalog.pack, io)?;
+        if !(item.rarity.as_deref() == Some("Unique") && item.unidentified) {
+            say!(
+                io.err,
+                "error: candidates are listed for an unidentified unique only"
+            );
+            return Err(exit::USAGE);
+        }
+        let list = candidates(
+            &item,
+            &catalog.pack,
+            catalog.trade_items.as_deref(),
+            realm == Realm::Tw,
+        );
+        let mut prices: Vec<Option<NinjaItem>> = vec![None; list.len()];
+        let mut candidate_primary = "divine".to_string();
+        if realm == Realm::Intl {
+            if let Some(kind) = item
+                .item_class
+                .as_deref()
+                .and_then(ninja::item_type_for_class)
+            {
+                let mut sessions = Sessions::open(
+                    INTL_BASE.to_string(),
+                    ninja_override.unwrap_or_else(|| appraiser_net::client::NINJA_BASE.to_string()),
+                    io,
+                    env,
+                )?;
+                match ninja_get(&mut sessions, false, &a.league, kind, max_age, env) {
+                    NinjaData::Fresh(b) | NinjaData::Stale(b, _) => {
+                        candidate_primary =
+                            ninja::overview_primary(&b).unwrap_or_else(|| "divine".into());
+                        if let Ok(items) = ninja::parse_item_overview(&b) {
+                            for (i, c) in list.iter().enumerate() {
+                                prices[i] =
+                                    find_ninja_item(&items, &c.name, Some(&c.base_type)).cloned();
+                            }
+                        }
+                    }
+                    NinjaData::Unavailable(m) => say!(io.err, "note: {m}"),
+                    NinjaData::Failed(e) => say!(io.err, "note: poe.ninja: {e}"),
+                }
+                sessions.close(io);
+            }
+        }
+        if a.json {
+            let v: Vec<Value> = list
+                .iter()
+                .zip(&prices)
+                .map(|(c, p)| json!({ "name": c.name, "base_type": c.base_type, "from_trade_site": c.from_trade_site, "ninja": p }))
+                .collect();
+            say!(io.out, "{}", json!({ "candidates": v }));
+        } else {
+            say!(
+                io.out,
+                "Candidates for {} ({}):",
+                item.base_type.as_deref().unwrap_or("?"),
+                list.len()
+            );
+            for (c, p) in list.iter().zip(&prices) {
+                let price = p
+                    .as_ref()
+                    .map(|i| ninja_item_text(i, &candidate_primary))
+                    .unwrap_or_else(|| "price unknown".into());
+                let mark = if c.from_trade_site {
+                    " (trade site)"
+                } else {
+                    ""
+                };
+                say!(io.out, "  {}{mark}: {price}", c.name);
+            }
+        }
+        Ok(exit::OK)
+    };
+    match inner(io) {
+        Ok(c) | Err(c) => c,
+    }
+}
+
+fn cmd_refresh(a: RefreshArgs, io: &mut Io, env: &Env) -> i32 {
+    let realm = match realm_of(&a.realm, io) {
+        Ok(r) => r,
+        Err(c) => return c,
+    };
+    let base = match loopback_url(&a.base_url, "--base-url", io) {
+        Ok(b) => trade_base(realm, b),
+        Err(c) => return c,
+    };
+    let Some(cache) = cache_dir(env) else {
+        say!(io.err, "error: no cache folder; set APPRAISER_CACHE_DIR");
+        return exit::USAGE;
+    };
+    let mut sessions =
+        match Sessions::open(base, appraiser_net::client::NINJA_BASE.to_string(), io, env) {
+            Ok(s) => s,
+            Err(c) => return c,
+        };
+    for kind in refresh::KINDS {
+        match sessions.trade().data(kind) {
+            Ok(body) => {
+                match refresh::save(&cache, realm.name(), kind, &body, env.clock.now_ms()) {
+                    Ok(p) => say!(io.out, "saved {kind} to {}", p.display()),
+                    Err(e) => say!(io.err, "warning: {kind} not saved ({e})"),
+                }
+            }
+            Err(e) => {
+                sessions.close(io);
+                return api_error(
+                    &e,
+                    &format!("{}/trade2", appraiser_core::link::site_for(realm)),
+                    io,
+                );
+            }
+        }
+    }
+    sessions.close(io);
+    exit::OK
 }

@@ -15,8 +15,18 @@ use std::sync::Arc;
 pub const INTL_HOST: &str = "www.pathofexile.com";
 /// Production base URL of the international realm.
 pub const INTL_BASE: &str = "https://www.pathofexile.com";
-/// Production hosts the client may talk to (C12).
-pub const ALLOWED_HOSTS: [&str; 1] = [INTL_HOST];
+/// Production host and base URL of the TW realm (RL1).
+pub const TW_HOST: &str = "pathofexile.tw";
+pub const TW_BASE: &str = "https://pathofexile.tw";
+/// poe.ninja (N).
+pub const NINJA_HOST: &str = "poe.ninja";
+pub const NINJA_BASE: &str = "https://poe.ninja";
+/// Production hosts the clients may talk to (C12, G2-3).
+pub const ALLOWED_HOSTS: [&str; 3] = [INTL_HOST, TW_HOST, NINJA_HOST];
+/// Minimum gap between two poe.ninja requests in one process (N3).
+pub const NINJA_GAP_MS: u64 = 300;
+/// Block after a poe.ninja 429 without `Retry-After` (N5).
+pub const NINJA_DEFAULT_BLOCK_S: u64 = 600;
 /// Most ids per fetch call.
 pub const FETCH_CHUNK: usize = 10;
 /// Most listings per `price`.
@@ -130,6 +140,18 @@ pub struct TradeClient<G: Gate> {
     pub(crate) invalid: Vec<u64>,
     pub(crate) on_wait: Option<WaitHook>,
     pub(crate) on_persist: Option<PersistHook<G>>,
+    /// A poe.ninja client (N3, N5).
+    pub(crate) ninja: bool,
+    pub(crate) last_ninja: Option<u64>,
+}
+
+/// `host` or `host:port` of a URL.
+fn host_port(u: &Url) -> String {
+    let host = u.host_str().unwrap_or("");
+    match u.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host.to_string(),
+    }
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -166,20 +188,37 @@ impl<G: Gate> TradeClient<G> {
         clock: Arc<dyn Clock>,
         gate: G,
     ) -> Result<TradeClient<G>, ApiError> {
+        Self::build(base_url, transport, clock, gate, false)
+    }
+
+    fn build(
+        base_url: &str,
+        transport: Box<dyn Transport>,
+        clock: Arc<dyn Clock>,
+        gate: G,
+        ninja: bool,
+    ) -> Result<TradeClient<G>, ApiError> {
         let base = base_url.trim_end_matches('/').to_string();
         let u = Url::parse(&base)
             .map_err(|_| ApiError::Refused(format!("'{base_url}' is not a URL")))?;
-        let host = u.host_str().unwrap_or("").to_string();
-        let loopback = is_loopback_host(&host);
-        if !url_allowed(&base, loopback) {
+        let bare = u.host_str().unwrap_or("").to_string();
+        let loopback = is_loopback_host(&bare);
+        let own_kind = if ninja {
+            bare == NINJA_HOST
+        } else {
+            bare == INTL_HOST || bare == TW_HOST
+        };
+        if !url_allowed(&base, loopback) || !(loopback || own_kind) {
+            let allowed = if ninja {
+                NINJA_BASE.to_string()
+            } else {
+                format!("{INTL_BASE} or {TW_BASE}")
+            };
             return Err(ApiError::Refused(format!(
-                "'{base_url}' is not an allowed host; only {INTL_BASE} or a loopback address"
+                "'{base_url}' is not an allowed host for this client; only {allowed} or a loopback address"
             )));
         }
-        let host = match u.port() {
-            Some(p) => format!("{host}:{p}"),
-            None => host,
-        };
+        let host = host_port(&u);
         Ok(TradeClient {
             base,
             host,
@@ -191,6 +230,8 @@ impl<G: Gate> TradeClient<G> {
             invalid: Vec::new(),
             on_wait: None,
             on_persist: None,
+            ninja,
+            last_ninja: None,
         })
     }
 
@@ -255,6 +296,72 @@ impl<G: Gate> TradeClient<G> {
         Ok(())
     }
 
+    /// C12 and G2-3: an allowed URL, on this client's own host.
+    fn check_url(&self, url: &str) -> Result<(), ApiError> {
+        let own = Url::parse(url)
+            .map(|u| host_port(&u) == self.host)
+            .unwrap_or(false);
+        if !url_allowed(url, self.loopback) || !own {
+            return Err(ApiError::Refused(format!(
+                "{url} is not an allowed URL for this client"
+            )));
+        }
+        Ok(())
+    }
+
+    /// poe.ninja: no rate-limit headers to follow; at least 300 ms between requests, a 429 is
+    /// never retried and blocks poe.ninja for `Retry-After` or ten minutes (N3, N5).
+    fn execute_ninja(&mut self, policy: &str, req: HttpRequest) -> Result<HttpResponse, ApiError> {
+        let key = limiter_key(&self.host, "ninja");
+        let now = self.clock.now_ms();
+        if let Some(until) = self.gate.blocked_until(&key, now) {
+            return Err(ApiError::RateLimited {
+                retry_after_s: (until - now).div_ceil(1000),
+            });
+        }
+        if let Some(last) = self.last_ninja {
+            self.wait(policy, last + NINJA_GAP_MS, "poe.ninja spacing")?;
+        }
+        let sent = self.transport.send(&req);
+        let now = self.clock.now_ms();
+        self.last_ninja = Some(now);
+        let resp = sent.map_err(|e| match e {
+            TransportError::Timeout => ApiError::Timeout,
+            TransportError::Connect(m) | TransportError::Other(m) => ApiError::Network(m),
+        })?;
+        let url = req.url.clone();
+        if resp
+            .header("cf-mitigated")
+            .is_some_and(|v| v.eq_ignore_ascii_case("challenge"))
+        {
+            return Err(ApiError::Challenge { url });
+        }
+        match resp.status {
+            200..=299 if looks_like_html(&resp) => Err(ApiError::Challenge { url }),
+            200..=299 => Ok(resp),
+            300..=399 => Err(ApiError::Redirect {
+                status: resp.status,
+                location: resp.header("location").map(str::to_string),
+            }),
+            429 => {
+                let retry_after_s = resp
+                    .header("retry-after")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(NINJA_DEFAULT_BLOCK_S);
+                self.gate.block(&key, now + retry_after_s * 1000);
+                self.persist();
+                Err(ApiError::RateLimited { retry_after_s })
+            }
+            403 if looks_like_html(&resp) => Err(ApiError::Blocked { url }),
+            503 if looks_like_html(&resp) => Err(ApiError::Challenge { url }),
+            400..=499 => Err(ApiError::BadRequest {
+                status: resp.status,
+                message: format!("HTTP {}", resp.status),
+            }),
+            s => Err(ApiError::Server { status: s }),
+        }
+    }
+
     fn request(&self, method: Method, url: String, body: Option<String>) -> HttpRequest {
         let mut headers = vec![
             ("User-Agent".to_string(), USER_AGENT.to_string()),
@@ -280,11 +387,9 @@ impl<G: Gate> TradeClient<G> {
                 "{MAX_INVALID} invalid requests within ten minutes; the client stops to protect access to the trade site"
             )));
         }
-        if !url_allowed(&req.url, self.loopback) {
-            return Err(ApiError::Refused(format!(
-                "{} is not an allowed URL",
-                req.url
-            )));
+        self.check_url(&req.url)?;
+        if self.ninja {
+            return self.execute_ninja(policy, req);
         }
         let key = limiter_key(&self.host, policy);
         let mut attempt = 0;
@@ -447,6 +552,63 @@ impl<G: Gate> TradeClient<G> {
         Ok((s, listings))
     }
 
+    /// A poe.ninja client: 429 is never retried and blocks poe.ninja for `Retry-After` (or ten
+    /// minutes); at least 300 ms between two requests (N3, N5).
+    pub fn new_ninja(
+        base_url: &str,
+        transport: Box<dyn Transport>,
+        clock: Arc<dyn Clock>,
+        gate: G,
+    ) -> Result<TradeClient<G>, ApiError> {
+        Self::build(base_url, transport, clock, gate, true)
+    }
+
+    /// `POST /api/trade2/exchange/poe2/{league}`, policy `exchange` (BX1). Returns the raw body.
+    pub fn exchange(&mut self, league: &str, body: &str) -> Result<String, ApiError> {
+        let url = format!(
+            "{}/api/trade2/exchange/poe2/{}",
+            self.base,
+            percent_encode(league)
+        );
+        let req = self.request(Method::Post, url, Some(body.to_string()));
+        Ok(self.execute("exchange", req)?.body)
+    }
+
+    /// `GET /api/trade2/data/{kind}` for `stats`, `items` or `static`, each under its own policy
+    /// label (DR1). Returns the raw body.
+    pub fn data(&mut self, kind: &str) -> Result<String, ApiError> {
+        if !["stats", "items", "static"].contains(&kind) {
+            return Err(ApiError::Refused(format!("unknown data endpoint {kind}")));
+        }
+        let url = format!("{}/api/trade2/data/{kind}", self.base);
+        let req = self.request(Method::Get, url, None);
+        Ok(self.execute(&format!("data-{kind}"), req)?.body)
+    }
+
+    /// `GET /poe2/api/economy/exchange/current/overview?league=&type=` (N). Raw body.
+    pub fn ninja_exchange(&mut self, league: &str, kind: &str) -> Result<String, ApiError> {
+        let url = format!(
+            "{}/poe2/api/economy/exchange/current/overview?league={}&type={}",
+            self.base,
+            percent_encode(league),
+            percent_encode(kind)
+        );
+        let req = self.request(Method::Get, url, None);
+        Ok(self.execute("ninja", req)?.body)
+    }
+
+    /// `GET /poe2/api/economy/stash/current/item/overview?league=&type=` (N). Raw body.
+    pub fn ninja_items(&mut self, league: &str, kind: &str) -> Result<String, ApiError> {
+        let url = format!(
+            "{}/poe2/api/economy/stash/current/item/overview?league={}&type={}",
+            self.base,
+            percent_encode(league),
+            percent_encode(kind)
+        );
+        let req = self.request(Method::Get, url, None);
+        Ok(self.execute("ninja", req)?.body)
+    }
+
     /// `GET /api/trade2/data/leagues`.
     pub fn leagues(&mut self) -> Result<Vec<League>, ApiError> {
         let url = format!("{}/api/trade2/data/leagues", self.base);
@@ -537,5 +699,33 @@ mod tests {
         );
         assert!(c.execute("leagues", ok).is_ok());
         assert_eq!(*sent.lock().unwrap(), 1);
+    }
+
+    /// G2-3: a client reaches only its own host, even among the allowed ones.
+    #[test]
+    fn g2_3_client_reaches_only_its_own_host() {
+        let sent = Arc::new(Mutex::new(0));
+        let mut c = TradeClient::new(
+            INTL_BASE,
+            Box::new(Recording(sent.clone())),
+            Arc::new(FakeClock::new(1)),
+            RateLimiter::new(1),
+        )
+        .unwrap();
+        for url in [
+            "https://pathofexile.tw/api/trade2/data/leagues",
+            "https://poe.ninja/poe2/api/x",
+        ] {
+            let req = c.request(Method::Get, url.to_string(), None);
+            assert!(
+                matches!(c.execute("leagues", req), Err(ApiError::Refused(_))),
+                "{url}"
+            );
+        }
+        assert_eq!(*sent.lock().unwrap(), 0);
+        assert!(url_allowed(
+            "https://pathofexile.tw/api/trade2/data/leagues",
+            false
+        ));
     }
 }

@@ -250,3 +250,74 @@ fn c13_no_cookie_store_anywhere() {
     }
     assert!(read("README.md").contains("no cookies"));
 }
+
+#[test]
+fn z2_1_zh_tables_within_limits_and_cited() {
+    use appraiser_core::lang::{ZH_CLASSES, ZH_TW};
+    let s = &ZH_TW;
+    let count = 2
+        + s.rarities.len()
+        + 3
+        + 1
+        + s.req_words.len()
+        + s.data_keys.len()
+        + s.header_words.len()
+        + s.tier_labels.len();
+    assert!(count <= 60, "{count} client strings from Exiled Exchange 2");
+    assert!(ZH_CLASSES.len() <= 45);
+    let n = read("NOTICE.md");
+    assert!(
+        n.contains("Exiled Exchange 2") && n.contains("cmn-Hant"),
+        "NOTICE cites the zh source"
+    );
+    assert!(
+        n.contains("data/filters"),
+        "NOTICE names the class-name source"
+    );
+}
+
+#[test]
+fn g2_5_no_environment_variable_redirects_a_client() {
+    let src = read("crates/appraiser-cli/src/lib.rs");
+    assert!(
+        src.contains("ninja_url") && src.contains("fn loopback_url"),
+        "the hidden --ninja-url option follows the loopback rule"
+    );
+    let allowed = [
+        "APPRAISER_CACHE_DIR",
+        "APPRAISER_DATA_DIR",
+        "APPRAISER_HTTP_LOG",
+        "LOCALAPPDATA",
+        "HOME",
+        "XDG_CACHE_HOME",
+    ];
+    for part in src.split("vars.get(\"").skip(1) {
+        let key = part.split('"').next().unwrap();
+        assert!(
+            allowed.contains(&key),
+            "unexpected environment variable {key}"
+        );
+    }
+    for p in files() {
+        let r = rel(&p);
+        if r.contains("/src/") && r.ends_with(".rs") && !r.ends_with("main.rs") {
+            assert!(
+                !std::fs::read_to_string(&p)
+                    .unwrap()
+                    .contains("std::env::var"),
+                "{r} reads the environment"
+            );
+        }
+    }
+}
+
+#[test]
+fn ps2_pf2_readme_notes() {
+    let r = read("README.md");
+    assert!(
+        r.contains("lower bound"),
+        "PS2: pseudo totals are a lower bound"
+    );
+    assert!(r.contains("quality is not normalised"), "PF2");
+    assert!(r.contains("poe.ninja"));
+}

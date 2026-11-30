@@ -1,0 +1,30 @@
+{
+  "language": "zh-TW",
+  "item_class": "Amulets",
+  "item_class_text": "項鍊",
+  "rarity": "Unique",
+  "name": "空洞聖歌",
+  "base_type": "日耀項鍊",
+  "requirements": { "level": 35 },
+  "item_level": 70,
+  "corrupted": true,
+  "modifiers": [
+    { "kind": "implicit", "lines": ["增加 16% 找到的物品稀有度 (implicit)"], "values": [16], "template": "增加 #% 找到的物品稀有度",
+      "stat": { "id": "implicit.stat_3917489142", "value": 16 } },
+    { "kind": "explicit", "lines": ["+18 點智慧"], "values": [18], "template": "+# 點智慧",
+      "stat": { "id": "explicit.stat_328541901", "value": 18 } },
+    { "kind": "explicit", "lines": ["+40 最大魔力"], "values": [40], "template": "+# 最大魔力",
+      "stat": { "id": "explicit.stat_1050105434", "value": 40 } },
+    { "kind": "explicit", "lines": ["+23% 閃電抗性"], "values": [23], "template": "+#% 閃電抗性",
+      "stat": { "id": "explicit.stat_1671376347", "value": 23 } },
+    { "kind": "explicit",
+      "lines": ["你擊殺的燃燒敵人有 20% 機率爆炸，", "造成等同於其最大生命十分之一的火焰傷害"],
+      "values": [20],
+      "template": "你擊殺的燃燒敵人有 #% 機率爆炸， 造成等同於其最大生命十分之一的火焰傷害",
+      "stat": { "id": "explicit.stat_1617268696", "value": 20 } }
+  ],
+  "unmatched": [
+    { "section": 5, "text": "合唱仍在繼續" },
+    { "section": 5, "text": "即使歌者早已離去。" }
+  ]
+}

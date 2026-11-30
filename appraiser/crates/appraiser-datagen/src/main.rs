@@ -26,10 +26,11 @@ fn main() {
     };
     match appraiser_datagen::generate(&pob, &out) {
         Ok(r) => println!(
-            "wrote {} stats, {} mods, {} bases to {}",
+            "wrote {} stats, {} mods, {} bases, {} uniques to {}",
             r.stats,
             r.mods,
             r.bases,
+            r.uniques,
             out.display()
         ),
         Err(e) => {

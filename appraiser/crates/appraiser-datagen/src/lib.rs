@@ -3,7 +3,7 @@
 
 use appraiser_core::num::Num;
 use appraiser_core::pack::{
-    BaseEntry, Meta, ModEntry, ModLine, SpawnWeight, StatEntry, SCHEMA_VERSION,
+    BaseEntry, Meta, ModEntry, ModLine, SpawnWeight, StatEntry, UniqueEntry, SCHEMA_VERSION,
 };
 use appraiser_core::text::tokenize;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
@@ -44,6 +44,7 @@ pub struct GenReport {
     pub stats: usize,
     pub mods: usize,
     pub bases: usize,
+    pub uniques: usize,
 }
 
 impl From<mlua::Error> for GenError {
@@ -331,6 +332,73 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
     Ok(out)
 }
 
+/// One unique text block of PoB's tables: name, base, and the `League:` / `Source:` lines.
+fn unique_from(block: &str) -> Option<UniqueEntry> {
+    let lines: Vec<&str> = block
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let (name, base) = (lines.first()?, lines.get(1)?);
+    let field = |key: &str| {
+        lines
+            .iter()
+            .find_map(|l| l.strip_prefix(key))
+            .map(|v| v.trim().to_string())
+    };
+    Some(UniqueEntry {
+        name: name.to_string(),
+        base_type: base.to_string(),
+        league: field("League:"),
+        source: field("Source:"),
+    })
+}
+
+/// `uniques.json` from `Data/Uniques/*.lua` and the files of `Special/` that have the same
+/// shape (a returned list of text blocks); files of another shape there are skipped.
+fn read_uniques(lua: &Lua, data: &Path) -> Result<Vec<UniqueEntry>, GenError> {
+    let mut out: Vec<UniqueEntry> = Vec::new();
+    let dirs = [
+        (data.join("Uniques"), true),
+        (data.join("Uniques").join("Special"), false),
+    ];
+    for (dir, strict) in dirs {
+        let mut files: Vec<_> = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "lua"))
+                .collect(),
+            Err(e) if strict => return Err(GenError::Io(format!("{}: {e}", dir.display()))),
+            Err(_) => continue,
+        };
+        files.sort();
+        for f in files {
+            let value = match eval(lua, &f) {
+                Ok(v) => v,
+                Err(e) if strict => return Err(e),
+                Err(_) => continue,
+            };
+            let Value::Table(t) = value else {
+                if strict {
+                    return Err(GenError::Data(format!(
+                        "{} does not return a list",
+                        f.display()
+                    )));
+                }
+                continue;
+            };
+            for block in t.sequence_values::<Value>() {
+                if let Some(u) = as_string(&block?).as_deref().and_then(unique_from) {
+                    out.push(u);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.name, &a.base_type).cmp(&(&b.name, &b.base_type)));
+    out.dedup_by(|a, b| a.name == b.name && a.base_type == b.base_type);
+    Ok(out)
+}
+
 /// The Lua state used to read PoB's data files: base functions plus the table, string and math
 /// libraries only (no io, os, package or debug).
 pub fn new_lua() -> Result<Lua, GenError> {
@@ -353,16 +421,18 @@ pub fn generate(pob: &Path, out: &Path) -> Result<GenReport, GenError> {
     let stats = read_stats(&lua, &data)?;
     let mods = read_mods(&lua, &data)?;
     let bases = read_bases(&lua, &data)?;
+    let uniques = read_uniques(&lua, &data)?;
     let meta = Meta {
         schema_version: SCHEMA_VERSION,
         pob_commit: pob_commit(pob)?,
         generated_at: now_rfc3339(),
     };
-    appraiser_data::write_pack(out, &stats, &mods, &bases, &meta)
+    appraiser_data::write_pack_full(out, &stats, &mods, &bases, &uniques, &meta)
         .map_err(|e| GenError::Io(format!("{}: {e}", out.display())))?;
     Ok(GenReport {
         stats: stats.len(),
         mods: mods.len(),
         bases: bases.len(),
+        uniques: uniques.len(),
     })
 }

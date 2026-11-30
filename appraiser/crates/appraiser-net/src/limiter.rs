@@ -465,6 +465,13 @@ impl RateLimiter {
 
 /// What the client needs from a limiter.
 pub trait Gate {
+    /// The time a block on this key ends, if one is active (used where the request pacing is
+    /// handled elsewhere, as for poe.ninja).
+    fn blocked_until(&self, _key: &str, _now_ms: u64) -> Option<u64> {
+        None
+    }
+    /// Blocks a key until the given time.
+    fn block(&mut self, _key: &str, _until_ms: u64) {}
     fn acquire(&mut self, key: &str, now_ms: u64) -> Acquire;
     fn record(
         &mut self,
@@ -477,6 +484,18 @@ pub trait Gate {
 }
 
 impl Gate for RateLimiter {
+    fn blocked_until(&self, key: &str, now_ms: u64) -> Option<u64> {
+        self.policies
+            .get(key)
+            .and_then(|p| p.blocked_until)
+            .filter(|b| *b > now_ms)
+    }
+
+    fn block(&mut self, key: &str, until_ms: u64) {
+        let st = self.policies.entry(key.to_string()).or_default();
+        st.blocked_until = Some(st.blocked_until.map_or(until_ms, |b| b.max(until_ms)));
+    }
+
     fn acquire(&mut self, key: &str, now_ms: u64) -> Acquire {
         RateLimiter::acquire(self, key, now_ms)
     }

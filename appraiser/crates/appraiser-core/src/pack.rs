@@ -1,11 +1,13 @@
 //! The data pack: trade stats, mods and bases. Pure data; loading lives in `appraiser-data`.
 
+use crate::lang::Language;
 use crate::num::Num;
 use crate::stats::StatIndex;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// Version of the on-disk pack layout. Bumped whenever a file's shape changes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// One entry of the trade site's stat list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,6 +63,17 @@ pub struct BaseEntry {
     pub level: u32,
 }
 
+/// One unique item from PoB's unique tables (`uniques.json`, UU1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UniqueEntry {
+    pub name: String,
+    pub base_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub league: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
 /// `meta.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Meta {
@@ -75,18 +88,78 @@ pub struct Pack {
     stats: Vec<StatEntry>,
     mods: Vec<ModEntry>,
     bases: Vec<BaseEntry>,
+    uniques: Vec<UniqueEntry>,
     pub(crate) index: StatIndex,
+    /// Traditional Chinese stat list (TW texts), indexed with zh rules, when one is loaded.
+    zh_stats: Vec<StatEntry>,
+    pub(crate) zh_index: Option<StatIndex>,
+    /// Stat id → (pseudo id, weight) contributions (PS).
+    pub(crate) pseudo: HashMap<String, Vec<(&'static str, f64)>>,
 }
 
 impl Pack {
     pub fn new(stats: Vec<StatEntry>, mods: Vec<ModEntry>, bases: Vec<BaseEntry>) -> Pack {
-        let index = StatIndex::build(&stats, &mods);
+        let index = StatIndex::build(&stats, &mods, Language::En, None);
+        let pseudo = crate::pseudo::contributions(&stats);
         Pack {
             stats,
             mods,
             bases,
+            uniques: Vec::new(),
             index,
+            zh_stats: Vec::new(),
+            zh_index: None,
+            pseudo,
         }
+    }
+
+    /// Adds PoB's uniques (`uniques.json`).
+    pub fn with_uniques(mut self, uniques: Vec<UniqueEntry>) -> Pack {
+        self.uniques = uniques;
+        self
+    }
+
+    /// Adds a Traditional Chinese stat list (the TW site's texts). Local entries are recognised
+    /// by id, from the English list's `(Local)` marks (ZH5).
+    pub fn with_zh_stats(mut self, zh: Vec<StatEntry>) -> Pack {
+        let local: HashSet<String> = self
+            .stats
+            .iter()
+            .filter(|s| {
+                s.text.ends_with(" (Local)") || s.alt_texts.iter().any(|t| t.ends_with(" (Local)"))
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        let en_text: HashMap<String, String> = self
+            .stats
+            .iter()
+            .map(|s| (s.id.clone(), s.text.clone()))
+            .collect();
+        self.zh_index = Some(StatIndex::build(
+            &zh,
+            &self.mods,
+            Language::ZhTw,
+            Some((&local, &en_text)),
+        ));
+        self.zh_stats = zh;
+        self
+    }
+
+    pub fn uniques(&self) -> &[UniqueEntry] {
+        &self.uniques
+    }
+
+    pub fn zh_stats(&self) -> &[StatEntry] {
+        &self.zh_stats
+    }
+
+    pub fn has_zh(&self) -> bool {
+        self.zh_index.is_some()
+    }
+
+    /// Ids of the English stat list (the realm list for `intl` when no refreshed list is used).
+    pub fn stat_ids(&self) -> HashSet<String> {
+        self.stats.iter().map(|s| s.id.clone()).collect()
     }
 
     pub fn stats(&self) -> &[StatEntry] {

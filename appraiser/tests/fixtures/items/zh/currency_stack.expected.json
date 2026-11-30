@@ -1,0 +1,13 @@
+{
+  "language": "zh-TW",
+  "item_class_text": "可堆疊通貨",
+  "rarity": "Currency",
+  "base_type": "崇高石",
+  "stack_size": 12,
+  "stack_max": 20,
+  "unmatched": [
+    { "section": 2, "text": "為一件稀有物品增加一個新的隨機詞綴" },
+    { "section": 3, "text": "右鍵點擊此物品，再左鍵點擊一件稀有物品來使用。" },
+    { "section": 3, "text": "Shift 點擊以分開堆疊。" }
+  ]
+}

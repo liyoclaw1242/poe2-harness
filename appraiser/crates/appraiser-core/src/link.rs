@@ -34,6 +34,47 @@ pub fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The TW trade site (bare host, RL1).
+pub const TW_SITE: &str = "https://pathofexile.tw";
+
+/// Trade site of a realm.
+pub fn site_for(realm: crate::query::Realm) -> &'static str {
+    match realm {
+        crate::query::Realm::Intl => TRADE_SITE,
+        crate::query::Realm::Tw => TW_SITE,
+    }
+}
+
+/// K1 on the realm's host.
+pub fn query_link_realm(realm: crate::query::Realm, league: &str, compact_body: &str) -> String {
+    format!(
+        "{}/trade2/search/poe2/{}?q={}",
+        site_for(realm),
+        percent_encode(league),
+        percent_encode(compact_body)
+    )
+}
+
+/// K2 on the realm's host.
+pub fn search_link_realm(realm: crate::query::Realm, league: &str, search_id: &str) -> String {
+    format!(
+        "{}/trade2/search/poe2/{}/{}",
+        site_for(realm),
+        percent_encode(league),
+        percent_encode(search_id)
+    )
+}
+
+/// BX4: `…/trade2/exchange/poe2/<league>?q=<encoded {"exchange":{…}}>`.
+pub fn exchange_link(realm: crate::query::Realm, league: &str, exchange_q: &str) -> String {
+    format!(
+        "{}/trade2/exchange/poe2/{}?q={}",
+        site_for(realm),
+        percent_encode(league),
+        percent_encode(exchange_q)
+    )
+}
+
 /// `…/trade2/search/poe2/<league>?q=<compact request JSON>`.
 pub fn query_link(league: &str, compact_body: &str) -> String {
     format!(

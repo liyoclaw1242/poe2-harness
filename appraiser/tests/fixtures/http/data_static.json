@@ -1,0 +1,4 @@
+{"result":[
+ {"id":"Currency","label":"Currency","entries":[{"id":"exalted","text":"Exalted Orb","image":"/gen/image/x.png"},{"id":"divine","text":"Divine Orb"},{"id":"chaos","text":"Chaos Orb"}]},
+ {"id":"Fragments","label":"Fragments","entries":[{"id":"primary-calamity-fragment","text":"Primary Calamity Fragment"},{"id":"sep","text":"Pinnacle Fragments"}]}
+]}

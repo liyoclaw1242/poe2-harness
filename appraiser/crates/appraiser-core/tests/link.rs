@@ -19,7 +19,8 @@ fn k1_query_link_encodes_league_and_whole_body() {
     assert!(!encoded.contains(' ') && !encoded.contains('{') && !encoded.contains('"'));
     let decoded = percent_decode(encoded).expect("decodes");
     let v: Value = serde_json::from_str(&decoded).expect("JSON");
-    let golden: Value = serde_json::from_str(&read("queries/rare_ring.default.json")).unwrap();
+    let golden: Value =
+        serde_json::from_str(&read("queries/rare_ring.default.nopseudo.json")).unwrap();
     assert_eq!(v, golden);
 }
 

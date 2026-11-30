@@ -1,0 +1,11 @@
+{ "query": { "status": { "option": "securable" },
+  "stats": [{ "type": "and", "filters": [
+    { "id": "explicit.stat_3484657501", "value": { "min": 72 } },
+    { "id": "explicit.stat_4052037485", "value": { "min": 40 } },
+    { "id": "explicit.stat_1062208444", "value": { "min": 21 } },
+    { "id": "explicit.stat_4220027924", "value": { "min": 31 } },
+    { "id": "explicit.stat_4080418644", "value": { "min": 12 } },
+    { "id": "explicit.stat_2923486259", "value": { "min": 19 } }
+  ] }],
+  "filters": { "type_filters": { "filters": { "category": { "option": "armour.chest" }, "rarity": { "option": "nonunique" } } } } },
+  "sort": { "price": "asc" } }

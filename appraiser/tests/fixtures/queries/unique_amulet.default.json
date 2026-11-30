@@ -1,2 +1,12 @@
-{ "query": { "status": { "option": "securable" }, "name": "Hollow Choir", "type": "Gold Amulet" },
-  "sort": { "price": "asc" } }
+{
+ "query": {
+  "status": {
+   "option": "securable"
+  },
+  "name": "Hollow Choir",
+  "type": "Gold Amulet"
+ },
+ "sort": {
+  "price": "asc"
+ }
+}

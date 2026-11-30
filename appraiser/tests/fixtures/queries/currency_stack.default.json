@@ -1,1 +1,11 @@
-{ "query": { "status": { "option": "securable" }, "type": "Exalted Orb" }, "sort": { "price": "asc" } }
+{
+ "query": {
+  "status": {
+   "option": "securable"
+  },
+  "type": "Exalted Orb"
+ },
+ "sort": {
+  "price": "asc"
+ }
+}

@@ -75,8 +75,17 @@ const SITE_CATEGORIES: &[&str] = &[
     "currency.idol",
 ];
 
+// PS6 (deliberate update): phase-1 goldens are the `.nopseudo` variants; the others are the
+// pseudo-on default. ME and PF goldens have their own tests.
 fn options_for(variant: &str) -> QueryOptions {
-    let mut o = QueryOptions::default();
+    let (variant, pseudo) = match variant.strip_suffix(".nopseudo") {
+        Some(v) => (v, false),
+        None => (variant, true),
+    };
+    let mut o = QueryOptions {
+        pseudo,
+        ..QueryOptions::default()
+    };
     match variant {
         "default" => {}
         "available" => o.status = "available".into(),
@@ -96,6 +105,9 @@ fn goldens() -> Vec<(String, String, Value)> {
         let file = p.file_name().unwrap().to_string_lossy().to_string();
         let stem = file.strip_suffix(".json").unwrap();
         let (fixture, variant) = stem.split_once('.').unwrap();
+        if variant.starts_with("mech_") || variant.starts_with("props") {
+            continue;
+        }
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         out.push((fixture.to_string(), variant.to_string(), v));
     }
@@ -153,7 +165,7 @@ fn q2_every_table_category_is_a_site_category() {
 fn q_golden_files_equal_built_requests() {
     let pack = testpack::mini_pack();
     let all = goldens();
-    assert!(all.len() >= 15, "golden files present");
+    assert!(all.len() >= 27, "golden files present");
     let mut failures = Vec::new();
     for (fixture_name, variant, want) in &all {
         let item = fixture(fixture_name, &pack);
@@ -362,10 +374,9 @@ fn q8_no_empty_groups_no_nulls_and_byte_identical() {
 
 #[test]
 fn q9_realm_intl_only_in_phase_1() {
+    // DR1 (deliberate update): tw is accepted from phase 2
     assert_eq!(parse_realm("intl"), Ok(Realm::Intl));
-    let tw = parse_realm("tw");
-    assert!(matches!(tw, Err(QueryError::RealmNotYet(_))));
-    assert!(tw.unwrap_err().to_string().contains("phase 2"));
+    assert_eq!(parse_realm("tw"), Ok(Realm::Tw));
     assert!(matches!(
         parse_realm("xx"),
         Err(QueryError::UnknownRealm(_))

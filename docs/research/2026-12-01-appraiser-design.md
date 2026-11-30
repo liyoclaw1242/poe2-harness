@@ -781,3 +781,357 @@ None of these blocks phase 1.
     (poe-disenchant-tool, Exile UI), re-derived by our own generator and cited, verified at phase 7.
 13. **Out of scope unless requested:** the Syndicate cheat sheet image, the run timer, the hand-off from the
     original author's other tool, the start-up toast.
+
+---
+
+## (g) Phase 2 gates (registered 2026-12-01, before implementation; phase 1 is cb9ea4f)
+
+Phase 2 is pricing depth, realms and languages, still a command-line tool with no Windows-specific code:
+poe.ninja prices, a converted estimate, pseudo stats, property filters, a mechanism per modifier, bulk exchange,
+inferred tiers, unidentified-unique candidates, related items, the TW realm and Traditional Chinese item text.
+The owner has approved poe.ninja for this tool. Out of phase 2: any GUI, hotkeys, OCR, PoE1, release binaries.
+
+**Red and green** as in phase 1: stubs that return typed "unimplemented" results, every new test compiles and
+fails by assertion (failing through `expect`/`unwrap`/indexing on a stub result in test code is accepted; a compile
+error or `todo!()` is not), the red summary is kept, then green. "Red on old" means the new test fails on cb9ea4f
+plus stubs. The 97 phase-1 tests stay green and unedited, except the deliberate updates named in a gate below
+(G2-1, PS6, DR1). Commands: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace`, in `appraiser/`. No test touches the real network; every HTTP test uses the in-process
+mock.
+
+**Sources the implementer may use, and how.**
+- The scratch copies of the official data endpoints saved during the design (`www.pathofexile.com_*.json`,
+  `pathofexile.tw_*.json`, `ninja_api.json` in the session scratchpad) may be read to hand-write mini packs and
+  synthetic fixtures. They are never copied into the repo.
+- Traditional Chinese client strings and item-class names are facts of the game client that no official endpoint
+  publishes. The implementer may take **only** the strings the parser needs (at most 60 client strings and 45
+  item-class names) from Exiled Exchange 2's `cmn-Hant` data (MIT), reading it through the reference clone or
+  upstream, and writes our own table with our own keys. `NOTICE.md` cites the source and says what was taken. This
+  is the one narrow exception to rule (c)2; nothing else is taken from there.
+- No game-data dump is committed. Mini packs stay within the size limits stated below.
+
+### G2 — carried-forward and general
+
+- G2-1. Pack schema version becomes 2 (new files below). A schema-1 pack is refused with the message that names the
+  datagen command; the phase-1 loader test for a mismatch is updated to the new number. Deliberate update.
+- G2-2. Hygiene tests of phase 1 (L2, L6, C1, C13) hold unchanged: core still has no I/O dependency, one
+  User-Agent constant, no cookie feature, no images, fonts, e-mails or session ids.
+- G2-3. `ALLOWED_HOSTS` becomes exactly `www.pathofexile.com`, `pathofexile.tw`, `poe.ninja`. The allow-list test
+  asserts these three and nothing else, that `www.pathofexile.tw` and `api.poe.ninja` are refused, and that each
+  client can only reach its own host (the trade client built for `intl` refuses a `pathofexile.tw` URL, the ninja
+  client refuses both trade hosts).
+- G2-4. Every new network path goes through the same transport: the User-Agent constant, no cookies, no
+  redirects, typed challenge/block errors that are never retried, persistence before every sleep, and the
+  60-second sleep cap. A test per new client (ninja, exchange, data refresh) asserts the recorded headers and that a
+  challenge page stops it with exit code 5.
+- G2-5. `--base-url` stays loopback-only; a second hidden option `--ninja-url` follows the same rule. No
+  environment variable can redirect either client.
+
+### DR — reference data from the official endpoints
+
+- DR1. `appraiser data refresh --realm intl|tw` performs exactly three GETs, `…/api/trade2/data/stats`, `/items`,
+  `/static`, and writes them under `<cache>/data/<realm>/` with a `fetched_at` time. Each GET goes through the
+  limiter under its own policy label. Nothing is written outside the cache directory. `--realm` now accepts `tw`
+  (the phase-1 test that `tw` is refused is updated; deliberate).
+- DR2. Stat-list resolution for matching, per realm: the refreshed `stats` of that realm if present, else for
+  `intl` the PoB pack's `stats.json`, else for `tw` an error naming `appraiser data refresh --realm tw`. The same
+  merge of duplicate ids into `alt_texts` (D2) applies to a refreshed list. A refreshed list older than 7 days
+  prints one note on standard error with its age; it is still used. No command refreshes implicitly.
+- DR3. A filter is only built from an id the target realm's list contains (TW's list is a subset). A modifier whose
+  id the realm lacks is reported as "not searchable on this realm" and is off, never sent.
+- DR4. Refreshed files that fail to parse are ignored with a warning and the fallback of DR2 applies; a partial
+  write cannot be read (write to a temporary name, then rename).
+
+### RL — realms and languages
+
+- RL1. Realm table: `intl` → `https://www.pathofexile.com`, `tw` → `https://pathofexile.tw` (bare host). API paths
+  and link shapes are identical; K1/K2 links use the realm's host. League ids are passed as given (TW's are
+  Chinese) and percent-encoded as UTF-8; test with `標準模式`.
+- RL2. The text language is detected from the text: the `Rarity:` key in English or its Traditional Chinese
+  counterpart. A text with neither is `MissingRarity` as before.
+- RL3. Supported combinations and what happens otherwise:
+  - `intl` + English: everything.
+  - `tw` + Traditional Chinese: everything except poe.ninja prices (N7). Names and base types are sent in Chinese.
+  - `intl` + Traditional Chinese: rare and magic equipment only, through stat ids and category; `--base`, uniques,
+    currency, gems and unidentified uniques are refused with a message that the English name is unknown and that
+    the TW realm or an English client is needed. Exit code 2.
+  - `tw` + English: refused, exit code 2 (whether the TW site accepts English names is unverified).
+- RL4. Limiter state, invalid-request times and the search cache are keyed by host, so the realms never share a
+  budget (extends R8). Test: a block on `intl` does not delay a `tw` request.
+
+### ZH — Traditional Chinese item text
+
+Fixtures: `tests/fixtures/items/zh/*.txt` with hand-written `*.expected.json`, synthetic, each the twin of an
+English phase-1 fixture with the same rolled values: `rare_ring`, `rare_body_armour`, `rare_weapon`, `magic_wand`,
+`unique_amulet`, `unique_unidentified`, `currency_stack`, `advanced_rare`. A zh mini stat list
+(`testpack` addition, at most 70 entries, ids and texts as the TW list publishes them) serves them.
+
+- ZH1. Every zh fixture parses to its expected file. The model is language-neutral: `item_class` is the canonical
+  English class (through the class table) with the copied string kept in `item_class_text`; rarity is the canonical
+  English word; `name` and `base_type` keep the copied Chinese text; `language` is `zh-TW`.
+- ZH2. For each twin pair, the list of (stat id, value) is identical to the English fixture's. Red on old.
+- ZH3. Lookup keys for Chinese text ignore all whitespace (ASCII and full-width) on both sides, and `+#` equals
+  `#`. Test: the same modifier written with and without spaces around the number matches the same id.
+- ZH4. M2 in Chinese: the increased/reduced and more/less word pairs are swapped as substrings (first occurrence);
+  the direct entry wins when both exist. The four words are constants in the zh string table. Tested on the mini
+  list in both directions.
+- ZH5. Local entries are identified by id, not by suffix: an id is local when the English pack marks it
+  `(Local)`. For such ids a trailing parenthesised note in the Chinese text is dropped before comparison. M3 then
+  applies through the canonical class. Test: the zh weapon and body-armour twins pick the same local ids as the
+  English ones, and the same lines on the zh ring pick the global ids.
+- ZH6. Markers (implicit, rune, enchant, fractured, desecrated, crafted), flags (corrupted, unidentified, mirrored),
+  data keys and the advanced-copy header words come from the zh string table; a zh marker that the table lacks
+  leaves the line unmatched rather than guessed. An unknown zh item class gives `item_class: null`, a query without
+  category, and a note.
+- ZH7. The M6a tie-break, pseudo sums (PS), tiers (TI) and property filters (PF) work on zh items through ids and
+  canonical classes; one test each on a zh fixture gives the same result as its English twin.
+- ZH8. The P5 mutation test runs over the zh fixtures as well (2,000 further mutations, no panic), including
+  truncation in the middle of a multi-byte character sequence at line level.
+
+### N — poe.ninja
+
+Endpoints, PoE2 only in this phase, and no others:
+`GET https://poe.ninja/poe2/api/economy/exchange/current/overview?league=<L>&type=<T>` and
+`GET https://poe.ninja/poe2/api/economy/stash/current/item/overview?league=<L>&type=<T>`.
+Exchange types: `Currency`, `Fragments`, `Abyss`, `UncutGems`, `LineageSupportGems`, `Essences`, `SoulCores`,
+`Idols`, `Runes`, `Ritual`, `Expedition`, `Delirium`, `Breach`, `Verisium`. Item types: `UniqueWeapons`,
+`UniqueArmours`, `UniqueAccessories`, `UniqueFlasks`, `UniqueCharms`, `UniqueJewels`, `UniqueTablets`.
+Synthetic fixtures in `tests/fixtures/http/ninja/` with invented prices (at most 12 lines each).
+
+- N1. Exchange parsing: `core.primary`, `core.rates`, `items[]` (`id`, `name`, `category`), `lines[]` (`id`,
+  `primaryValue`, `volumePrimaryValue`, `maxVolumeCurrency`, `maxVolumeRate`, `sparkline.totalChange`,
+  `sparkline.data`). Lines and items are joined by `id`, which may be a string or a number. Any field may be null or
+  absent: that line is skipped or the field left out, the category never fails as a whole. Image paths are ignored
+  and no image is ever requested.
+- N2. Item-overview parsing: per line a name, a base type when present, a price in the primary currency, a
+  listing count and the 7-day trend when present. Field names are confirmed in the live run (LS); the parser reads
+  them through one table of accepted key names so that a rename is a one-line change. Lines with a count from 1 to
+  4 are labelled low confidence; several lines for one name and base keep the one with the highest count.
+- N3. Fetching is lazy and per type: pricing one item requests at most the one type it belongs to (a table from
+  item class to type, written by us); nothing is fetched at start-up or for other types. At least 300 ms pass
+  between two poe.ninja requests in one process (fake clock test).
+- N4. Cache: each response is stored under `<cache>/ninja/poe2/<league>/<type>.json` with its fetch time and
+  reused for 30 minutes (constant; `--ninja-max-age <minutes>` may only raise it). A second `price` within that
+  time sends no request (the mock sees one). On a failed refresh a cached copy up to 24 hours old is used and
+  labelled stale with its age; older than that, the price is reported unavailable. The cache directory is the
+  user cache only.
+- N5. Errors: 429 is not retried in the same run and `Retry-After` (or 10 minutes) is persisted as a block for
+  poe.ninja; a challenge or HTML page is exit code 5 with the message to open poe.ninja in a browser when ninja
+  was the only source asked for, and a one-line note when trade listings are also shown; a 404 or empty `lines`
+  for a league prints "no poe.ninja data for this league".
+- N6. Output for a currency item: its rate in the primary currency and in exalted, the 7-day change in percent,
+  the seven daily points, the volume, and the stack total (rate × stack size). For a unique: the poe.ninja price
+  with its listing count and confidence label, before the trade listings.
+- N7. Realm rule: poe.ninja is used on `intl` only. On `tw` no poe.ninja request is made (test: the ninja mock sees
+  none) and the output says prices come from the TW trade site only.
+- N8. `price --source auto|ninja|trade|both` (default `auto`): `auto` is poe.ninja only for stackable currency on
+  `intl` (no trade request), poe.ninja plus trade for uniques on `intl`, trade only otherwise; on `tw`, bulk
+  exchange (BX) for stackable currency and trade otherwise.
+- N9. Converted estimate: when exchange `Currency` data is available (cached or fetched under N3/N4 for this
+  purpose, one request at most), each listing price is converted to the primary currency through the line whose id
+  equals the listing's currency id, and the summary adds the count, lowest and median over all convertible
+  listings, shown in exalted and, from 1 divine up, in divine. Listings in a currency without a line are counted as
+  skipped. The per-currency summary of S1 stays. Without data, or on `tw`, the phase-1 output is unchanged.
+  Arithmetic test on synthetic rates, including the `few` rule (fewer than 3 convertible listings: no median).
+
+### PS — pseudo stats
+
+A hand-written table in `appraiser-core` maps contributing stats (identified by their English stat-list text,
+resolved to ids when the pack loads) to pseudo ids with a weight:
+
+| Pseudo id | Contributors |
+|---|---|
+| `pseudo.pseudo_total_fire_resistance`, `…_cold_…`, `…_lightning_…` | the element's own resistance; each two-element resistance stat that names it; "to all Elemental Resistances" |
+| `pseudo.pseudo_total_elemental_resistance` | the sum of the three above |
+| `pseudo.pseudo_total_chaos_resistance` | chaos resistance |
+| `pseudo.pseudo_total_strength`, `…_dexterity`, `…_intelligence` | the attribute; each two-attribute stat that names it; "to all Attributes" |
+| `pseudo.pseudo_total_life`, `pseudo.pseudo_total_mana` | "to maximum Life", "to maximum Mana" |
+
+- PS1. Sums run over every modifier of the item whatever its kind (implicit, explicit, rune, enchant, fractured,
+  desecrated, crafted), because the site's pseudo values count the whole item. Local stats never contribute.
+  A contributor missing from the pack is skipped; the table never invents an id.
+- PS2. Our sum is a lower bound of the site's value by construction (we add only what is listed above), so a
+  `min` from it never excludes the item itself. The README says so.
+- PS3. Default for rare and magic equipment and jewels: pseudo on. Emitted filters, in this order when their sum is
+  non-zero: total elemental resistance (one filter, not three), chaos resistance, life, mana, then each attribute
+  present. Each gets Q6 bounds on the sum with the same tolerance.
+- PS4. A modifier that contributes to an emitted pseudo filter is *absorbed*: it is not sent as its own filter by
+  default, and the output lists it under "absorbed into totals" with the pseudo id. Selecting it by index with
+  `--mods` sends it as its own filter as well.
+- PS5. Pseudo filters go in the same `and` group, before the individual filters. Uniques and basic queries never
+  get pseudo filters.
+- PS6. `--no-pseudo` gives, for every phase-1 fixture and option set, a body byte-identical to phase 1's. The
+  phase-1 golden files are renamed to the `--no-pseudo` variants and stay unedited in content; new golden files
+  hold the pseudo-on default. Deliberate update, and red on old for the new goldens.
+- PS7. Tests: a ring with fire 31, cold 24 (implicit), lightning 18 and "all Elemental Resistances" 10 gives
+  elemental total 103 and at 10% `min` 92; the four lines are absorbed; a two-element line counts once per element
+  it names.
+
+### PF — property and item filters
+
+- PF1. `--props <list>` with names `dps`, `pdps`, `edps`, `aps`, `crit`, `ar`, `ev`, `es`, `block`, `spirit`
+  adds `equipment_filters` with those ids. Default: none (phase-1 bodies unchanged). A name that the item has no
+  property for is a note, not an error.
+- PF2. Values from the parsed properties: `pdps` = mean of physical min and max × attacks per second; `edps` =
+  the same over fire, cold and lightning damage; `dps` = `pdps` + `edps` + the chaos-damage term; `aps`, `crit`,
+  `ar`, `ev`, `es`, `block`, `spirit` are the property values as copied (quality is not normalised; the README
+  says so). Damage figures are rounded to one decimal before Q6 bounds are applied. Test on `rare_weapon`:
+  physical 101–187 at 1.32 gives pdps 190.1.
+- PF3. `--ilvl-min N` adds `type_filters.ilvl.min`; `--corrupted yes|no` adds `misc_filters.corrupted` with the
+  option the site uses (`"true"`/`"false"`); default is no such filter. A waystone query adds
+  `map_filters.map_tier` with min and max equal to its tier (extends Q4; the waystone golden changes, deliberate).
+- PF4. Q8 still holds for every combination: no empty group, no null.
+
+### ME — mechanism per modifier
+
+- ME1. `--mechanism <index>=<m>` (repeatable) or `--mechanism <m>` for all selected modifiers, `m` one of
+  `copied` (default, phase-1 behaviour), `explicit`, `fractured`, `desecrated`, `crafted`, `rune`, `any`.
+- ME2. A named mechanism sends the id of that group with the same hash; if the realm's list has no such id, the
+  modifier is reported as not searchable under that mechanism and is not sent.
+- ME3. `any` sends one group `{"type":"count","value":{"min":1},"filters":[…]}` for that modifier, holding the
+  ids with that hash in `explicit`, `fractured`, `desecrated`, `crafted` that the realm lists, each with the same
+  value bounds. With a single available id it degrades to a plain filter in the `and` group. Count groups follow
+  the `and` group in item order.
+- ME4. Golden bodies for: one modifier as `fractured`; one as `any` with three available ids; `any` with one.
+
+### BX — bulk exchange
+
+- BX1. `POST {base}/api/trade2/exchange/poe2/{league}` with
+  `{"query":{"status":{"option":S},"have":[…],"want":[…]},"sort":{"have":"asc"},"engine":"new"}`. `S` is
+  `online` by default and may be `onlineleague` or `any`; `securable` and `available` are refused for exchange with
+  a usage error (the site does not offer them there). Policy label `exchange`, with its own limiter state.
+- BX2. `want` is the static id of the copied currency; `have` defaults to `exalted`, and to `divine` when the item
+  is itself the exalted orb; `--have <id>` overrides. Ids come from the realm's `static` data (refreshed, DR1); a
+  mini static table of at most 40 entries serves the tests. Name → id is an exact match on the realm's text; no
+  match is an error naming the item and `data refresh`.
+- BX3. Response parsing is tolerant: `result` as an object keyed by listing hash or as an array; per offer the
+  pay amount and currency, the get amount, and the stock. Ratio = pay ÷ get. Summary: count, best ratio, median of
+  the cheapest 10, total stock, with the `few` rule. No account names in any output (S3 test extended).
+- BX4. One request per run; zero offers is a normal outcome. The browser link is
+  `…/trade2/exchange/poe2/<league>?q=<encoded {"exchange":{…}}>`.
+- BX5. Selection (N8): used by default for stackable currency on `tw`, and on `intl` only with `--source trade` or
+  `both`.
+
+### TI — tiers
+
+- TI1. Datagen adds to `bases.json` nothing new; a table written by us maps PoB base `type` to the game's item
+  class (e.g. `Two Hand Mace` → `Two Hand Maces`), and every base type present in `bases.json` has an entry or is
+  listed in a short, tested "no class" list.
+- TI2. Spawn rule: a mod can spawn on a base when, reading the mod's spawn tags in PoB's order, the first tag the
+  base carries has a weight above zero. Tested with hand-built entries, including a first-match zero that blocks a
+  later positive tag.
+- TI3. Inference for a matched modifier on an item whose base is known: candidates are the mods whose trade hashes
+  include the stat's hash, that can spawn on the base, whose required level is at most the item level when one is
+  copied, and whose range for that line contains the rolled value. The result lists every candidate with its PoB
+  key, affix type, affix name, required level, range, and two ranks within its mod group among the tiers that can
+  spawn on that base: from the lowest and from the highest, with the group's tier count. It is labelled
+  `inferred`. No candidate → `unknown`, never a guess.
+- TI4. Which rank is called "Tier N" is one constant, `TIER_ONE_IS_LOWEST`, set to `true`. `parse --check-dir`
+  additionally prints, over the advanced-copy files in the directory, how many stated tiers equal the inferred rank
+  under each convention, so the owner's real copies settle the constant; no gate depends on that directory.
+- TI5. Advanced copy: the stated tier is shown as stated and labelled `stated`; the inference is still computed
+  and a disagreement is printed as a note, not hidden.
+- TI6. Hybrid mods: lines that share a header in advanced copy, or two matched lines whose candidate sets share a
+  PoB key in plain copy, are reported with that shared key first.
+- TI7. Unknown base (magic item without a known base, or a zh base): the answer is limited to candidates common to
+  every base of the item's class and carries `base_unknown: true`.
+- TI8. Data-backed round trip: for every `ModItem` group with one stat line and a hash present in the stat list,
+  and for one base on which it can spawn, a synthetic line at the middle of each tier's range (rounded into the
+  range) yields a candidate list that contains that tier's key. At least 98% of tiers; the misses are printed.
+- TI9. The D7 proxy, carried forward. A second cross-check, D8, replaces "the key contains Local" by the
+  production rule: for each D7 mod that can spawn on at least one base, the local/global choice is made by M3 from
+  that base's item class (TI1), over every class the mod can spawn on. D8 prints hit, ambiguous, wrong and none as
+  D7 does, per class group (weapon, armour, other). Gate: D8's `wrong` rate is at most D7's plus one percentage
+  point and its hit + ambiguous at least D7's minus two; a larger gap stops the work for a gate edit, because it
+  means M3's class rule and PoB's data disagree. D7 itself stays and still passes.
+
+### UU — unidentified uniques
+
+- UU1. Datagen writes `uniques.json` from `Data/Uniques/*.lua` (and `Special/` where the entries have the same
+  shape): name, base type, the `League:` and `Source:` lines when present. Deterministic like D1. At least 300
+  entries; every entry has a non-empty name and base.
+- UU2. `appraiser candidates <item>` lists, for an unidentified unique, every unique on that base, sorted by name.
+  On `intl` each gets its poe.ninja price when the type's cache or one request (N3) provides it; missing prices
+  print as unknown. No trade request is made.
+- UU3. `price` on an unidentified unique prints the candidates and then the phase-1 type-plus-rarity search, unless
+  `--name <unique name>` is given, which must be one of the candidates and turns the search into name + type.
+- UU4. When refreshed `items` data for the realm is present, candidates found only there (unique entries with the
+  same `type`) are added and marked as from the trade site; on `tw` the candidates come from that list alone.
+
+### RI — related items
+
+- RI1. A table written by us, at most 20 groups: a set of fragment or key names → the boss name exactly as PoB's
+  `Source:` lines write it. Seed entries the implementer may rely on: the three Calamity Fragments (Primary,
+  Secondary, Tertiary) → Arbiter of Ash. Further groups are added only when the implementer can tie the fragment
+  name to an entry of the scratch `static` data and the boss to a PoB source line; an uncertain pair is left out.
+- RI2. The drops of a group are derived, never typed in: every unique in `uniques.json` whose source line names
+  that boss.
+- RI3. `price` on an item of a group prints "Related" after the price: the other members of the set and the
+  derived uniques, each with its poe.ninja price on `intl` (same fetch rules, at most the types involved, each one
+  request at most and cached), or names only on `tw`.
+- RI4. Tests on a synthetic table and synthetic `uniques.json`; a data-backed test asserts every boss named in
+  the table occurs in at least one source line.
+
+### X2 — command line
+
+- X2-1. New commands and options are in `--help`; exit codes unchanged; `--json` stays one document per command
+  and gains the new fields (`language`, `realm`, `pseudo`, `absorbed`, `tiers`, `ninja`, `converted`,
+  `candidates`, `related`, `exchange`) only when they have content.
+- X2-2. Order of `price` output: item header; filters (pseudo first) with ranges; absorbed lines; unmatched lines;
+  tiers; poe.ninja price; limiter waits (standard error); listing summary; converted estimate; related; link.
+- X2-3. `price --search-only` sends the search and no fetch, and prints the total and the link.
+- X2-4. `APPRAISER_HTTP_LOG=2` adds, per response, the JSON key skeleton (key names to depth 3, no values). It
+  exists so the live run can record shapes without saving data.
+- X2-5. No command sends more requests than: `price` one search and two fetches on a trade host, plus two
+  poe.ninja requests (one item or exchange type, one `Currency` for conversion), plus related-item types on
+  explicit `price` of a group member (at most three). A test counts requests on the mocks for each case.
+
+### LS — the single live run (by the implementer, after green, logged; not part of the test suite)
+
+One run, no retries, at most 14 requests, with `APPRAISER_HTTP_LOG=2`, in this order. A failure is recorded and
+the run continues with the next step unless it was a 429, a challenge or a block, which ends the run.
+
+| Step | Requests | Purpose |
+|---|---|---|
+| 1. `data refresh --realm intl` | 3 | data endpoints through the tool |
+| 2. `price` on a synthetic identified unique accessory, `--source both`, `--listings 10` | 1 search, 1 fetch, 1 poe.ninja item overview, 1 poe.ninja `Currency` | **does the site accept a request with no `stats` key** (carried forward); item-overview field names (N2); conversion |
+| 3. `price --search-only` on a synthetic rare with pseudo on, one modifier as `--mechanism any`, `--props` with one name, `--corrupted no` | 1 search | are pseudo ids, a `count` group, `equipment_filters` and `misc_filters` accepted |
+| 4. `price --source trade` on a stack of a common currency | 1 exchange | BX1 body and BX3 response shape |
+| 5. `leagues --realm tw`, `data refresh --realm tw` | 4 | TW host through the tool |
+| 6. `price --search-only --realm tw` on a zh synthetic rare, league from step 5 | 1 search | zh names, Chinese league id in the path |
+
+- LS1. The hand-off holds the log: per request the method, host, path, status, rate-limit headers, key skeleton;
+  the limiter state files afterwards; and a line per purpose saying what was learned.
+- LS2. If step 2's search is refused for the missing `stats` key, the builder is changed to send
+  `"stats":[{"type":"and","filters":[]}]` when there is no stat filter, Q8 is amended in a recorded gate edit, the
+  goldens are updated, and the live run is **not** repeated; the reviewer decides whether one confirming request is
+  warranted.
+- LS3. If a live shape differs from a synthetic fixture (N2, BX3), the parser's key table and the fixture are
+  corrected offline from the logged skeleton, the tests re-run, and the change is listed in the hand-off. The live
+  run is not repeated.
+- LS4. Nothing from the live responses is committed: no values, names or ids, only the key names that the parser's
+  table needs.
+
+### Z2 — review checks (by the reviewer)
+
+- Z2-1. The zh string and class tables hold only what the parser reads, within the stated limits, with the source
+  cited in `NOTICE.md`; nothing else resembles the reference repo or its upstreams.
+- Z2-2. Mini packs and fixtures: sizes within limits, values invented, no account names, no poe.ninja or trade
+  response saved.
+- Z2-3. The live-run log matches LS: at most 14 requests, the order above, no retry, and the User-Agent constant.
+- Z2-4. The diff touches only `appraiser/` and this document.
+
+### Defaults chosen for phase 2 (owner may overrule)
+
+1. Pseudo totals are on by default for rare and magic items; `--no-pseudo` restores phase-1 requests.
+2. Property filters, item-level and corruption filters are opt-in.
+3. Currency on `intl` is priced from poe.ninja alone unless a trade source is asked for; bulk exchange is the
+   default only on `tw`.
+4. Traditional Chinese on the international realm covers rare and magic equipment only; uniques and currency need
+   an English name table, which is left for a later decision (section (f), question 7).
+5. English text on the TW realm is refused until someone verifies the TW site accepts English names.
+6. Tier numbering assumes tier 1 is the lowest; the owner's advanced copies through `parse --check-dir` confirm or
+   overturn it.
+7. poe.ninja data is cached for 30 minutes and never refreshed in the background.
+8. The advanced-copy format remains our description; fixtures stay synthetic, and `parse --check-dir` on the
+   owner's real copies is the check. A mismatch found there is a parser fix with a new synthetic fixture.

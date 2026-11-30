@@ -268,3 +268,336 @@ fn lua_state_has_only_table_string_math() {
         .expect("eval");
     assert!(ok, "io, os, package and debug must not be loaded");
 }
+
+// ---- phase 2 ----
+
+use appraiser_core::item::{Item, Modifier};
+use appraiser_core::num::Num;
+use appraiser_core::stats::StatMatch;
+use appraiser_core::tiers::{can_spawn, class_for_base_type, infer_tiers, NO_CLASS_TYPES};
+
+fn loaded() -> &'static Pack {
+    static P: OnceLock<Pack> = OnceLock::new();
+    P.get_or_init(|| {
+        appraiser_data::load_pack(pack_dir())
+            .expect("load generated pack")
+            .0
+    })
+}
+
+#[test]
+fn uu1_uniques_json_shape_and_determinism() {
+    let v = read_json("uniques.json");
+    let arr = v.as_array().expect("array");
+    assert!(arr.len() >= 300, "{} uniques", arr.len());
+    for e in arr {
+        assert!(!e["name"].as_str().unwrap_or("").is_empty(), "{e}");
+        assert!(!e["base_type"].as_str().unwrap_or("").is_empty(), "{e}");
+    }
+    assert!(arr.iter().any(|e| e.get("source").is_some()));
+    assert!(arr.iter().any(|e| e.get("league").is_some()));
+    let c = gen_into("pack-c");
+    assert!(
+        std::fs::read(c.join("uniques.json")).unwrap()
+            == std::fs::read(pack_dir().join("uniques.json")).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&c);
+}
+
+#[test]
+fn ti1_every_base_type_has_a_class_or_is_listed() {
+    let v = read_json("bases.json");
+    let mut missing = HashSet::new();
+    for b in v.as_array().unwrap() {
+        let t = b["type"].as_str().unwrap();
+        if class_for_base_type(t).is_none() && !NO_CLASS_TYPES.contains(&t) {
+            missing.insert(t.to_string());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "base types without a class: {missing:?}"
+    );
+}
+
+#[test]
+fn ri4_every_boss_of_the_table_has_a_source_line() {
+    let pack = loaded();
+    for g in appraiser_core::related::GROUPS {
+        let n = appraiser_core::related::drops(g.boss, pack.uniques()).len();
+        assert!(n >= 1, "{} occurs in no source line", g.boss);
+    }
+}
+
+fn midpoint(r: &[Num; 2]) -> f64 {
+    let (a, b) = (r[0].0.min(r[1].0), r[0].0.max(r[1].0));
+    let m = (a + b) / 2.0;
+    if a.fract() == 0.0 && b.fract() == 0.0 {
+        m.floor().clamp(a, b)
+    } else {
+        ((m * 100.0).floor() / 100.0).clamp(a, b)
+    }
+}
+
+#[test]
+fn ti8_round_trip_mid_range_finds_each_tier() {
+    let pack = loaded();
+    let present: HashSet<u64> = pack.stats().iter().filter_map(|s| hash_of(&s.id)).collect();
+    let mut bases: Vec<_> = pack
+        .bases()
+        .iter()
+        .filter(|b| class_for_base_type(&b.item_type).is_some())
+        .collect();
+    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    let (mut total, mut found) = (0usize, 0usize);
+    let mut misses = Vec::new();
+    for m in pack
+        .mods()
+        .iter()
+        .filter(|m| m.source == "ModItem" && m.lines.len() == 1 && m.trade_hashes.len() == 1)
+    {
+        let h = m.trade_hashes[0];
+        if !present.contains(&h) || m.lines[0].ranges.is_empty() {
+            continue;
+        }
+        let id = format!("explicit.stat_{h}");
+        if !pack.stats().iter().any(|s| s.id == id) {
+            continue;
+        }
+        let Some(base) = bases.iter().find(|b| can_spawn(m, &b.tags)) else {
+            continue;
+        };
+        let values: Vec<f64> = m.lines[0].ranges.iter().map(midpoint).collect();
+        let t = tokenize(&m.lines[0].text);
+        let item = Item {
+            item_class: class_for_base_type(&base.item_type).map(str::to_string),
+            rarity: Some("Rare".into()),
+            base_type: Some(base.name.clone()),
+            item_level: Some(100),
+            modifiers: vec![Modifier {
+                kind: ModKind::Explicit,
+                lines: vec![m.lines[0].text.clone()],
+                values: values.iter().map(|v| Num(*v)).collect(),
+                template: t.template.clone(),
+                stat: Some(StatMatch {
+                    id: id.clone(),
+                    value: values.first().map(|v| Num(*v)),
+                    fallback: false,
+                    negated: false,
+                    resolved_by: None,
+                }),
+                candidates: vec![],
+                affix: None,
+                ranges: vec![],
+                pseudo: vec![],
+                mech_ids: vec![],
+            }],
+            ..Item::default()
+        };
+        total += 1;
+        let inf = infer_tiers(&item, pack);
+        if inf
+            .first()
+            .is_some_and(|x| x.candidates.iter().any(|c| c.key == m.key))
+        {
+            found += 1;
+        } else {
+            misses.push(format!(
+                "{} | {} | {:?} on {}",
+                m.key, m.lines[0].text, values, base.name
+            ));
+        }
+    }
+    let pct = 100.0 * found as f64 / total.max(1) as f64;
+    println!("TI8: {found} of {total} tiers found ({pct:.2}%)");
+    for x in misses.iter().take(20) {
+        println!("  miss {x}");
+    }
+    assert!(total > 1000, "{total} tiers checked");
+    assert!(pct >= 98.0, "{pct:.2}% < 98%");
+}
+
+const WEAPONS: &[&str] = &[
+    "Claws",
+    "Daggers",
+    "Wands",
+    "One Hand Swords",
+    "One Hand Axes",
+    "One Hand Maces",
+    "Sceptres",
+    "Spears",
+    "Flails",
+    "Bows",
+    "Staves",
+    "Two Hand Swords",
+    "Two Hand Axes",
+    "Two Hand Maces",
+    "Quarterstaves",
+    "Crossbows",
+    "Talismans",
+    "Fishing Rods",
+];
+const ARMOURS: &[&str] = &[
+    "Body Armours",
+    "Helmets",
+    "Gloves",
+    "Boots",
+    "Shields",
+    "Bucklers",
+    "Foci",
+];
+
+#[derive(Default, Clone, Copy)]
+struct Tally {
+    hit: usize,
+    amb: usize,
+    wrong: usize,
+    none: usize,
+}
+
+impl Tally {
+    fn add(&mut self, out: &MatchOutcome, h: u64) {
+        match out {
+            MatchOutcome::Matched(s) if hash_of(&s.id) == Some(h) => self.hit += 1,
+            MatchOutcome::Ambiguous(c) if c.iter().any(|id| hash_of(id) == Some(h)) => {
+                self.amb += 1
+            }
+            MatchOutcome::Matched(_) | MatchOutcome::Ambiguous(_) => self.wrong += 1,
+            MatchOutcome::NoMatch => self.none += 1,
+        }
+    }
+    fn total(&self) -> usize {
+        self.hit + self.amb + self.wrong + self.none
+    }
+    fn pct(&self, n: usize) -> f64 {
+        100.0 * n as f64 / self.total().max(1) as f64
+    }
+}
+
+#[test]
+fn ti9_d8_production_local_rule_agrees_with_d7() {
+    let pack = loaded();
+    let present: HashSet<u64> = pack.stats().iter().filter_map(|s| hash_of(&s.id)).collect();
+    let (mut d7, mut d8) = (Tally::default(), Tally::default());
+    let mut groups = [
+        ("weapon", Tally::default()),
+        ("armour", Tally::default()),
+        ("other", Tally::default()),
+    ];
+    let mut wrong8 = Vec::new();
+    for m in pack.mods() {
+        let Some(kind) = kinds_for(&m.source) else {
+            continue;
+        };
+        if m.lines.len() != 1 || m.trade_hashes.len() != 1 || m.key.contains("Radius") {
+            continue;
+        }
+        let h = m.trade_hashes[0];
+        if !present.contains(&h) {
+            continue;
+        }
+        let t = tokenize(&m.lines[0].text);
+        let values: Vec<Option<f64>> = t.tokens.iter().map(|x| x.value).collect();
+        let local = if m.key.contains("Local") {
+            LocalPolicy::Local
+        } else {
+            LocalPolicy::Global
+        };
+        let o7 = match_stat(
+            pack,
+            kind,
+            &t.template,
+            &values,
+            MatchOptions {
+                local,
+                pob_tie_break: false,
+            },
+        );
+        d7.add(&o7, h);
+        let classes: HashSet<&str> = pack
+            .bases()
+            .iter()
+            .filter(|b| can_spawn(m, &b.tags))
+            .filter_map(|b| class_for_base_type(&b.item_type))
+            .collect();
+        if classes.is_empty() {
+            continue;
+        }
+        let mut classes: Vec<&str> = classes.into_iter().collect();
+        classes.sort();
+        for class in classes {
+            let o8 = match_stat(
+                pack,
+                kind,
+                &t.template,
+                &values,
+                MatchOptions {
+                    local: LocalPolicy::ItemClass(class),
+                    pob_tie_break: false,
+                },
+            );
+            d8.add(&o8, h);
+            let g = if WEAPONS.contains(&class) {
+                0
+            } else if ARMOURS.contains(&class) {
+                1
+            } else {
+                2
+            };
+            groups[g].1.add(&o8, h);
+            if matches!(&o8, MatchOutcome::Matched(s) if hash_of(&s.id) != Some(h))
+                && wrong8.len() < 20
+            {
+                wrong8.push(format!(
+                    "{} on {class} | {} | {h} -> {o8:?}",
+                    m.key, m.lines[0].text
+                ));
+            }
+        }
+    }
+    println!(
+        "D7 (as in the D7 gate) {}: hit {}, ambiguous {}, wrong {}, none {}",
+        d7.total(),
+        d7.hit,
+        d7.amb,
+        d7.wrong,
+        d7.none
+    );
+    println!(
+        "D8 (mod, class) pairs {}: hit {}, ambiguous {}, wrong {}, none {}",
+        d8.total(),
+        d8.hit,
+        d8.amb,
+        d8.wrong,
+        d8.none
+    );
+    for (name, g) in &groups {
+        println!(
+            "D8 {name}: {} pairs, hit {}, ambiguous {}, wrong {}, none {}",
+            g.total(),
+            g.hit,
+            g.amb,
+            g.wrong,
+            g.none
+        );
+    }
+    println!(
+        "D7 hit+amb {:.2}% wrong {:.2}% | D8 hit+amb {:.2}% wrong {:.2}%",
+        d7.pct(d7.hit + d7.amb),
+        d7.pct(d7.wrong),
+        d8.pct(d8.hit + d8.amb),
+        d8.pct(d8.wrong)
+    );
+    for w in &wrong8 {
+        println!("  D8 wrong {w}");
+    }
+    assert!(d8.total() > 1000);
+    assert!(
+        d8.pct(d8.wrong) <= d7.pct(d7.wrong) + 1.0,
+        "D8 wrong rate too far above D7"
+    );
+    assert!(
+        d8.pct(d8.hit + d8.amb) >= d7.pct(d7.hit + d7.amb) - 2.0,
+        "D8 hit+ambiguous too far below D7"
+    );
+}

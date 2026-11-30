@@ -1,7 +1,41 @@
-{ "query": { "status": { "option": "securable" },
-  "stats": [{ "type": "and", "filters": [
-    { "id": "explicit.stat_2974417149", "value": { "min": 19 } },
-    { "id": "explicit.stat_1050105434", "value": { "min": 16 } }
-  ] }],
-  "filters": { "type_filters": { "filters": { "category": { "option": "weapon.wand" }, "rarity": { "option": "nonunique" } } } } },
-  "sort": { "price": "asc" } }
+{
+ "query": {
+  "status": {
+   "option": "securable"
+  },
+  "stats": [
+   {
+    "type": "and",
+    "filters": [
+     {
+      "id": "pseudo.pseudo_total_mana",
+      "value": {
+       "min": 16
+      }
+     },
+     {
+      "id": "explicit.stat_2974417149",
+      "value": {
+       "min": 19
+      }
+     }
+    ]
+   }
+  ],
+  "filters": {
+   "type_filters": {
+    "filters": {
+     "category": {
+      "option": "weapon.wand"
+     },
+     "rarity": {
+      "option": "nonunique"
+     }
+    }
+   }
+  }
+ },
+ "sort": {
+  "price": "asc"
+ }
+}

@@ -1,3 +1,20 @@
-{ "query": { "status": { "option": "securable" }, "type": "Sapphire Ring",
-  "filters": { "type_filters": { "filters": { "rarity": { "option": "unique" } } } } },
-  "sort": { "price": "asc" } }
+{
+ "query": {
+  "status": {
+   "option": "securable"
+  },
+  "type": "Sapphire Ring",
+  "filters": {
+   "type_filters": {
+    "filters": {
+     "rarity": {
+      "option": "unique"
+     }
+    }
+   }
+  }
+ },
+ "sort": {
+  "price": "asc"
+ }
+}

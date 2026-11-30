@@ -1,9 +1,10 @@
 //! Item model and the clipboard-text parser (gates P1–P6).
 
+use crate::lang::{ClientStrings, Language, MARKERS};
 use crate::num::Num;
 use crate::pack::Pack;
 use crate::stats::{
-    is_false, match_stat, LocalPolicy, MatchOptions, MatchOutcome, ModKind, StatMatch,
+    is_false, match_stat_lang, LocalPolicy, MatchOptions, MatchOutcome, ModKind, StatMatch,
 };
 use crate::text::{numbers_in, tokenize};
 use serde::{Deserialize, Serialize};
@@ -11,8 +12,14 @@ use serde::{Deserialize, Serialize};
 /// A parsed item. Absent and empty fields are left out of the JSON.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
+    /// Language of the copied text; left out for English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<crate::lang::Language>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_class: Option<String>,
+    /// The class string as copied, when it differs from the canonical English class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_class_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +110,13 @@ pub struct Modifier {
     /// Advanced copy only: the range of each value, `[v, v]` when none is written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<[Num; 2]>,
+    /// Pseudo contributions of the matched stat (id, weight); not part of the JSON model.
+    #[serde(skip)]
+    pub pseudo: Vec<(String, f64)>,
+    /// Ids with the matched stat's hash in the explicit, fractured, desecrated, crafted and rune
+    /// groups of the matching list (ME); not part of the JSON model.
+    #[serde(skip)]
+    pub mech_ids: Vec<String>,
 }
 
 /// A line of a modifier section that matched no stat (flavour text, help text).
@@ -145,63 +159,10 @@ impl Item {
 
 const SEPARATOR: &str = "--------";
 
-/// Line suffixes that name the modifier kind in a plain copy.
-const MARKERS: [(&str, ModKind); 6] = [
-    (" (implicit)", ModKind::Implicit),
-    (" (rune)", ModKind::Rune),
-    (" (enchant)", ModKind::Enchant),
-    (" (fractured)", ModKind::Fractured),
-    (" (desecrated)", ModKind::Desecrated),
-    (" (crafted)", ModKind::Crafted),
-];
-
-/// `Key: value` keys that mark a section as data (properties, requirements, …), not modifiers.
-const DATA_KEYS: &[&str] = &[
-    "Quality",
-    "Armour",
-    "Evasion Rating",
-    "Energy Shield",
-    "Ward",
-    "Block chance",
-    "Physical Damage",
-    "Fire Damage",
-    "Cold Damage",
-    "Lightning Damage",
-    "Chaos Damage",
-    "Elemental Damage",
-    "Critical Hit Chance",
-    "Attacks per Second",
-    "Reload Time",
-    "Spirit",
-    "Level",
-    "Stack Size",
-    "Item Level",
-    "Requires",
-    "Str",
-    "Dex",
-    "Int",
-    "Sockets",
-    "Waystone Tier",
-    "Item Quantity",
-    "Item Rarity",
-    "Monster Pack Size",
-    "Monster Level",
-    "Area Level",
-    "Revives Available",
-    "Cost",
-    "Mana Cost",
-    "Cast Time",
-    "Cooldown Time",
-    "Charm Slots",
-    "Limited to",
-    "Radius",
-    "Weapon Range",
-    "Reservation",
-    "Lasts",
-    "Recovers",
-    "Consumes",
-    "Currently has",
-];
+/// The part of a copied line after a table key, if the line starts with it.
+fn after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.strip_prefix(key).map(str::trim)
+}
 
 fn split_sections(text: &str) -> Vec<Vec<String>> {
     let mut sections = vec![Vec::new()];
@@ -218,14 +179,20 @@ fn split_sections(text: &str) -> Vec<Vec<String>> {
     sections
 }
 
-fn key_value(line: &str) -> Option<(&str, &str)> {
-    line.split_once(": ").map(|(k, v)| (k.trim(), v.trim()))
+/// `Key: value` with the key mapped to its canonical English name through the table.
+fn key_value<'a>(s: &ClientStrings, line: &'a str) -> Option<(&'static str, &'a str)> {
+    let (k, v) = line.split_once(": ")?;
+    let k = k.trim();
+    s.data_keys
+        .iter()
+        .find(|(copied, _)| *copied == k)
+        .map(|(_, canonical)| (*canonical, v.trim()))
 }
 
-fn is_data_section(lines: &[String]) -> bool {
+fn is_data_section(s: &ClientStrings, lines: &[String]) -> bool {
     lines
         .iter()
-        .any(|l| l == "Requirements:" || key_value(l).is_some_and(|(k, _)| DATA_KEYS.contains(&k)))
+        .any(|l| s.requirements_block.is_some_and(|b| l == b) || key_value(s, l).is_some())
 }
 
 fn first_u32(v: &str) -> Option<u32> {
@@ -235,19 +202,21 @@ fn first_u32(v: &str) -> Option<u32> {
         .map(|n| *n as u32)
 }
 
-fn parse_requires(v: &str, req: &mut Requirements) {
+fn parse_requires(s: &ClientStrings, v: &str, req: &mut Requirements) {
+    let [level, str_w, dex_w, int_w] = s.req_words;
     for part in v.split(',') {
         let part = part.replace("(augmented)", "").replace("(unmet)", "");
         let words: Vec<&str> = part.split_whitespace().collect();
         match words.as_slice() {
-            ["Level", n, ..] => req.level = first_u32(n),
+            [w, n, ..] if *w == level => req.level = first_u32(n),
             [n, attr, ..] => {
                 let n = first_u32(n);
-                match *attr {
-                    "Str" => req.str = n,
-                    "Dex" => req.dex = n,
-                    "Int" => req.int = n,
-                    _ => {}
+                if *attr == str_w {
+                    req.str = n;
+                } else if *attr == dex_w {
+                    req.dex = n;
+                } else if *attr == int_w {
+                    req.int = n;
                 }
             }
             _ => {}
@@ -255,14 +224,14 @@ fn parse_requires(v: &str, req: &mut Requirements) {
     }
 }
 
-fn parse_data(lines: &[String], item: &mut Item) {
+fn parse_data(s: &ClientStrings, lines: &[String], item: &mut Item) {
     let mut in_requirements = false;
     for line in lines {
-        if line == "Requirements:" {
+        if s.requirements_block.is_some_and(|b| line == b) {
             in_requirements = true;
             continue;
         }
-        let Some((k, v)) = key_value(line) else {
+        let Some((k, v)) = key_value(s, line) else {
             continue;
         };
         if in_requirements && matches!(k, "Level" | "Str" | "Dex" | "Int") {
@@ -280,7 +249,7 @@ fn parse_data(lines: &[String], item: &mut Item) {
             "Quality" => item.quality = numbers_in(v).first().map(|n| Num(*n)),
             "Requires" => {
                 let req = item.requirements.get_or_insert_with(Requirements::default);
-                parse_requires(v, req);
+                parse_requires(s, v, req);
             }
             "Level" => item.gem_level = first_u32(v),
             "Stack Size" => {
@@ -312,7 +281,7 @@ fn is_header_line(line: &str) -> bool {
 }
 
 /// `{ Prefix Modifier "Name" (Tier: 4) — Tag, Tag }` → affix and the kind it implies.
-fn parse_header(line: &str) -> (Affix, Option<ModKind>) {
+fn parse_header(s: &ClientStrings, line: &str) -> (Affix, Option<ModKind>) {
     let inner = line.trim_start_matches('{').trim_end_matches('}').trim();
     let (left, tags) = match inner.split_once('\u{2014}') {
         Some((l, r)) => (
@@ -333,7 +302,7 @@ fn parse_header(line: &str) -> (Affix, Option<ModKind>) {
         }
     }
     let mut tier = None;
-    for label in ["(Tier: ", "(Rank: "] {
+    for label in s.tier_labels {
         if let Some(a) = rest.find(label) {
             if let Some(b) = rest[a..].find(')') {
                 tier = first_u32(&rest[a + label.len()..a + b]);
@@ -343,12 +312,19 @@ fn parse_header(line: &str) -> (Affix, Option<ModKind>) {
     }
     let words: Vec<&str> = rest
         .split_whitespace()
-        .take_while(|w| *w != "Modifier")
+        .take_while(|w| Some(*w) != s.header_modifier_word)
         .collect();
-    let affix_type = if words.is_empty() {
+    let copied = words.join(" ");
+    let affix_type = if copied.is_empty() {
         "Modifier".to_string()
+    } else if s.header_words.is_empty() {
+        copied
     } else {
-        words.join(" ")
+        s.header_words
+            .iter()
+            .find(|(w, _)| *w == copied)
+            .map(|(_, c)| c.to_string())
+            .unwrap_or(copied)
     };
     let kind = if affix_type.contains("Implicit") {
         Some(ModKind::Implicit)
@@ -393,18 +369,25 @@ struct Found {
     candidates: Vec<String>,
 }
 
-fn try_match(clean: &str, kind: ModKind, class: &str, pack: &Pack) -> Option<Found> {
+struct Ctx<'a> {
+    lang: Language,
+    class: &'a str,
+    pack: &'a Pack,
+}
+
+fn try_match(clean: &str, kind: ModKind, ctx: &Ctx) -> Option<Found> {
     let t = tokenize(clean);
     let values: Vec<Option<f64>> = t.tokens.iter().map(|x| x.value).collect();
     let opts = MatchOptions {
-        local: LocalPolicy::ItemClass(class),
+        local: LocalPolicy::ItemClass(ctx.class),
         pob_tie_break: true,
     };
-    let (stat, candidates) = match match_stat(pack, kind, &t.template, &values, opts) {
-        MatchOutcome::Matched(s) => (Some(s), Vec::new()),
-        MatchOutcome::Ambiguous(c) => (None, c),
-        MatchOutcome::NoMatch => return None,
-    };
+    let (stat, candidates) =
+        match match_stat_lang(ctx.pack, ctx.lang, kind, &t.template, &values, opts) {
+            MatchOutcome::Matched(s) => (Some(s), Vec::new()),
+            MatchOutcome::Ambiguous(c) => (None, c),
+            MatchOutcome::NoMatch => return None,
+        };
     let ranges = t
         .tokens
         .iter()
@@ -424,14 +407,15 @@ fn try_match(clean: &str, kind: ModKind, class: &str, pack: &Pack) -> Option<Fou
     })
 }
 
-fn parse_mod_section(index: usize, lines: &[String], class: &str, pack: &Pack, item: &mut Item) {
+fn parse_mod_section(index: usize, lines: &[String], ctx: &Ctx, item: &mut Item) {
+    let s = ctx.lang.strings();
     let advanced = lines.iter().any(|l| is_header_line(l));
     let mut header: Option<(Affix, Option<ModKind>)> = None;
     let mut j = 0;
     while j < lines.len() {
         let raw = &lines[j];
         if is_header_line(raw) {
-            header = Some(parse_header(raw));
+            header = Some(parse_header(s, raw));
             j += 1;
             continue;
         }
@@ -439,7 +423,7 @@ fn parse_mod_section(index: usize, lines: &[String], class: &str, pack: &Pack, i
         let (clean, marker) = strip_marker(raw);
         let kind = marker.or(header_kind).unwrap_or(ModKind::Explicit);
         let mut used = vec![raw.clone()];
-        let mut found = try_match(clean, kind, class, pack);
+        let mut found = try_match(clean, kind, ctx);
         if found.is_none() && j + 1 < lines.len() && !is_header_line(&lines[j + 1]) {
             let (clean2, marker2) = strip_marker(&lines[j + 1]);
             let kind2 = marker
@@ -447,7 +431,7 @@ fn parse_mod_section(index: usize, lines: &[String], class: &str, pack: &Pack, i
                 .or(header_kind)
                 .unwrap_or(ModKind::Explicit);
             let joined = format!("{clean} {clean2}");
-            if let Some(f) = try_match(&joined, kind2, class, pack) {
+            if let Some(f) = try_match(&joined, kind2, ctx) {
                 found = Some(f);
                 used.push(lines[j + 1].clone());
             }
@@ -455,15 +439,27 @@ fn parse_mod_section(index: usize, lines: &[String], class: &str, pack: &Pack, i
         match found {
             Some(f) => {
                 j += used.len();
+                let kind = if used.len() == 2 {
+                    marker
+                        .or(strip_marker(&used[1]).1)
+                        .or(header_kind)
+                        .unwrap_or(ModKind::Explicit)
+                } else {
+                    kind
+                };
+                let (pseudo, mech_ids) = match &f.stat {
+                    Some(st) => (
+                        ctx.pack
+                            .pseudo
+                            .get(&st.id)
+                            .map(|v| v.iter().map(|(p, w)| (p.to_string(), *w)).collect())
+                            .unwrap_or_default(),
+                        crate::stats::mechanism_ids(ctx.pack, ctx.lang, &st.id),
+                    ),
+                    None => (Vec::new(), Vec::new()),
+                };
                 item.modifiers.push(Modifier {
-                    kind: if used.len() == 2 {
-                        marker
-                            .or(strip_marker(&used[1]).1)
-                            .or(header_kind)
-                            .unwrap_or(ModKind::Explicit)
-                    } else {
-                        kind
-                    },
+                    kind,
                     lines: used,
                     values: f.values,
                     template: f.template,
@@ -475,6 +471,8 @@ fn parse_mod_section(index: usize, lines: &[String], class: &str, pack: &Pack, i
                         None
                     },
                     ranges: if advanced { f.ranges } else { Vec::new() },
+                    pseudo,
+                    mech_ids,
                 });
             }
             None => {
@@ -489,6 +487,7 @@ fn parse_mod_section(index: usize, lines: &[String], class: &str, pack: &Pack, i
 }
 
 /// Parses copied item text. Does no I/O; the same text and pack always give the same item.
+/// English and Traditional Chinese texts are told apart by the `Rarity:` key (RL2).
 pub fn parse(text: &str, pack: &Pack) -> Result<Item, ParseError> {
     let normalised = text.replace("\r\n", "\n").replace('\r', "\n");
     if normalised.trim().is_empty() {
@@ -496,41 +495,70 @@ pub fn parse(text: &str, pack: &Pack) -> Result<Item, ParseError> {
     }
     let sections = split_sections(&normalised);
     let header = &sections[0];
-    let rarity_at = header
-        .iter()
-        .position(|l| l.starts_with("Rarity:"))
+    let (lang, rarity_at) = [Language::En, Language::ZhTw]
+        .into_iter()
+        .find_map(|lang| {
+            header
+                .iter()
+                .position(|l| l.starts_with(lang.strings().rarity))
+                .map(|i| (lang, i))
+        })
         .ok_or(ParseError::MissingRarity)?;
+    let s = lang.strings();
+    let copied_rarity = header[rarity_at][s.rarity.len()..].trim();
+    let rarity = s
+        .rarities
+        .iter()
+        .find(|(c, _)| *c == copied_rarity)
+        .map(|(_, canonical)| canonical.to_string())
+        .unwrap_or_else(|| copied_rarity.to_string());
+    let class_text = header
+        .iter()
+        .find_map(|l| after(l, s.item_class))
+        .map(str::to_string);
+    let (item_class, item_class_text) = match (lang, class_text) {
+        (Language::En, c) => (c, None),
+        (_, Some(c)) => (
+            crate::lang::canonical_class(lang, &c).map(str::to_string),
+            Some(c),
+        ),
+        (_, None) => (None, None),
+    };
     let mut item = Item {
-        rarity: Some(header[rarity_at]["Rarity:".len()..].trim().to_string()),
-        item_class: header
-            .iter()
-            .find_map(|l| l.strip_prefix("Item Class:"))
-            .map(|s| s.trim().to_string()),
+        language: (lang != Language::En).then_some(lang),
+        rarity: Some(rarity),
+        item_class,
+        item_class_text,
         ..Item::default()
     };
     let class = item.item_class.clone().unwrap_or_default();
+    let ctx = Ctx {
+        lang,
+        class: &class,
+        pack,
+    };
 
     for (i, lines) in sections.iter().enumerate().skip(1) {
         if lines.is_empty() {
             continue;
         }
-        if lines
-            .iter()
-            .all(|l| matches!(l.as_str(), "Corrupted" | "Unidentified" | "Mirrored"))
-        {
+        let flag = |l: &String| l == s.corrupted || l == s.unidentified || l == s.mirrored;
+        if lines.iter().all(flag) {
             for l in lines {
-                match l.as_str() {
-                    "Corrupted" => item.corrupted = true,
-                    "Unidentified" => item.unidentified = true,
-                    _ => item.mirrored = true,
+                if l == s.corrupted {
+                    item.corrupted = true;
+                } else if l == s.unidentified {
+                    item.unidentified = true;
+                } else {
+                    item.mirrored = true;
                 }
             }
-        } else if let Some(n) = lines[0].strip_prefix("Note:") {
-            item.note = Some(n.trim().to_string());
-        } else if is_data_section(lines) {
-            parse_data(lines, &mut item);
+        } else if let Some(n) = after(&lines[0], s.note) {
+            item.note = Some(n.to_string());
+        } else if is_data_section(s, lines) {
+            parse_data(s, lines, &mut item);
         } else {
-            parse_mod_section(i, lines, &class, pack, &mut item);
+            parse_mod_section(i, lines, &ctx, &mut item);
         }
     }
 
@@ -542,12 +570,15 @@ pub fn parse(text: &str, pack: &Pack) -> Result<Item, ParseError> {
             item.base_type = Some(base.to_string());
         }
         (Some("Magic"), [line, ..]) => {
-            item.base_type = pack
-                .bases()
-                .iter()
-                .filter(|b| !b.name.is_empty() && line.contains(b.name.as_str()))
-                .max_by_key(|b| b.name.len())
-                .map(|b| b.name.clone());
+            item.base_type = if lang == Language::En {
+                pack.bases()
+                    .iter()
+                    .filter(|b| !b.name.is_empty() && line.contains(b.name.as_str()))
+                    .max_by_key(|b| b.name.len())
+                    .map(|b| b.name.clone())
+            } else {
+                None
+            };
         }
         (_, [line, ..]) => item.base_type = Some(line.to_string()),
     }

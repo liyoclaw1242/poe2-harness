@@ -1,0 +1,17 @@
+{"core":{"items":[{"id":"divine","name":"Divine Orb","category":"Currency"},{"id":"exalted","name":"Exalted Orb","category":"Currency"}],"rates":{"exalted":400.0,"chaos":20.0},"primary":"divine","secondary":"chaos"},
+"lines":[
+ {"id":"divine","primaryValue":1,"volumePrimaryValue":500.0,"maxVolumeCurrency":"exalted","maxVolumeRate":400.0,"sparkline":{"totalChange":2.5,"data":[0.1,0.4,0.9,1.2,1.8,2.0,2.5]}},
+ {"id":"exalted","primaryValue":0.0025,"volumePrimaryValue":60.0,"maxVolumeCurrency":"divine","maxVolumeRate":400.0,"sparkline":{"totalChange":-4.0,"data":[-1.0,-1.5,-2.0,-2.2,-3.0,-3.5,-4.0]}},
+ {"id":"chaos","primaryValue":0.05,"volumePrimaryValue":30.0,"maxVolumeCurrency":"divine","maxVolumeRate":20.0,"sparkline":{"totalChange":1.0,"data":[0,0,0.5,0.5,1.0,1.0,1.0]}},
+ {"id":"regal","primaryValue":0.0005,"volumePrimaryValue":2.0,"maxVolumeCurrency":"exalted","maxVolumeRate":5.0,"sparkline":{"totalChange":null,"data":[]}},
+ {"id":42,"primaryValue":0.01,"volumePrimaryValue":1.0},
+ {"id":"broken-line","primaryValue":null},
+ {"primaryValue":0.3}
+],
+"items":[
+ {"id":"divine","name":"Divine Orb","image":"/gen/image/x.png","category":"Currency"},
+ {"id":"exalted","name":"Exalted Orb","image":"/gen/image/y.png","category":"Currency"},
+ {"id":"chaos","name":"Chaos Orb","category":"Currency"},
+ {"id":"regal","name":"Regal Orb","category":"Currency"},
+ {"id":42,"name":"Test Numeric Orb","category":"Currency"}
+]}

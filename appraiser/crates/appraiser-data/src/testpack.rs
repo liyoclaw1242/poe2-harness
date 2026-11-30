@@ -59,9 +59,19 @@ const STATS: &[(&str, &str)] = &[
     ("implicit.stat_809229260", "# to Armour"),
     ("fractured.stat_691932474", "# to Accuracy Rating (Local)"),
     ("fractured.stat_803737631", "# to Accuracy Rating"),
+    ("desecrated.stat_803737631", "# to Accuracy Rating"),
     ("rune.stat_3372524247", "#% to Fire Resistance"),
     ("enchant.stat_3372524247", "#% to Fire Resistance"),
     ("desecrated.stat_2923486259", "#% to Chaos Resistance"),
+    ("explicit.stat_2901986750", "#% to all Elemental Resistances"),
+    ("explicit.stat_2915988346", "#% to Fire and Cold Resistances"),
+    ("pseudo.pseudo_total_elemental_resistance", "+#% total Elemental Resistance"),
+    ("pseudo.pseudo_total_chaos_resistance", "+#% total to Chaos Resistance"),
+    ("pseudo.pseudo_total_life", "+# total maximum Life"),
+    ("pseudo.pseudo_total_mana", "+# total maximum Mana"),
+    ("pseudo.pseudo_total_strength", "+# total to Strength"),
+    ("pseudo.pseudo_total_dexterity", "+# total to Dexterity"),
+    ("pseudo.pseudo_total_intelligence", "+# total to Intelligence"),
 ];
 
 pub fn stats() -> Vec<StatEntry> {
@@ -235,4 +245,127 @@ pub fn bases() -> Vec<BaseEntry> {
 /// The mini pack, indexed.
 pub fn mini_pack() -> Pack {
     Pack::new(stats(), mods(), bases())
+}
+
+/// Traditional Chinese stat list for the zh fixtures: ids and texts as the TW site's public stat
+/// list publishes them (at most 70 entries). Hand-written, not a data export.
+const ZH_STATS: &[(&str, &str)] = &[
+    ("implicit.stat_4220027924", "#%冰冷抗性"),
+    ("implicit.stat_3917489142", "增加#%找到的物品稀有度"),
+    ("explicit.stat_803737631", "#命中值"),
+    ("explicit.stat_691932474", "#命中值 (部分)"),
+    ("explicit.stat_3032590688", "攻擊附加#至#物理傷害"),
+    ("explicit.stat_3299347043", "#最大生命"),
+    ("explicit.stat_1050105434", "#最大魔力"),
+    ("explicit.stat_4080418644", "#點力量"),
+    ("explicit.stat_3372524247", "#%火焰抗性"),
+    ("explicit.stat_1671376347", "#%閃電抗性"),
+    ("rune.stat_3372524247", "#%火焰抗性"),
+    ("explicit.stat_3484657501", "#護甲值 (部分)"),
+    ("explicit.stat_809229260", "#護甲值"),
+    ("explicit.stat_4052037485", "#最大能量護盾 (部分)"),
+    ("explicit.stat_3489782002", "#最大能量護盾"),
+    ("explicit.stat_1062208444", "增加#%護甲值 (部分)"),
+    ("explicit.stat_2866361420", "增加#%護甲值"),
+    ("explicit.stat_4220027924", "#%冰冷抗性"),
+    ("explicit.stat_2923486259", "#%混沌抗性"),
+    ("fractured.stat_691932474", "#命中值 (部分)"),
+    ("fractured.stat_803737631", "#命中值"),
+    ("explicit.stat_1509134228", "增加#%物理傷害"),
+    ("explicit.stat_1940865751", "附加#至#物理傷害"),
+    ("explicit.stat_709508406", "附加#至#火焰傷害"),
+    ("explicit.stat_210067635", "增加#%攻擊速度 (部分)"),
+    ("explicit.stat_681332047", "增加#%攻擊速度"),
+    ("explicit.stat_518292764", "#%暴擊率"),
+    ("explicit.stat_2974417149", "增加#%法術傷害"),
+    ("explicit.stat_328541901", "#點智慧"),
+    (
+        "explicit.stat_1617268696",
+        "你擊殺的燃燒敵人有#%機率爆炸，造成等同於其最大生命十分之一的火焰傷害",
+    ),
+    ("explicit.stat_3639275092", "增加#%能力值需求"),
+    ("explicit.stat_644456512", "減少#%藥劑充能使用"),
+    ("explicit.stat_1379411836", "#點全部能力值"),
+    ("explicit.stat_2897413282", "#點全部能力值"),
+];
+
+pub fn zh_stats() -> Vec<StatEntry> {
+    ZH_STATS
+        .iter()
+        .map(|(id, text)| {
+            let group = id.split('.').next().unwrap_or("");
+            StatEntry {
+                id: id.to_string(),
+                text: text.to_string(),
+                kind: if group == "rune" {
+                    "augment".into()
+                } else {
+                    group.into()
+                },
+                alt_texts: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// The mini pack with the zh list loaded.
+pub fn mini_pack_zh() -> Pack {
+    mini_pack().with_zh_stats(zh_stats())
+}
+
+/// Mini static table (at most 40 entries): (realm, group, id, text), texts as each realm's
+/// public `data/static` list publishes them.
+pub const STATIC: &[(&str, &str, &str, &str)] = &[
+    ("intl", "Currency", "chaos", "Chaos Orb"),
+    ("intl", "Currency", "exalted", "Exalted Orb"),
+    ("intl", "Currency", "divine", "Divine Orb"),
+    ("intl", "Currency", "regal", "Regal Orb"),
+    ("intl", "Currency", "alch", "Orb of Alchemy"),
+    (
+        "intl",
+        "Fragments",
+        "primary-calamity-fragment",
+        "Primary Calamity Fragment",
+    ),
+    (
+        "intl",
+        "Fragments",
+        "secondary-calamity-fragment",
+        "Secondary Calamity Fragment",
+    ),
+    (
+        "intl",
+        "Fragments",
+        "tertiary-calamity-fragment",
+        "Tertiary Calamity Fragment",
+    ),
+    (
+        "intl",
+        "Essences",
+        "essence-of-the-body",
+        "Essence of the Body",
+    ),
+    ("tw", "Currency", "chaos", "混沌石"),
+    ("tw", "Currency", "exalted", "崇高石"),
+    ("tw", "Currency", "divine", "神聖石"),
+    ("tw", "Currency", "regal", "富豪石"),
+    (
+        "tw",
+        "Fragments",
+        "primary-calamity-fragment",
+        "第一災厄碎片",
+    ),
+];
+
+/// The mini static table of one realm.
+pub fn static_entries(realm: &str) -> Vec<appraiser_core::exchange::StaticEntry> {
+    STATIC
+        .iter()
+        .filter(|(r, ..)| *r == realm)
+        .map(|(_, g, id, text)| appraiser_core::exchange::StaticEntry {
+            id: id.to_string(),
+            text: text.to_string(),
+            group: g.to_string(),
+        })
+        .collect()
 }

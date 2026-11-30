@@ -1,5 +1,6 @@
 //! Mod line → trade stat id (gates M1–M9).
 
+use crate::lang::Language;
 use crate::num::Num;
 use crate::pack::{ModEntry, StatEntry};
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,7 @@ pub struct StatIndex {
     pub(crate) ids: Vec<String>,
     pub(crate) texts: Vec<String>,
     pub(crate) mod_hashes: HashMap<&'static str, HashSet<u64>>,
+    pub(crate) id_set: HashSet<String>,
 }
 
 /// Mod sources whose trade hashes serve the M6a tie-break for each kind.
@@ -143,21 +145,65 @@ pub fn stat_hash(id: &str) -> Option<u64> {
     rest.split('|').next()?.parse().ok()
 }
 
+/// Lookup key of a template in the given language: `+#` equals `#`; English collapses
+/// whitespace, Traditional Chinese ignores all of it, ASCII and full-width (ZH3).
+pub fn key_for(lang: Language, template: &str) -> String {
+    match lang {
+        Language::En => crate::text::lookup_key(template),
+        Language::ZhTw => {
+            let t: String = template.chars().filter(|c| !c.is_whitespace()).collect();
+            t.replace("+#", "#")
+        }
+    }
+}
+
+/// Drops a trailing parenthesised note, ASCII or full-width (`#命中值 (部分)`).
+fn strip_trailing_note(text: &str) -> &str {
+    let t = text.trim_end();
+    if t.ends_with(')') || t.ends_with('）') {
+        if let Some(pos) = t.rfind(['(', '（']) {
+            return t[..pos].trim_end();
+        }
+    }
+    text
+}
+
+/// Extra input for a Traditional Chinese index: ids marked `(Local)` in the English list, and
+/// the English text of each id (M3 reads English words).
+pub type ZhContext<'a> = (&'a HashSet<String>, &'a HashMap<String, String>);
+
 impl StatIndex {
-    pub(crate) fn build(stats: &[StatEntry], mods: &[ModEntry]) -> StatIndex {
+    pub(crate) fn build(
+        stats: &[StatEntry],
+        mods: &[ModEntry],
+        lang: Language,
+        zh: Option<ZhContext>,
+    ) -> StatIndex {
         let mut ix = StatIndex::default();
         for (idx, s) in stats.iter().enumerate() {
             ix.ids.push(s.id.clone());
-            ix.texts.push(s.text.clone());
+            ix.id_set.insert(s.id.clone());
+            let en_text = zh.and_then(|(_, en)| en.get(&s.id)).cloned();
+            ix.texts.push(en_text.unwrap_or_else(|| s.text.clone()));
             let group = s.id.split('.').next().unwrap_or("").to_string();
             for text in std::iter::once(&s.text).chain(s.alt_texts.iter()) {
-                let (bare, local) = strip_local(text);
-                let key = crate::text::lookup_key(bare);
+                let (bare, local) = match zh {
+                    None => strip_local(text),
+                    Some((locals, _)) => {
+                        if locals.contains(&s.id) {
+                            (strip_trailing_note(text), true)
+                        } else {
+                            (text.as_str(), false)
+                        }
+                    }
+                };
+                let key = key_for(lang, bare);
                 let list = ix.exact.entry((group.clone(), key)).or_default();
                 if !list.iter().any(|c| c.idx == idx && c.local == local) {
                     list.push(Cand { idx, local });
                 }
                 let (wkey, slots) = crate::text::wild_key(bare);
+                let wkey = key_for(lang, &wkey);
                 if slots.iter().any(Option::is_some) {
                     ix.wild
                         .entry((group.clone(), wkey))
@@ -220,6 +266,7 @@ pub fn prefers_local(item_class: &str, stat_text: &str) -> bool {
         ["Armour", "Evasion", "Energy Shield"]
             .iter()
             .any(|w| stat_text.contains(w))
+            || (matches!(item_class, "Shields" | "Bucklers") && stat_text.contains("Block chance"))
     } else {
         false
     }
@@ -283,9 +330,9 @@ fn lookup(
 }
 
 /// Filter value: mean of two values for `# to #` templates (M4), else the first value.
-fn filter_value(key: &str, values: &[Option<f64>]) -> Option<f64> {
+fn filter_value(lang: Language, key: &str, values: &[Option<f64>]) -> Option<f64> {
     let present: Vec<f64> = values.iter().flatten().copied().collect();
-    if values.len() == 2 && present.len() == 2 && key.contains("# to #") {
+    if values.len() == 2 && present.len() == 2 && key.contains(lang.strings().two_value_join) {
         Some((present[0] + present[1]) / 2.0)
     } else {
         values.first().copied().flatten()
@@ -325,21 +372,75 @@ pub fn match_stat(
     values: &[Option<f64>],
     opts: MatchOptions,
 ) -> MatchOutcome {
-    let ix = &pack.index;
-    let key = crate::text::lookup_key(template);
+    match_in(&pack.index, Language::En, kind, template, values, opts)
+}
+
+/// `match_stat` for a template in the given language: Traditional Chinese templates are matched
+/// against the pack's zh list (no match when none is loaded).
+pub fn match_stat_lang(
+    pack: &crate::pack::Pack,
+    lang: Language,
+    kind: ModKind,
+    template: &str,
+    values: &[Option<f64>],
+    opts: MatchOptions,
+) -> MatchOutcome {
+    match lang {
+        Language::En => match_stat(pack, kind, template, values, opts),
+        Language::ZhTw => match &pack.zh_index {
+            Some(ix) => match_in(ix, lang, kind, template, values, opts),
+            None => MatchOutcome::NoMatch,
+        },
+    }
+}
+
+/// ME: ids with the same hash (and suffix) in the explicit, fractured, desecrated, crafted and
+/// rune groups of the list the item was matched against.
+pub fn mechanism_ids(pack: &crate::pack::Pack, lang: Language, id: &str) -> Vec<String> {
+    let ix = match lang {
+        Language::En => &pack.index,
+        Language::ZhTw => match &pack.zh_index {
+            Some(ix) => ix,
+            None => return Vec::new(),
+        },
+    };
+    let Some((_, rest)) = id.split_once('.') else {
+        return Vec::new();
+    };
+    ["explicit", "fractured", "desecrated", "crafted", "rune"]
+        .iter()
+        .map(|g| format!("{g}.{rest}"))
+        .filter(|cand| ix.id_set.contains(cand))
+        .collect()
+}
+
+/// Substring swap of the first occurrence (Traditional Chinese has no word boundaries, ZH4).
+fn swap_substring(key: &str, from: &str, to: &str) -> Option<String> {
+    key.contains(from).then(|| key.replacen(from, to, 1))
+}
+
+fn match_in(
+    ix: &StatIndex,
+    lang: Language,
+    kind: ModKind,
+    template: &str,
+    values: &[Option<f64>],
+    opts: MatchOptions,
+) -> MatchOutcome {
+    let key = key_for(lang, template);
     let mut groups = vec![kind.group()];
     if kind != ModKind::Explicit {
         groups.push("explicit");
     }
     for (gi, group) in groups.iter().enumerate() {
         let mut attempts: Vec<(String, bool)> = vec![(key.clone(), false)];
-        for (a, b) in [
-            ("increased", "reduced"),
-            ("reduced", "increased"),
-            ("more", "less"),
-            ("less", "more"),
-        ] {
-            if let Some(k) = swap_word(&key, a, b) {
+        let [(inc, red), (more, less)] = lang.strings().word_pairs;
+        for (a, b) in [(inc, red), (red, inc), (more, less), (less, more)] {
+            let swapped = match lang {
+                Language::En => swap_word(&key, a, b),
+                Language::ZhTw => swap_substring(&key, a, b),
+            };
+            if let Some(k) = swapped {
                 attempts.push((k, true));
             }
         }
@@ -347,7 +448,7 @@ pub fn match_stat(
             let Some((cands, vals)) = lookup(ix, group, &k, values) else {
                 continue;
             };
-            let value = filter_value(&k, &vals).map(|v| if negated { -v } else { v });
+            let value = filter_value(lang, &k, &vals).map(|v| if negated { -v } else { v });
             return match resolve(ix, cands, &opts) {
                 Ok(idx) => MatchOutcome::Matched(StatMatch {
                     id: ix.ids[idx].clone(),

@@ -1,0 +1,33 @@
+{
+  "language": "zh-TW",
+  "item_class": "Body Armours",
+  "item_class_text": "胸甲",
+  "rarity": "Rare",
+  "name": "暮色甲殼",
+  "base_type": "獻祭法衣",
+  "quality": 20,
+  "properties": [
+    { "name": "Armour", "values": [612], "augmented": true },
+    { "name": "Evasion Rating", "values": [556], "augmented": true },
+    { "name": "Energy Shield", "values": [171], "augmented": true }
+  ],
+  "requirements": { "level": 65, "str": 72, "dex": 72, "int": 72 },
+  "sockets": 2,
+  "item_level": 80,
+  "modifiers": [
+    { "kind": "rune", "lines": ["+12% 火焰抗性 (rune)"], "values": [12], "template": "+#% 火焰抗性",
+      "stat": { "id": "rune.stat_3372524247", "value": 12 } },
+    { "kind": "explicit", "lines": ["+80 護甲值"], "values": [80], "template": "+# 護甲值",
+      "stat": { "id": "explicit.stat_3484657501", "value": 80 } },
+    { "kind": "explicit", "lines": ["+45 最大能量護盾"], "values": [45], "template": "+# 最大能量護盾",
+      "stat": { "id": "explicit.stat_4052037485", "value": 45 } },
+    { "kind": "explicit", "lines": ["增加 24% 護甲值"], "values": [24], "template": "增加 #% 護甲值",
+      "stat": { "id": "explicit.stat_1062208444", "value": 24 } },
+    { "kind": "explicit", "lines": ["+35% 冰冷抗性"], "values": [35], "template": "+#% 冰冷抗性",
+      "stat": { "id": "explicit.stat_4220027924", "value": 35 } },
+    { "kind": "explicit", "lines": ["+14 點力量"], "values": [14], "template": "+# 點力量",
+      "stat": { "id": "explicit.stat_4080418644", "value": 14 } },
+    { "kind": "explicit", "lines": ["+22% 混沌抗性"], "values": [22], "template": "+#% 混沌抗性",
+      "stat": { "id": "explicit.stat_2923486259", "value": 22 } }
+  ]
+}
