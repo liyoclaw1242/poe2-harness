@@ -206,6 +206,43 @@ L = {
     "foot_numbers": "所有數字都來自健檢、PoB 的基底資料或第 4 節量測的珠寶。此頁面不發出任何網路請求，也不執行任何腳本。",
     "foot_icons": "技能與天賦圖示是 Grinding Gear Games 的美術，從你本機的 Path of Building 擷取，僅供個人使用；請勿散布此檔案（加上 --no-icons 可產生不含遊戲美術的版本）。裝備欄位圖示為原創線條圖。",
     "foot_names": "繁體中文名稱：Grinding Gear Games 的遊戲內文字，經 poe2db 整理（CC BY-NC-SA 3.0）。",
+    # survival section (rendered from r["survival"], not captured)
+    "toc_survival": "生存", "h_survival": "生存（PoB 的數值）",
+    "sv_hit": "各傷害類型能承受的最大單次擊中（<code>{{Type}}MaximumHitTaken</code>，由小到大）：{list}。",
+    "sv_lowest": "最小：{types}，為次小值的 {r}。", "sv_lowest_only": "最小：{types}。",
+    "sv_immune": "{type} 免疫", "sv_none": "PoB 未提供",
+    "sv_enemy": "PoB 使用的敵人設定：{boss}；敵人穿透（<code>{{Type}}EnemyPen</code>）：{pen}；抗性懲罰：{pen_label}。"
+                "這些數字不含機率防禦層（格擋、閃避、偏斜）。",
+    "sv_default": "，PoB 預設",
+    "sv_col_when": "時機", "sv_col_row": "恢復", "sv_col_key": "PoB 鍵值", "sv_col_amount": "數值", "sv_col_share": "佔該池",
+    "sv_w_always": "持續生效", "sv_w_taken": "受到傷害時", "sv_w_button": "按鍵使用", "sv_w_unhit": "只在未被擊中時",
+    "sv_w_dealing": "造成傷害時（主技能 {name}，依設定的敵人）",
+    "sv_r_LifeRegenRecovery": "生命回復", "sv_r_NetLifeRegen": "淨生命回復",
+    "sv_r_EnergyShieldRegenRecovery": "能量護盾回復", "sv_r_NetEnergyShieldRegen": "淨能量護盾回復",
+    "sv_r_WardRegenRecovery": "Ward 回復", "sv_r_ManaRegenRecovery": "魔力回復",
+    "sv_r_LifeRecoup": "生命補償", "sv_r_EnergyShieldRecoup": "能量護盾補償", "sv_r_ManaRecoup": "魔力補償",
+    "sv_r_LifeOnBlock": "格擋時獲得生命", "sv_r_EnergyShieldOnBlock": "格擋時獲得能量護盾",
+    "sv_r_LifeLeechRate": "生命偷取速率", "sv_r_EnergyShieldLeechRate": "能量護盾偷取速率",
+    "sv_r_LifeOnHitRate": "擊中時獲得生命（每秒）", "sv_r_EnergyShieldOnHitRate": "擊中時獲得能量護盾（每秒）",
+    "sv_r_LifeOnKill": "擊殺時獲得生命", "sv_r_EnergyShieldOnKill": "擊殺時獲得能量護盾",
+    "sv_r_LifeFlaskRecovery": "生命藥劑每次恢復",
+    "sv_r_es_recharge": "能量護盾充能", "sv_r_life_recharge": "生命充能",
+    "sv_ps": "每秒 {v}", "sv_recoup": "受到傷害的 {v}%，於 {s} 秒內", "sv_block": "每次格擋 {v}（<code>BlockChance</code> {c}）",
+    "sv_kill": "每次擊殺 {v}", "sv_use": "每次使用 {v}", "sv_no_flask": "沒有生命藥劑",
+    "sv_share": "{pool}的 {p}%",
+    "sv_pool_Life": "生命", "sv_pool_EnergyShield": "能量護盾", "sv_pool_Ward": "Ward ", "sv_pool_Mana": "魔力",
+    "sv_rc_on": "最後一次中斷後 {d} 秒開始，之後每秒 {r}；從零到滿 {f} 秒（PoB 不模擬什麼會中斷充能）",
+    "sv_rc_life": "最後一次中斷後 {d} 秒開始，之後每秒 {r}（PoB 不模擬什麼會中斷充能）",
+    "sv_rc_rate": "每秒 {r}",
+    "sv_rc_off": "PoB 中為關閉",
+    "sv_st_recharge": "依 PoB 的數值，{pool}（{n}，佔生命 + 能量護盾的 {x}）只靠充能回來：不被中斷 {d} 秒後，每秒 {r}。",
+    "sv_st_none": "依 PoB 的數值，{pool}（{n}，佔生命 + 能量護盾的 {x}）沒有任何大於 0 的恢復項目。",
+    "sv_st_Life": "生命", "sv_st_Energy Shield": "能量護盾",
+    "sv_unmod": "build 中有、但不在 PoB 數值內：",
+    "sv_src_config": "自訂詞綴（設定）", "sv_src_gem": "寶石 {name}",
+    "sv_skill": "技能 {name}（<code>{id}</code>）",
+    "sv_cond": "；PoB 只在勾選 {cond} 時套用",
+    "el_Physical": "物理",
 }
 
 # notes, same fields as cli.NOTES (and its optional suffixes)
@@ -246,6 +283,8 @@ GLOSSARY = {
     "怪物": "Ascendancy_class", "區域等級": "Ascendancy_class", "掉落": "Ascendancy_class", "施放": "Ascendancy_class",
     "命中": "Keystone", "持續時間": "Keystone", "吸取": "Skill_Gems", "最大魔力": "Keystone", "魔力消耗": "Keystone",
     "生命消耗": "Keystone", "屬性": "Skill_Gems", "任務": "Keystone", "範圍": "Support_Gems", "腰帶": "Charms", "珠寶插槽": "Jewels", "寶石等級": "Amulets",
+    "生命回復": "Notable", "能量護盾回復": "Notable", "恢復": "Keystone", "補償": "Keystone", "充能": "Keystone", "格擋": "Notable", "擊中": "Notable", "擊殺": "Notable",
+    "生命藥劑": "Charms", "免疫": "Keystone", "偏斜": "Keystone", "物理": "Keystone",
 }
 
 
@@ -1014,7 +1053,7 @@ def render(r: dict, icons=None, names=None) -> str:
     toc = [("do", "toc_do"), ("skills", "toc_skills"), ("passives", "toc_passives"), ("gear", "toc_gear")]
     if gd is not None:
         toc.append(("jewels", "toc_jewels"))
-    toc += [("sustain", "toc_sustain"), ("notes", "toc_notes")]
+    toc += [("sustain", "toc_sustain")] + ([("survival", "toc_survival")] if r.get("survival") else []) + [("notes", "toc_notes")]
     add('<nav class="toc" aria-label="Sections">' + "".join(f'<a href="#{a}">{L[t]}</a>' for a, t in toc) + "</nav>")
 
     # ---- 5. summary first
@@ -1369,6 +1408,9 @@ def render(r: dict, icons=None, names=None) -> str:
     add(p.lines(sus_lines[:split], tabs, sustain_deco))
     add("</section>")
 
+    if r.get("survival"):
+        add(render_survival(p, r["survival"]))
+
     # ---- notes
     add(f'<section class="sec" id="notes"><h2><span class="n">i</span>{L["h_notes"]}</h2>'
         f'<details class="notes" open><summary>{L["notes_summary"]}</summary><dl class="notes">')
@@ -1392,6 +1434,100 @@ def render(r: dict, icons=None, names=None) -> str:
             "style-src 'unsafe-inline'\">\n<meta name=\"referrer\" content=\"no-referrer\">\n"
             f"<title>{re.sub(r'<[^>]+>', '', title)}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{GLYPH_DEFS}\n"
             '<div class="wrap">\n' + "\n".join(body) + "\n</div>\n</body>\n</html>\n")
+
+
+def _sv_num(v) -> str:
+    return esc(cli.sv_num(v))
+
+
+def render_survival(p, sv) -> str:
+    """The survival section from r["survival"] (the dict the text section prints), in zh-TW; PoB keys, PoB
+    configuration labels and the build's own lines stay English."""
+    from .checkup import penalty_label
+    out = [f'<section class="sec" id="survival"><h2><span class="n">+</span>{L["h_survival"]}</h2>']
+    vals = L["enum"].join(L["sv_immune"].format(type=p.element(h["type"])) if h["immune"] else
+                          f"{p.element(h['type'])} {L['sv_none'] if h['value'] is None else _sv_num(h['value'])}"
+                          for h in sv["max_hit"])
+    line = L["sv_hit"].format(list=vals)
+    if sv["lowest"]:
+        types = L["enum"].join(p.element(t) for t in sv["lowest"])
+        line += (L["sv_lowest"].format(types=types, r=f"{sv['ratio']:.2f}") if sv["ratio"] is not None
+                 else L["sv_lowest_only"].format(types=types))
+    out.append(f'<p class="small">{line}</p>')
+    e = sv["enemy"]
+    pen = L["enum"].join(f"{p.element(t)} {L['sv_none'] if v is None else esc(format(v, 'g')) + '%'}"
+                         for t, v in e["penetration"].items())
+    boss = (f'<span lang="en">{esc(e["label"])} {esc(e["value_label"] or e["value"])}</span>'
+            f'（<code>{esc(e["var"])}</code>{L["sv_default"] if e["default"] else ""}）')
+    out.append('<p class="small">' + L["sv_enemy"].format(
+        boss=boss, pen=pen, pen_label=esc(penalty_zh(penalty_label(-60 if e["penalty"] is None else e["penalty"]))))
+        + "</p>")
+
+    def amount(x):
+        v, unit = x["value"], x["unit"]
+        if v is None:
+            return L["sv_no_flask"] if x["key"] == "LifeFlaskRecovery" else L["sv_none"]
+        if unit == "/s":
+            return L["sv_ps"].format(v=_sv_num(v))
+        if unit == "recoup":
+            return L["sv_recoup"].format(v=esc(format(v, "g")), s=esc(x.get("seconds") or 8))
+        if unit == "block":
+            bc = x.get("block_chance")
+            return L["sv_block"].format(v=_sv_num(v), c=L["sv_none"] if bc is None else esc(format(bc, "g")) + "%")
+        return L["sv_" + unit].format(v=_sv_num(v))
+
+    def share(x):
+        if x.get("share") is None:
+            return '<span class="muted">—</span>'
+        return L["sv_share"].format(pool=L["sv_pool_" + x["pool"]], p=f"{100 * x['share']:.1f}")
+
+    def when(w):
+        if w == "dealing":
+            ms = sv.get("main_skill")
+            return L["sv_w_dealing"].format(name=p.name("gems", ms) if ms else L["none"])
+        return L["sv_w_" + w]
+    rows = [(when(x["when"]), L["sv_r_" + x["key"]], f'<code>{esc(x["key"])}</code>', amount(x), share(x))
+            for x in sv["rows"]]
+    rc, lr = sv.get("recharge"), sv.get("life_recharge")
+    if rc:
+        if rc["on"]:
+            rows.append((L["sv_w_unhit"], L["sv_r_es_recharge"],
+                         "<code>EnergyShieldRechargeDelay</code>, <code>EnergyShieldRecharge</code>",
+                         L["sv_rc_on"].format(d=esc(cli.sv_secs(rc["delay"])), r=_sv_num(rc["rate"]),
+                                              f=f"{rc['full']:.1f}"), '<span class="muted">—</span>'))
+        else:
+            rows.append((L["sv_w_unhit"], L["sv_r_es_recharge"], "<code>EnergyShieldRecharge</code>", L["sv_rc_off"],
+                         '<span class="muted">—</span>'))
+    if lr:
+        txt = (L["sv_rc_life"].format(d=esc(cli.sv_secs(lr["delay"])), r=_sv_num(lr["rate"]))
+               if lr["delay"] is not None else L["sv_rc_rate"].format(r=_sv_num(lr["rate"])))
+        rows.append((L["sv_w_unhit"], L["sv_r_life_recharge"], "<code>EnergyShieldRechargeDelay</code>, "
+                     "<code>LifeRecharge</code>", txt, '<span class="muted">—</span>'))
+    head = "".join(f"<th>{L['sv_col_' + c]}</th>" for c in ("when", "row", "key", "amount", "share"))
+    out.append(f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>'
+               + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+               + "</tbody></table></div>")
+    for st in sv["statements"]:
+        x = "—" if st["share"] is None else f"{100 * st['share']:.0f}%"
+        kw = dict(pool=L["sv_st_" + st["pool"]], n=_sv_num(st["amount"]), x=x)
+        txt = (L["sv_st_recharge"].format(d=esc(cli.sv_secs(st["delay"])), r=_sv_num(st["rate"]), **kw)
+               if st["form"] == "recharge" else L["sv_st_none"].format(**kw))
+        out.append(f'<p class="small">{txt}</p>')
+    if sv["unmodelled"]:
+        items = []
+        for h in sv["unmodelled"]:
+            src = {"node": lambda: p.name("passives", h["name"]), "item": lambda: f'<span lang="en">{esc(h["name"])}</span>',
+                   "gem": lambda: L["sv_src_gem"].format(name=p.name("gems", h["name"])),
+                   "config": lambda: L["sv_src_config"]}[h["source"]]()
+            if h["kind"] == "skill":
+                items.append(L["sv_skill"].format(name=p.name("gems", h["name"]), id=esc(h["text"])) + f"（{src}）")
+            else:
+                cond = L["sv_cond"].format(cond=f'<span lang="en">{esc(h["condition"])}</span>') if h.get("condition") else ""
+                items.append(f'<span lang="en">{esc(h["text"])}</span>（{src}）{cond}')
+        out.append(f'<p class="small">{L["sv_unmod"]}</p><ul class="plain">'
+                   + "".join(f"<li>{x}</li>" for x in items) + "</ul>")
+    out.append("</section>")
+    return "".join(out)
 
 
 def write(path, r: dict, icons: bool = True, src=None) -> None:

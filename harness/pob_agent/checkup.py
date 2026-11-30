@@ -427,6 +427,174 @@ def penalty_label(v) -> str:
     return f"endgame {v}%" if act == "endgame" else f"Act {act} {v}%"
 
 
+# ---------------------------------------------------------------------------
+# Survival section (docs/research/2026-11-30-survival-mechanics.md, section g: M1, M3, M4, M5). Every number is a PoB
+# output or a sum/quotient of PoB outputs; nothing is compared with a constant of ours.
+
+# Recovery lines and skills PoB does not turn into numbers. Closed list: an entry is admitted only when its text is
+# about recovering life or Energy Shield, or about when recharge starts or is interrupted, and a test
+# (tests/test_checkup_survival.py, every entry by name) shows it changes no number of the survival section. A line
+# matches when the build's whole stat line, after norm_mod, equals the entry; a skill by PoB's granted-effect id.
+# "conditional": PoB applies it only under a configuration condition the check-up does not tick.
+UNMODELLED = (
+    {"kind": "line", "match": "Energy Shield Recharge is not interrupted by Damage if Recharge began Recently"},
+    {"kind": "line", "match": "Energy Shield Recharge starts on use"},
+    {"kind": "line", "match": "Energy Shield Recharge starts when you are Stunned"},
+    {"kind": "line", "match": "Energy Shield Recharge starts when you use a Mana Flask"},
+    {"kind": "line", "match": "#% chance for Energy Shield Recharge to start when you Kill an Enemy"},
+    {"kind": "line", "match": "#% chance for Energy Shield Recharge to start when you Block"},
+    {"kind": "line", "match": "Energy Shield Recharge starts after spending a total of # Mana, no more than once every "
+                              "# seconds"},
+    {"kind": "line", "match": "Your Energy Shield Recharge starts when your Minions are Reformed"},
+    {"kind": "line", "match": "Sacrificing Energy Shield does not interrupt Recharge"},
+    {"kind": "line", "match": "-# seconds to current Energy Shield Recharge delay per Combo expended when using Skills"},
+    {"kind": "line", "match": "Excess Life Recovery from Leech is applied to Energy Shield"},
+    {"kind": "line", "match": "Recover #% of Missing Life before being Hit by an Enemy"},
+    {"kind": "line", "match": "#% increased speed of Recoup Effects"},
+    {"kind": "line", "match": "Recover #% of maximum Energy Shield on Kill"},
+    {"kind": "line", "match": "Leech Life #% less quickly"},
+    {"kind": "line", "match": "Life Recharges"},
+    {"kind": "line", "match": "Life Leech can Overflow Maximum Life"},
+    {"kind": "line", "match": "Flasks do not recover Life"},
+    {"kind": "skill", "match": "ConvalescencePlayer"},
+    {"kind": "skill", "match": "GhostDancePlayer"},
+    {"kind": "skill", "match": "LifeRemnantsPlayer"},
+    {"kind": "conditional", "match": "Excess Life Recovery from Regeneration is applied to Energy Shield",
+     "condition": "Full Life"},
+)
+
+SURVIVAL_TYPES = ("Physical", "Fire", "Cold", "Lightning", "Chaos")
+
+# (when, key, label, pool, unit, condition): the recovery rows of G2a in print order. pool: the output key the share
+# is taken of (None: the value is already a percentage). condition: "es" (EnergyShield > 0), "ward" (Ward > 0),
+# "mana" (mana is in the pool through Mind over Matter), "given" (only when PoB produces the key).
+SURVIVAL_ROWS = (
+    ("always", "LifeRegenRecovery", "life regeneration", "Life", "/s", None),
+    ("always", "NetLifeRegen", "net life regeneration", "Life", "/s", "given"),
+    ("always", "EnergyShieldRegenRecovery", "Energy Shield regeneration", "EnergyShield", "/s", "es"),
+    ("always", "NetEnergyShieldRegen", "net Energy Shield regeneration", "EnergyShield", "/s", "es given"),
+    ("always", "WardRegenRecovery", "Ward regeneration", "Ward", "/s", "ward"),
+    ("always", "ManaRegenRecovery", "mana regeneration", "Mana", "/s", "mana"),
+    ("taken", "LifeRecoup", "life recoup", None, "recoup", None),
+    ("taken", "EnergyShieldRecoup", "Energy Shield recoup", None, "recoup", "es"),
+    ("taken", "ManaRecoup", "mana recoup", None, "recoup", "mana"),
+    ("taken", "LifeOnBlock", "life on block", "Life", "block", None),
+    ("taken", "EnergyShieldOnBlock", "Energy Shield on block", "EnergyShield", "block", "es"),
+    ("dealing", "LifeLeechRate", "life leech", "Life", "/s", None),
+    ("dealing", "EnergyShieldLeechRate", "Energy Shield leech", "EnergyShield", "/s", "es"),
+    ("dealing", "LifeOnHitRate", "life on hit", "Life", "/s", None),
+    ("dealing", "EnergyShieldOnHitRate", "Energy Shield on hit", "EnergyShield", "/s", "es"),
+    ("dealing", "LifeOnKill", "life on kill", "Life", "kill", None),
+    ("dealing", "EnergyShieldOnKill", "Energy Shield on kill", "EnergyShield", "kill", "es"),
+    ("button", "LifeFlaskRecovery", "life flask", "Life", "use", None),
+)
+# the rows whose 0 the coverage statements (G4) test, per pool
+ES_ROWS = ("EnergyShieldRegenRecovery", "EnergyShieldRecoup", "EnergyShieldLeechRate", "EnergyShieldOnHitRate",
+           "EnergyShieldOnKill", "EnergyShieldOnBlock")
+LIFE_ROWS = ("LifeRegenRecovery", "LifeRecoup", "LifeLeechRate", "LifeOnHitRate", "LifeOnKill", "LifeOnBlock")
+
+
+def unmodelled_hits(lines: list[dict], skills: list[dict]) -> list[dict]:
+    """Registry hits among the build's own lines (verbatim) and gems, sorted so two runs are byte-identical."""
+    by_line = {e["match"]: e for e in UNMODELLED if e["kind"] in ("line", "conditional")}
+    by_skill = {e["match"]: e for e in UNMODELLED if e["kind"] == "skill"}
+    hits = set()
+    for ln in lines:
+        e = by_line.get(norm_mod(ln["text"]))
+        if e:
+            hits.add((e["kind"], " ".join(ln["text"].split()), ln["kind"], ln.get("name") or "", e.get("condition") or ""))
+    for s in skills:
+        if s["id"] in by_skill:
+            hits.add(("skill", s["id"], "gem", s["name"], ""))
+    order = {"line": 0, "conditional": 1, "skill": 2}
+    return [{"kind": k, "text": t, "source": src, "name": n, **({"condition": c} if c else {})}
+            for k, t, src, n, c in sorted(hits, key=lambda h: (order[h[0]],) + h[1:])]
+
+
+def survival(raw: dict) -> dict:
+    """The survival section from the checkup_survival RPC result (pure; no engine)."""
+    o = raw.get("out") or {}
+    rows_hit = []
+    for h in raw.get("maxHit") or []:
+        immune = bool(h.get("immune"))
+        rows_hit.append({"type": h["type"], "value": None if immune else h.get("value"), "immune": immune})
+    finite = [h for h in rows_hit if not h["immune"] and h["value"] is not None]
+    order = {t: i for i, t in enumerate(SURVIVAL_TYPES)}
+    rows_hit.sort(key=lambda h: (h["immune"] or h["value"] is None, h["value"] or 0, order.get(h["type"], 99)))
+    lowest, ratio = [], None
+    if finite:
+        lo = min(h["value"] for h in finite)
+        lowest = [h["type"] for h in rows_hit if not h["immune"] and h["value"] == lo]
+        above = sorted({h["value"] for h in finite if h["value"] > lo})
+        if above and above[0] > 0:
+            ratio = lo / above[0]
+    es = o.get("EnergyShield") or 0
+    mana_in_pool = (o.get("sharedMindOverMatter") or 0) > 0 or any((v or 0) > 0 for v in (raw.get("momTyped") or {}).values())
+    rows = []
+    for when, key, label, pool, unit, cond in SURVIVAL_ROWS:
+        conds = (cond or "").split()
+        if "es" in conds and es <= 0:
+            continue
+        if "ward" in conds and (o.get("Ward") or 0) <= 0:
+            continue
+        if "mana" in conds and not mana_in_pool:
+            continue
+        if "given" in conds and o.get(key) is None:
+            continue
+        v = o.get(key)
+        row = {"when": when, "key": key, "label": label, "value": v, "unit": unit}
+        pv = o.get(pool) if pool else None
+        if v is not None and pv:
+            row["pool"], row["share"] = pool, v / pv
+        if unit == "recoup":
+            row["seconds"] = (raw.get("recoupSeconds") or {}).get(key[:-len("Recoup")])
+        if unit == "block":
+            row["block_chance"] = o.get("BlockChance")
+        rows.append(row)
+    delay = o.get("EnergyShieldRechargeDelay")
+    recharge = None
+    if es > 0:
+        rate = o.get("EnergyShieldRecharge")
+        if rate and delay is not None:
+            recharge = {"on": True, "delay": delay, "rate": rate, "full": delay + es / rate}
+        else:
+            recharge = {"on": False, "rate": rate}
+    life_recharge = None
+    if o.get("LifeRecharge") is not None:
+        life_recharge = {"rate": o["LifeRecharge"], "delay": delay}
+    life_n, es_n = o.get("LifeRecoverable") or 0, o.get("EnergyShieldRecoveryCap") or 0
+    denom = life_n + es_n
+    statements = []
+
+    def zero(keys):
+        return all(o.get(k) == 0 for k in keys)
+    if es > 0 and zero(ES_ROWS):
+        st = {"pool": "Energy Shield", "amount": es_n, "share": es_n / denom if denom else None}
+        statements.append(dict(st, form="recharge", delay=delay, rate=recharge["rate"]) if recharge["on"]
+                          else dict(st, form="none"))
+    if zero(LIFE_ROWS) and not o.get("LifeFlaskRecovery"):
+        st = {"pool": "Life", "amount": life_n, "share": life_n / denom if denom else None}
+        lr = o.get("LifeRecharge")
+        if lr and delay is not None:
+            statements.append(dict(st, form="recharge", delay=delay, rate=lr))
+        elif not lr:
+            statements.append(dict(st, form="none"))
+    e = raw.get("enemy") or {}
+    return {"max_hit": rows_hit, "lowest": lowest, "ratio": ratio,
+            "enemy": {"var": e.get("var"), "label": e.get("label"), "value": e.get("value"),
+                      "value_label": e.get("valueLabel"), "default": bool(e.get("default")),
+                      "penetration": {t: (raw.get("pen") or {}).get(t) for t in SURVIVAL_TYPES},
+                      "penalty": e.get("penalty")},
+            "main_skill": raw.get("mainSkill"), "rows": rows, "recharge": recharge, "life_recharge": life_recharge,
+            "statements": statements,
+            "unmodelled": unmodelled_hits(raw.get("lines") or [], raw.get("skills") or [])}
+
+
+def survival_section(eng) -> dict:
+    """One RPC on the loaded engine (state as the caller left it) plus the pure assembly above."""
+    return survival(eng.call("checkup_survival"))
+
+
 def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nxt: bool = True,
         gear_check: bool = True, act: str | None = None) -> dict:
     """act: '1'..'6' or 'endgame' (ACT_PENALTY): resistances at that penalty, with the endgame ones beside."""
@@ -451,6 +619,8 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         nexts = eng.call("checkup_next", group=main[0]["index"]) if main and nxt else None
         th = eng.call("thresholds", label=True, **({"penalty": ACT_PENALTY[act]} if act else {}))
         unmet = eng.call("checkup_unmet_requirements", **({"group": main[0]["index"]} if main else {}))["items"]
+        # the state `thresholds` reads: after checkup_prepare, the main group selected; no configuration set
+        surv = survival_section(eng)
         sg = (eng.call("checkup_spirit_gems", maxTier=gem_max, spirit=val.get("spiritUnreserved") or 0)
               if spirit else {})
         spirit_gems = sg.get("gems") or []
@@ -481,6 +651,7 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         out["unmet_requirements"] = unmet
     if gear_rows is not None:
         out["gear"] = gear_rows
+    out["survival"] = surv
     return out
 
 

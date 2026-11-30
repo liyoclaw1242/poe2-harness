@@ -603,6 +603,121 @@ def render_switch(r):
           "also needs a respec, supports or a weapon with enough damage.")
 
 
+# ---- survival section (docs/research/2026-11-30-survival-mechanics.md, section g). Templates state which PoB outputs
+# are what; no number is compared with a constant and no template judges (G1d).
+SV_WHEN = {"always": "always on", "taken": "on damage taken", "button": "on a button",
+           "unhit": "only without being hit"}
+SV_POOL = {"Life": "Life", "EnergyShield": "Energy Shield", "Ward": "Ward", "Mana": "mana"}
+
+
+def sv_num(v) -> str:
+    """A PoB amount rounded to 0.1, with thousands separators and no trailing ".0" (95.96 -> 96, 95.94 -> 95.9)."""
+    s = f"{round(v, 1):,.1f}"
+    return s[:-2] if s.endswith(".0") else s
+
+
+def sv_secs(v) -> str:
+    """A recharge delay as PoB has it, to 0.01 s (4 -> 4.0, 3.5714 -> 3.57)."""
+    s = f"{v:.2f}"
+    return s[:-1] if s.endswith("0") else s
+
+
+def sv_when(row, sv) -> str:
+    if row["when"] == "dealing":
+        return f"on dealing damage (main skill, configured enemy: {sv.get('main_skill') or 'none'})"
+    return SV_WHEN[row["when"]]
+
+
+def sv_amount(row) -> str:
+    v, unit = row["value"], row["unit"]
+    if v is None:
+        return "no life flask" if row["key"] == "LifeFlaskRecovery" else "not given by PoB"
+    if unit == "/s":
+        return f"{sv_num(v)}/s"
+    if unit == "recoup":
+        return f"{v:g}% of damage taken, over {row.get('seconds') or 8} s"
+    if unit == "block":
+        bc = row.get("block_chance")
+        return f"{sv_num(v)} per block (`BlockChance` {'not given by PoB' if bc is None else format(bc, 'g') + '%'})"
+    return f"{sv_num(v)} per {unit}"
+
+
+def sv_share(row) -> str:
+    return f"{100 * row['share']:.1f}% of {SV_POOL[row['pool']]}" if row.get("share") is not None else "—"
+
+
+def sv_statement(st) -> str:
+    share = "—" if st["share"] is None else f"{100 * st['share']:.0f}%"
+    head = f"In PoB's numbers, {st['pool']} ({sv_num(st['amount'])}, {share} of life + Energy Shield)"
+    if st["form"] == "recharge":
+        return f"{head} returns only by recharge: {sv_secs(st['delay'])} s without interruption, then {sv_num(st['rate'])} per second."
+    return f"{head} has no recovery row above 0."
+
+
+def sv_hit_line(sv) -> str:
+    vals = "; ".join(f"{h['type']} immune" if h["immune"] else
+                     f"{h['type']} {'not given by PoB' if h['value'] is None else sv_num(h['value'])}"
+                     for h in sv["max_hit"])
+    line = f"Largest single hit taken, by damage type (`{{Type}}MaximumHitTaken`, ascending): {vals}."
+    if sv["lowest"]:
+        line += f" Lowest: {' / '.join(sv['lowest'])}"
+        line += f", {sv['ratio']:.2f} of the next." if sv["ratio"] is not None else "."
+    return line
+
+
+def sv_enemy_line(sv) -> str:
+    from .checkup import penalty_label
+    e = sv["enemy"]
+    pen = ", ".join(f"{t} {'not given by PoB' if v is None else format(v, 'g') + '%'}"
+                    for t, v in e["penetration"].items())
+    boss = f"{e['label']} {e['value_label'] or e['value']} (`{e['var']}`{', PoB default' if e['default'] else ''})"
+    penalty = penalty_label(-60 if e["penalty"] is None else e["penalty"])
+    return (f"Enemy setting PoB used: {boss}; enemy penetration (`{{Type}}EnemyPen`) {pen}; resistance penalty "
+            f"{penalty}. Chance layers (block, evasion, deflection) are not in these numbers.")
+
+
+def sv_recharge_rows(sv) -> list:
+    rows, rc, lr = [], sv.get("recharge"), sv.get("life_recharge")
+    note = " (PoB does not model what interrupts recharge)"
+    if rc:
+        if rc["on"]:
+            rows.append((SV_WHEN["unhit"], "Energy Shield recharge", "EnergyShieldRechargeDelay, EnergyShieldRecharge",
+                         f"starts {sv_secs(rc['delay'])} s after the last interruption, then {sv_num(rc['rate'])}/s; "
+                         f"full from empty {rc['full']:.1f} s" + note, "—"))
+        else:
+            rows.append((SV_WHEN["unhit"], "Energy Shield recharge", "EnergyShieldRecharge", "off in PoB", "—"))
+    if lr:
+        when = (f"starts {sv_secs(lr['delay'])} s after the last interruption, then {sv_num(lr['rate'])}/s" + note
+                if lr["delay"] is not None else f"{sv_num(lr['rate'])}/s")
+        rows.append((SV_WHEN["unhit"], "life recharge", "EnergyShieldRechargeDelay, LifeRecharge", when, "—"))
+    return rows
+
+
+def sv_unmodelled_line(h) -> str:
+    src = {"node": h["name"], "item": h["name"], "gem": f"gem {h['name']}", "config": "custom modifier (config)"}[h["source"]]
+    if h["kind"] == "skill":
+        return f"- skill {h['name']} (`{h['text']}`) — {src}"
+    cond = f"; PoB applies this only with {h['condition']} ticked" if h.get("condition") else ""
+    return f"- {h['text']} — {src}{cond}"
+
+
+def render_survival(sv):
+    print("\n### Survival (PoB's numbers)")
+    print(sv_hit_line(sv))
+    print(sv_enemy_line(sv))
+    print()
+    rows = [(sv_when(x, sv), x["label"], x["key"], sv_amount(x), sv_share(x)) for x in sv["rows"]]
+    _table(("when", "recovery", "PoB key", "amount", "of its pool"), rows + sv_recharge_rows(sv))
+    if sv["statements"]:
+        print()
+        for st in sv["statements"]:
+            print(sv_statement(st))
+    if sv["unmodelled"]:
+        print("\nPresent but not in PoB's numbers:")
+        for h in sv["unmodelled"]:
+            print(sv_unmodelled_line(h))
+
+
 def _penalty(r: dict) -> str:
     """The resistance penalty the check-up's resistances use, e.g. 'endgame -60%' (PoB's default)."""
     from .checkup import penalty_label
@@ -1231,6 +1346,9 @@ def render_checkup(r):
             print("\n" + cite("spirit"))
     elif r.get("blasphemy_skipped"):
         print(f"\nBlasphemy not checked: {r['blasphemy_skipped']}.")
+
+    if r.get("survival"):
+        render_survival(r["survival"])
 
     # ---- Passives allocated
     print("\n### Passives allocated")

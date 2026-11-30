@@ -2868,6 +2868,97 @@ function commands.checkup_unmet_requirements(req)
 	return { items = rows }
 end
 
+-- Survival section of the check-up (docs/research/2026-11-30-survival-mechanics.md, section g). Sets no
+-- configuration and changes no build state: one full recalc in the state the caller left (after checkup_prepare, the
+-- check-up's main group selected), then mainOutput as PoB filled it. Infinity (CI's chaos hit) goes out as null
+-- (dkjson), so maxHit rows carry an immune flag. `lines`/`skills` are what the build has on allocated nodes,
+-- equipped items of the active weapon set (runes, charms, allocated jewel sockets included), enabled gems in enabled
+-- groups and custom modifier lines; the Python side matches them against its registry of unmodelled recovery.
+local SURVIVAL_TYPES = { "Physical", "Fire", "Cold", "Lightning", "Chaos" }
+local SURVIVAL_KEYS = { "Life", "LifeRecoverable", "EnergyShield", "EnergyShieldRecoveryCap", "Ward", "Mana",
+	"LifeRegenRecovery", "EnergyShieldRegenRecovery", "WardRegenRecovery", "ManaRegenRecovery", "NetLifeRegen",
+	"NetEnergyShieldRegen", "LifeRecoup", "EnergyShieldRecoup", "ManaRecoup", "LifeOnBlock", "EnergyShieldOnBlock",
+	"BlockChance", "LifeLeechRate", "EnergyShieldLeechRate", "LifeOnHitRate", "EnergyShieldOnHitRate", "LifeOnKill",
+	"EnergyShieldOnKill", "LifeFlaskRecovery", "LifeRecharge", "EnergyShieldRecharge", "EnergyShieldRechargeDelay",
+	"sharedMindOverMatter" }
+function commands.checkup_survival()
+	recalc()
+	local o = build.calcsTab.mainOutput or {}
+	local env = build.calcsTab.mainEnv
+	local modDB = env and env.modDB
+	local input = build.configTab.input
+	local res = { maxHit = {}, pen = {}, momTyped = {}, out = {}, recoupSeconds = {}, lines = {}, skills = {} }
+	for _, t in ipairs(SURVIVAL_TYPES) do
+		local v = o[t .. "MaximumHitTaken"]
+		res.maxHit[#res.maxHit + 1] = { type = t, value = v, immune = v == math.huge }
+		res.pen[t] = o[t .. "EnemyPen"]
+		res.momTyped[t] = o[t .. "MindOverMatter"]
+	end
+	for _, k in ipairs(SURVIVAL_KEYS) do res.out[k] = o[k] end
+	for _, t in ipairs({ "Life", "EnergyShield", "Mana" }) do
+		-- PoB's recoup duration (CalcDefence calcRecoup / l.3455)
+		res.recoupSeconds[t] = modDB and (modDB:Flag(nil, "4Second" .. t .. "Recoup") or modDB:Flag(nil, "4SecondRecoup"))
+			and 4 or 8
+	end
+	local opt = optionByVar.enemyIsBoss
+	local boss = input.enemyIsBoss
+	local isDefault = boss == nil
+	if isDefault and opt then boss = opt.list[opt.defaultIndex].val end
+	local bossLabel
+	for _, x in ipairs(opt and opt.list or {}) do if x.val == boss then bossLabel = x.label end end
+	res.enemy = { var = "enemyIsBoss", label = opt and opt.label, value = boss, valueLabel = bossLabel,
+		default = isDefault, penalty = input.resistancePenalty or -60 }
+	local ms = env and env.player and env.player.mainSkill
+	res.mainSkill = ms and ms.activeEffect and ms.activeEffect.grantedEffect and ms.activeEffect.grantedEffect.name
+	-- what the build has, verbatim
+	-- the weapon set PoB computed with: the main group's Set 1 / Set 2 flags (CalcSetup env.weaponSet), else the item
+	-- set's swap toggle; slots, nodes and groups tied to the other set are left out as CalcSetup leaves them out
+	local set = build.itemsTab.activeItemSet
+	local weaponSet = env and env.weaponSet or (set and set.useSecondWeaponSet and 2 or 1)
+	local lines = res.lines
+	for _, n in pairs(build.spec.allocNodes) do
+		if not n.allocMode or n.allocMode == 0 or n.allocMode == weaponSet then
+			for _, line in ipairs(n.sd or {}) do lines[#lines + 1] = { text = line, kind = "node", name = n.dn } end
+		end
+	end
+	for _, slot in pairs(build.itemsTab.slots) do
+		local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
+		local active = (not slot.weaponSet or slot.weaponSet == weaponSet)
+			and (not slot.nodeId or build.spec.allocNodes[slot.nodeId] ~= nil)
+		if item and active then
+			for _, list in ipairs({ item.enchantModLines, item.runeModLines, item.implicitModLines, item.explicitModLines }) do
+				for _, ml in ipairs(list or {}) do
+					if ml.line and item:CheckModLineVariant(ml) then
+						lines[#lines + 1] = { text = ml.line, kind = "item", name = item.name }
+					end
+				end
+			end
+		end
+	end
+	local cs = activeConfigSet()
+	local blocks = cs and cs.customModsList
+	if not blocks or #blocks == 0 then blocks = { { enabled = true, text = input.customMods or "" } } end
+	for _, b in ipairs(blocks) do
+		if b.enabled ~= false then
+			for line in (b.text or ""):gmatch("[^\r\n]+") do
+				if line:match("%S") then lines[#lines + 1] = { text = line, kind = "config" } end
+			end
+		end
+	end
+	for _, grp in ipairs(build.skillsTab.socketGroupList) do
+		local both = grp.set1 ~= false and grp.set2 ~= false
+		if grp.enabled ~= false and (both or build.skillsTab:GetSocketGroupWeaponSet(grp) == weaponSet) then
+			for _, gem in ipairs(grp.gemList or {}) do
+				local ge = gem.gemData and gem.gemData.grantedEffect
+				if ge and gem.enabled ~= false then
+					res.skills[#res.skills + 1] = { id = ge.id, name = gem.gemData.name }
+				end
+			end
+		end
+	end
+	return res
+end
+
 -- Configuration options as the check-up's Spirit sweep reads them. A Spirit skill (or the build itself) can make PoB
 -- show an option whose value it leaves empty (Withering Presence -> "# of Withered Stacks", a banner -> "Is Banner
 -- Planted?"); the plain value then misses the effect. Visibility is PoB's own test (ConfigTab varControls[var].shown).
