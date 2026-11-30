@@ -30,10 +30,15 @@ def active_slots(items_result: dict) -> list[str]:
 DEFAULT_WEIGHTS = [{"stat": "FullDPS", "weightMult": 1.0}, {"stat": "TotalEHP", "weightMult": 0.5}]
 
 
+# trade2 listing status, PoB's five options; securable = Instant Buyout
+STATUSES = ("securable", "available", "onlineleague", "online", "any")
+
+
 def weighted_query(eng: Engine, slot: str, league: str, weights=None, max_price=None,
-                   price_currency=None, top: int = 12) -> dict:
+                   price_currency=None, top: int = 12, status: str | None = None) -> dict:
+    """status None: the RPC's own default (available)."""
     return eng.call("trade_query", slot=slot, league=league, statWeights=weights or DEFAULT_WEIGHTS,
-                    maxPrice=max_price, maxPriceType=price_currency, topWeights=top)
+                    maxPrice=max_price, maxPriceType=price_currency, topWeights=top, status=status)
 
 
 def blank_item(raw: str, base: str | None) -> str | None:

@@ -336,7 +336,7 @@ def cmd_trade_query(args):
                     continue
             try:
                 q = trade.weighted_query(eng, slot, args.league, parse_weights(args.weights),
-                                         args.max_price, args.currency, top=args.top)
+                                         args.max_price, args.currency, top=args.top, status=args.status)
                 out.append({"slot": slot, **q})
             except EngineError as exc:
                 out.append({"slot": slot, "error": str(exc).splitlines()[0]})
@@ -590,6 +590,7 @@ def render_switch(r):
         print(f"{r['skill']}: {r['error']}")
         return
     when = (f"usable from about level {r['playable_from']} ({r['act']})" if r.get("playable_from")
+            else "drop level unknown (PoB gives the gem no tier)" if any(g.get("unknown") for g in r["gates"])
             else "not available from campaign gem drops")
     print(f"## Switch readiness: {r['skill']} ({r['class']}) — {when}")
     print("\n| gate | what | from level |\n|---|---|---|")
@@ -600,6 +601,13 @@ def render_switch(r):
           "spirit income are not checked. Against 16 frozen guide builds, no guide switched before this level "
           "and 13 switched in the same act (naive 'Act 1' baseline: 6). Guides switch later when the target "
           "also needs a respec, supports or a weapon with enough damage.")
+
+
+def _penalty(r: dict) -> str:
+    """The resistance penalty the check-up's resistances use, e.g. 'endgame -60%' (PoB's default)."""
+    from .checkup import penalty_label
+    v = (r.get("thresholds") or {}).get("penalty")
+    return penalty_label(-60 if v is None else v)
 
 
 # check-up verdict bands: NOISE is the support search's own acceptance threshold (a support must add more than 0.1%),
@@ -920,6 +928,11 @@ def _do_now_flags(r):
     # ---- Flags (fixed order, each only when true)
     flags = []
     th = (r.get("thresholds") or {}).get("resists") or {}
+    dups = (r.get("minions") or {}).get("duplicates") or []
+    if dups:
+        flags.append("Duplicate socket groups disabled for this check-up (delete them in PoB): "
+                     + ", ".join(f"{d['skill']} group{'s' if len(d['disabled']) > 1 else ''} "
+                                 + ", ".join(str(i) for i in d["disabled"]) for d in dups) + ".")
     if nx and main and nx["sustain"]["state"] in ("drains", "already_low"):
         m = nx["sustain"]
         flags.append(f"Mana: {main[0]['skill']} is already at low mana." if m["state"] == "already_low" else
@@ -927,7 +940,8 @@ def _do_now_flags(r):
     low_res = [e for e in RESISTS if e in th and (th[e].get("missing") or 0) > 0
                and not (e == "Chaos" and level < CAMPAIGN_END_LEVEL)]
     if low_res:
-        flags.append("Resistances below cap: " + ", ".join(f"{e} {th[e]['value']:.0f}%" for e in low_res) + ".")
+        flags.append(f"Resistances below cap at the {_penalty(r)} penalty: "
+                     + ", ".join(f"{e} {th[e]['value']:.0f}%" for e in low_res) + ".")
     t = r.get("tree")
     expected = max(0, level - 1)
     if t and t["allocated"] < expected:
@@ -1119,7 +1133,12 @@ def render_checkup(r):
             verdict = "below cap by " + ", ".join(f"{e} {th[e]['missing']:.0f}" for e in miss)
         else:
             verdict = "at cap"
-        rows.append(("Resistances", ", ".join(f"{e} {th[e]['value']:.0f}%" for e in els), verdict))
+        cell = ", ".join(f"{e} {th[e]['value']:.0f}%" for e in els) + f" ({_penalty(r)} penalty)"
+        end = (r.get("thresholds") or {}).get("resistsEndgame")
+        if end:
+            cell += "; endgame -60%: " + ", ".join(f"{e} {end[e]['value']:.0f}%" for e in els
+                                                    if e in end and e != "Chaos")
+        rows.append(("Resistances", cell, verdict))
     if free is not None:
         if free < 0:
             verdict = "over-reserved"
@@ -1465,7 +1484,7 @@ def cmd_checkup(args):
     """What to change on a leveling character, measured on its own build."""
     from . import checkup
     r = checkup.run(args.build, top=args.top, spirit=not args.no_spirit, verbose=args.verbose, nxt=not args.no_next,
-                    gear_check=not args.no_gear)
+                    gear_check=not args.no_gear, act=args.act)
     if args.guide:
         r["guide"] = checkup.guide(args.build, r, verbose=args.verbose)
         emit(args, r, render_guide)
@@ -1486,8 +1505,13 @@ def cmd_switch(args):
 
 def render_bridge(r):
     g = r["gate"]
-    when = f"level {g['playable_from']} ({g['act']})" if g.get("playable_from") else "not from campaign drops"
+    unknown = any(x.get("unknown") for x in g.get("gates") or [])
+    when = (f"level {g['playable_from']} ({g['act']})" if g.get("playable_from")
+            else "an unknown level (PoB gives the gem no tier)" if unknown else "not from campaign drops")
     print(f"## {r['target']} ({r['class']}): target vs bridge per stage — target usable from {when}")
+    if r.get("on_path") and g.get("playable_from"):
+        print(f"\nLevel {g['playable_from']} is when the gem and the lowest weapon base allow the skill, not when the "
+              "target build's own gear and passives are within reach.")
     for label, block in (("free tree", r["free"]), ("target build's tree (no respec)", r.get("on_path"))):
         if not block:
             continue
@@ -1499,13 +1523,19 @@ def render_bridge(r):
                 print(f"| {s['stage']} | {s['level']} | (not collected) | | | | |")
                 continue
             tc = f"{s['target_clear']:.2f}" if s.get("target_clear") is not None else "—"
-            ratio = ("not available yet" if s["gated"] else f"x{s['ratio']:.2f}" if s.get("ratio") else "—")
+            ratio = ("unknown" if s["gated"] and unknown else "not available yet" if s["gated"]
+                     else f"x{s['ratio']:.2f}" if s.get("ratio") else "—")
             gold = (f"{s['off_path_points']} pts, {s['respec_gold']:,} gold" if s.get("off_path_points") is not None
                     else "—")
             print(f"| {s['stage']} | {s['level']} | {s['bridge']} | {s['bridge_clear']:.2f} | {tc} | {ratio} | {gold} |")
+    if r.get("on_path"):
+        rule = ("The rule \"switch when the target is available\" was validated on guide targets only (40/44 stage "
+                "calls); for a ladder or planner build it is not advice: measure the switch on your own export first. ")
+    else:
+        rule = ("Switch when the target is available: build guides do, even where "
+                "this ratio is below 1 (matched 40/44 stage calls vs 14/44 when also requiring ratio >= 1). ")
     print("\nclear: monsters per second (see `leveling`). target / bridge > 1: the target already clears faster "
-          "than the best leveling skill at that stage. Switch when the target is available: build guides do, even where "
-          "this ratio is below 1 (matched 40/44 stage calls vs 14/44 when also requiring ratio >= 1). Both are probed the same way, so shared model errors "
+          "than the best leveling skill at that stage. " + rule + "Both are probed the same way, so shared model errors "
           "partly cancel; minions, totems and poison are still not modelled. respec: passive points the "
           "free-tree bridge spends on notables outside the target build, times PoB's refund price at that level.")
 
@@ -1726,6 +1756,8 @@ def main(argv=None):
     p.add_argument("--max-price", type=float)
     p.add_argument("--currency", help="exalted|divine|chaos (trade2 price option)")
     p.add_argument("--top", type=int, default=12)
+    p.add_argument("--status", choices=trade.STATUSES, default="securable",
+                   help="trade2 listing status (default securable = Instant Buyout)")
     p = build_cmd("upgrade", cmd_upgrade, "rank candidate items by PoB gain per price (CP值)")
     p.add_argument("--candidates", required=True, help="JSON list or text file of items with price:/slot: headers")
     p.add_argument("--slot")
@@ -1770,6 +1802,9 @@ def main(argv=None):
     p.add_argument("--no-spirit", action="store_true", help="skip the Spirit skill sweep (slow)")
     p.add_argument("--no-next", action="store_true", help="skip next passives / next ascendancy trial / mana sustain")
     p.add_argument("--no-gear", action="store_true", help="skip the affixes-to-look-for sweep per equipment slot")
+    p.add_argument("--act", choices=["1", "2", "3", "4", "5", "6", "endgame"],
+                   help="resistances at this act's penalty (PoB's list: Act 1 0%% .. Act 6 -50%%, endgame -60%%), "
+                        "with the endgame ones beside; default: the build's own setting (PoB: -60%%)")
     p.add_argument("--guide", action="store_true",
                    help="print a five-section play guide (skills, passives, gear bases with zh-TW names, jewels, "
                         "summary) instead of the report; with --json, adds a `guide` key")

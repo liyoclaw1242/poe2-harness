@@ -15,7 +15,10 @@ Run from the repo root: `PYTHONPATH=harness python3 -m pob_agent.cli <command> .
 3. **Dewater before advising.** PoB defaults to max stacks and the build's own config. Quote the
    dewatered / ramp-start / mapping numbers next to the configured one (`diagnose` gives all of them).
 4. **Never buy or whisper.** Trade commands only build search links and evaluate items the player pastes.
-5. **Keep context small.** Default output is compact markdown; use `--json` only with a file redirect.
+5. **No switch advice without a measurement on the player's export.** A ladder or planner build is a hypothesis,
+   not a levelling plan: `switch` and `bridge` give gates and a paired comparison, not a switch level. Before saying
+   "switch now", measure the switched character from the player's own export (their gear, level and points).
+6. **Keep context small.** Default output is compact markdown; use `--json` only with a file redirect.
    `diagnose` already includes summary, audit, ramp, scaling and slot headroom — don't re-run them.
 
 ## Recipes
@@ -29,8 +32,9 @@ stacks before full damage) → scales (what one unit of each stat is worth) → 
 
 **B. "What should I buy next?"**
 ```
-pob-agent trade-query <build> --league "<trade league>" [--slot Gloves "Ring 1"] [--weights FullDPS:1,TotalEHP:0.5] [--max-price 5 --currency divine]
+pob-agent trade-query <build> --league "<trade league>" [--slot Gloves "Ring 1"] [--weights FullDPS:1,TotalEHP:0.5] [--max-price 5 --currency divine] [--status securable|available|onlineleague|online|any]
 ```
+Links default to Instant Buyout (`securable`); `--status available` is PoB's "Instant buyout and in person".
 Gives PoB-derived stat weights per slot and a trade2 URL for the player to open. An empty off-hand that a
 two-handed main hand blocks gets no link (JSON row `{"slot", "skipped"}`, no `weights`/`url`) unless asked for with `--slot`. Ask the player to
 paste promising listings (Ctrl+C item text, plus price) into a file separated by `---` lines with

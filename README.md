@@ -26,7 +26,7 @@ PoB 用的是自訂方言的 LuaJIT（支援 `x += 1` 這類寫法），原版 L
 ```bash
 export PYTHONPATH=harness
 python3 -m pob_agent.cli diagnose https://pobb.in/XXXX          # 一次完成診斷
-python3 -m pob_agent.cli trade-query build.code --league "Standard" --slot Gloves
+python3 -m pob_agent.cli trade-query build.code --league "Standard" --slot Gloves   # 預設只列 Instant Buyout（--status available 是 PoB 的「Instant buyout and in person」）
 python3 -m pob_agent.cli upgrade build.code --candidates examples/ring_candidates.txt
 python3 -m pob_agent.cli export-build build.code --out my.build
 python3 -m pob_agent.cli scan --tier start --top 40               # PoB-only 技能排名
@@ -74,5 +74,7 @@ harness/tools/                 research scripts (build harvesting, overnight sca
 ## 現況（2026-11-23）
 
 產品方向已從「哪個技能最強」改成服務打過終局的老玩家：改版影響（patch-diff）、依現有裝備的天賦路徑與洗點、昇華選擇檢查點、開荒流派與轉型規劃、單技能疊乘。細節與 1.0（2026-12-11）前的時程見 `docs/research/2026-11-23-product-direction.md`；研究結論與更正見 `docs/research/2026-11-23-055-multiplier-stacking.md`。
+
+目標配置只是假設：天梯或規劃器上的 build 是終局快照，不是練功計畫，常常要靠高等武器、魔王掉落的傳奇或珠寶才成立。開局只需要先決定職業和昇華；要不要轉成目標技能，請在檢查點用自己角色的匯出檔量測後再決定（`switch` 與 `bridge` 只列門檻和成對比較，不給轉職等級）。細節見 `docs/research/2026-11-30-retro-fixes.md`。
 
 資料來源與原則：所有數字來自 PoB-PoE2 的計算；不呼叫 poe.ninja 的內部 API；交易所只產生搜尋連結，不會自動搜尋、購買或密人。`vendor/`（PoB 原始碼）與 `data/builds/`（下載的公開 build）不在版本庫內，由 `scripts/setup.sh` 與研究腳本取得。

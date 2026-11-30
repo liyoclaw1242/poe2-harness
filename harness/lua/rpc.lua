@@ -1685,16 +1685,24 @@ function commands.skill_gates(req)
 			local weapons = {}
 			for w in (best.weaponRequirements or ""):gmatch("[^,]+") do
 				w = w:gsub("^%s+", ""):gsub("%s+$", "")
-				local lowest
-				for _, base in pairs(data.itemBases) do
+				local lowest, top
+				for bname, base in pairs(data.itemBases) do
 					local t = base.type
 					if (base.weapon or w == "Armoured Shield") and not base.hidden and (t == w or (w == "Quarterstaff" and base.subType == "Warstaff")
 						or (w == "Armoured Shield" and t == "Shield")) then
 						local lvl = base.req and base.req.level or 1
 						if not lowest or lvl < lowest then lowest = lvl end
+						-- the type's highest-level base, with its physical damage (higher average on a tie, then name)
+						local bw = base.weapon or {}
+						local mn, mx = bw.PhysicalMin or 0, bw.PhysicalMax or 0
+						local key = { lvl, mn + mx }
+						if not top or key[1] > top.level or (key[1] == top.level and (key[2] > top.physMin + top.physMax
+							or (key[2] == top.physMin + top.physMax and bname < top.name))) then
+							top = { name = bname, level = lvl, physMin = mn, physMax = mx }
+						end
 					end
 				end
-				weapons[#weapons + 1] = { type = w, minLevel = lowest }
+				weapons[#weapons + 1] = { type = w, minLevel = lowest, topBase = top }
 			end
 			-- tier 0 skills come from an item or a node: name the ascendancy notables whose text grants it
 			local grantedBy = {}
@@ -2043,7 +2051,40 @@ end
 -- Margins on the thresholds where one item can flip a stat from "fine" to "broken":
 -- Mind over Matter at 100% (uncapped sum vs cap), resist caps (over-cap / missing),
 -- Spirit (unreserved), attribute requirements (value - requirement).
-function commands.thresholds()
+local thresholdsAt
+
+-- req.penalty: measure everything at that elemental resistance penalty and add the endgame (-60%) resistances
+-- as resistsEndgame; the build's own setting is restored. req.label: add the penalty the numbers use. No argument:
+-- the build as configured.
+function commands.thresholds(req)
+	req = req or {}
+	local penalty, label = nn(req.penalty), nn(req.label)
+	if penalty == nil then
+		local res = thresholdsAt()
+		if label then res.penalty = build.configTab.input.resistancePenalty or -60 end
+		return res
+	end
+	local input = build.configTab.input
+	local saved = input.resistancePenalty
+	local function at(v)
+		input.resistancePenalty = v
+		build.configTab:BuildModList()
+		return thresholdsAt()
+	end
+	local ok, res = pcall(function()
+		local r = at(penalty)
+		r.resistsEndgame = at(-60).resists
+		r.penalty = penalty
+		return r
+	end)
+	input.resistancePenalty = saved
+	build.configTab:BuildModList()
+	recalc()
+	if not ok then error(res, 0) end
+	return res
+end
+
+thresholdsAt = function()
 	recalc()
 	local env = build.calcsTab.mainEnv
 	local o = build.calcsTab.mainOutput or {}
@@ -2288,8 +2329,58 @@ end
 -- PoB counts minions in presence only for minion skills with a minion-limit stat, so a sceptre's granted
 -- Skeletal Warrior counts as none and Minion Pact reads x1.00. When the build has a minion skill but PoB counts
 -- none, assume one (PoB's own "# of Minions in your Presence" setting) for the whole check-up and say so.
+-- Exact copies of a socket group, e.g. a skill set imported twice: no item source, and every field PoB saves for the
+-- group (slot, Full DPS flag, group count, selected active skill) and for each gem in order (gem, level, quality,
+-- count, enabled flags, corruption, skill part, stage and mine counts, minion and its skill, stat set) equal. The
+-- *Calcs twins of those fields are left out: they only pick what the Calcs tab shows, and PoB fills them lazily on
+-- the group it calculates as main. All but one copy are disabled (never removed, so group indices stay stable). The
+-- main group is kept if it is a copy, else the last one.
+local GROUP_KEYS = { "slot", "includeInFullDPS", "groupCount" }
+local GEM_KEYS = { "level", "quality", "count", "enabled", "enableGlobal1", "enableGlobal2", "corrupted", "corruptLevel",
+	"skillPart", "skillStageCount", "skillMineCount", "skillMinion", "skillMinionItemSet", "skillMinionSkill" }
+local function disableDuplicateGroups()
+	local bySig, order = {}, {}
+	for i, g in ipairs(build.skillsTab.socketGroupList) do
+		if g.enabled ~= false and not g.source and #(g.gemList or {}) > 0 then
+			local parts = {}
+			for _, k in ipairs(GROUP_KEYS) do parts[#parts + 1] = tostring(g[k]) end
+			parts[#parts + 1] = tostring(g.mainActiveSkill or 1)
+			for _, gem in ipairs(g.gemList) do
+				local f = { tostring(gem.gemId or gem.skillId or gem.nameSpec),
+					tostring(gem.statSet and gem.statSet.index or 1) }
+				for _, k in ipairs(GEM_KEYS) do f[#f + 1] = tostring(gem[k]) end
+				parts[#parts + 1] = table.concat(f, ",")
+			end
+			local sig = table.concat(parts, ";")
+			if not bySig[sig] then bySig[sig] = {}; order[#order + 1] = sig end
+			table.insert(bySig[sig], i)
+		end
+	end
+	local out = {}
+	for _, sig in ipairs(order) do
+		local idx = bySig[sig]
+		if #idx > 1 then
+			local keep = idx[#idx]
+			for _, i in ipairs(idx) do if i == build.mainSocketGroup then keep = i end end
+			local off = {}
+			for _, i in ipairs(idx) do
+				if i ~= keep then
+					build.skillsTab.socketGroupList[i].enabled = false
+					off[#off + 1] = i
+				end
+			end
+			local gi = activeGem(build.skillsTab.socketGroupList[keep])
+			out[#out + 1] = { kept = keep, disabled = off,
+				skill = gi and gi.gemData and gi.gemData.name or build.skillsTab.socketGroupList[keep].gemList[1].nameSpec }
+		end
+	end
+	return out
+end
+
 function commands.checkup_prepare()
 	recalc()
+	local dups = disableDuplicateGroups()
+	if #dups > 0 then recalc() end
 	SETS_FIRST_ONLY = nil
 	DOT_KILL_LIFE = (data.monsterLifeTable[build.characterLevel or 1] or 0) * MAGIC_LIFE
 	local hasMinion = {}
@@ -2305,7 +2396,7 @@ function commands.checkup_prepare()
 		recalc()
 		assumed = true
 	end
-	return { minionSkills = hasMinion, counted = counted, assumedOne = assumed }
+	return { minionSkills = hasMinion, counted = counted, assumedOne = assumed, duplicates = #dups > 0 and dups or nil }
 end
 
 -- Damaging socket groups with their value, supports, and what each support adds.

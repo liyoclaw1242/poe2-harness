@@ -32,6 +32,7 @@ import tempfile
 from pathlib import Path
 
 from . import cli
+from .checkup import penalty_label
 from .cli import (DEF_LABELS, NOISE, NOTES, REPORT, RESISTS, fmt, fx, _do_now_flags, _gear_base, _guide_summary_line,
                   _merged, _support_diff)
 
@@ -88,7 +89,10 @@ L = {
     "secs_within": "1 秒內", "secs_after": "{t} 秒後",
     "f_mana_already": "魔力：{skill} 的魔力已偏低。",
     "f_mana": "魔力：{skill} 連續施放{secs}魔力偏低。",
-    "f_res": "抗性未達上限：{list}。",
+    "f_res": "抗性未達上限（{pen}懲罰）：{list}。",
+    "pen_endgame": "終局 {v}%", "pen_act": "第 {a} 章 {v}%", "pen_note": "以{pen}懲罰計算",
+    "pen_endgame_line": "終局 -60%：{list}",
+    "f_dup": "重複的技能組已在本次健檢停用（請在 PoB 刪除）：{list}。", "dup_item": "{skill} 第 {groups} 組",
     "f_unspent": "尚有未分配的天賦點：已分配 {a}，光靠等級可得 {b}。",
     "f_gem_above": "{skill} 的寶石等級為 {l}，高於此角色等級的寶石等級上限 {m}（規劃器匯出？）。",
     "f_sup_costs": "{sup} 降低 {skill} 的單一目標 DPS（{x}）。",
@@ -515,13 +519,21 @@ class Page:
         m = re.fullmatch(r"Mana: (.+) reaches low mana ((?:within|after) .+ s) of nonstop casting\.", f)
         if m:
             return L["f_mana"].format(skill=self.name("gems", m.group(1)), secs=self.secs(m.group(2)))
-        m = re.fullmatch(r"Resistances below cap: (.+)\.", f)
+        m = re.fullmatch(r"Duplicate socket groups disabled for this check-up \(delete them in PoB\): (.+)\.", f)
         if m:
             items = []
-            for x in m.group(1).split(", "):
+            for x in re.split(r", (?=[^\d])", m.group(1)):
+                mm = re.fullmatch(r"(.+) groups? ([\d, ]+)", x)
+                items.append(L["dup_item"].format(skill=self.name("gems", mm.group(1)), groups=esc(mm.group(2)))
+                             if mm else esc(x))
+            return L["f_dup"].format(list=L["enum"].join(items))
+        m = re.fullmatch(r"Resistances below cap at the (.+?) penalty: (.+)\.", f)
+        if m:
+            items = []
+            for x in m.group(2).split(", "):
                 e, _, v = x.partition(" ")
                 items.append(f"{self.element(e)} {esc(v)}")
-            return L["f_res"].format(list=L["enum"].join(items))
+            return L["f_res"].format(pen=penalty_zh(m.group(1)), list=L["enum"].join(items))
         m = re.fullmatch(r"Unspent passive points: (\d+) allocated, levels alone give (\d+)\.", f)
         if m:
             return L["f_unspent"].format(a=m.group(1), b=m.group(2))
@@ -650,6 +662,17 @@ class Page:
                 out.append(f'<p class="small">{self.phrase(line)}</p>')
         flush()
         return "".join(out)
+
+
+def penalty_zh(label: str) -> str:
+    """'endgame -60%' / 'Act 3 -20%' (checkup.penalty_label) in zh-TW; anything else unchanged."""
+    m = re.fullmatch(r"endgame (-?\d+)%", label)
+    if m:
+        return L["pen_endgame"].format(v=m.group(1))
+    m = re.fullmatch(r"Act (\d) (-?\d+)%", label)
+    if m:
+        return L["pen_act"].format(a=m.group(1), v=m.group(2))
+    return label
 
 
 # ---- cell rules by column, and phrase rules for lines and other cells
@@ -1313,7 +1336,15 @@ def render(r: dict, icons=None, names=None) -> str:
                 w = 0.0 if full <= 0 else min(1.0, max(0.0, v / full))
                 out.append(f'<span class="res {"warn" if miss > 0 else "ok"}"><span class="rl">{p.element(e)} '
                            f'{v:.0f}%</span><span class="bar"><i style="width:{100 * w:.0f}%"></i></span></span>')
-            return '<div class="resists">' + "".join(out) + "</div>"
+            t = r.get("thresholds") or {}
+            note = L["pen_note"].format(pen=penalty_zh(penalty_label(-60 if t.get("penalty") is None
+                                                                      else t["penalty"])))
+            end = t.get("resistsEndgame")
+            if end:
+                note += "；" + L["pen_endgame_line"].format(list="、".join(
+                    f"{p.element(e)} {end[e]['value']:.0f}%" for e in RESISTS if e in end and e != "Chaos"))
+            return ('<div class="resists">' + "".join(out) + "</div>"
+                    + f'<p class="small last">{esc(note)}</p>')
         return None
     add(p.lines(sus_lines[:split], tabs, sustain_deco))
     add("</section>")

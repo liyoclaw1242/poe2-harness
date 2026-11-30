@@ -627,10 +627,11 @@ def test_checkup_chaos_resistance_flag_starts_at_65(capsys):
     from pob_agent import cli
     cli.render_checkup(_checkup_dict(level=64))
     out = capsys.readouterr().out
-    assert "- Resistances below cap: Fire -29%." in out and "Chaos 0%" in _section(out, "### Sustain and defences")
+    assert "- Resistances below cap at the endgame -60% penalty: Fire -29%." in out
+    assert "Chaos 0%" in _section(out, "### Sustain and defences")
     cli.render_checkup(_checkup_dict(level=65))
     out = capsys.readouterr().out
-    assert "- Resistances below cap: Fire -29%, Chaos 0%." in out
+    assert "- Resistances below cap at the endgame -60% penalty: Fire -29%, Chaos 0%." in out
 
 
 def test_trade_query_top_mods_are_droppable_affixes_in_order():

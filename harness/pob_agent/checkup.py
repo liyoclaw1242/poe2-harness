@@ -415,8 +415,21 @@ def spirit_together(build: str, opts: list[dict], flags: list[dict], level: int,
     return out
 
 
+# PoB's elemental resistance penalty list (ConfigOptions.lua, "resistancePenalty"), by `--act`
+ACT_PENALTY = {"1": 0, "2": -10, "3": -20, "4": -30, "5": -40, "6": -50, "endgame": -60}
+
+
+def penalty_label(v) -> str:
+    """'Act 3 -20%' / 'endgame -60%' for PoB's list values, else the bare value."""
+    act = next((a for a, x in ACT_PENALTY.items() if x == v), None)
+    if act is None:
+        return f"{v:g}%"
+    return f"endgame {v}%" if act == "endgame" else f"Act {act} {v}%"
+
+
 def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nxt: bool = True,
-        gear_check: bool = True) -> dict:
+        gear_check: bool = True, act: str | None = None) -> dict:
+    """act: '1'..'6' or 'endgame' (ACT_PENALTY): resistances at that penalty, with the endgame ones beside."""
     with Engine(verbose) as eng:
         info = eng.call("load", **sources.resolve(build))
         prep = eng.call("checkup_prepare")
@@ -436,7 +449,7 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         # next passives / next ascendancy trial / mana sustain / empty jewel sockets (after checkup_value: the call
         # selects the main group the same way)
         nexts = eng.call("checkup_next", group=main[0]["index"]) if main and nxt else None
-        th = eng.call("thresholds")
+        th = eng.call("thresholds", label=True, **({"penalty": ACT_PENALTY[act]} if act else {}))
         sg = (eng.call("checkup_spirit_gems", maxTier=gem_max, spirit=val.get("spiritUnreserved") or 0)
               if spirit else {})
         spirit_gems = sg.get("gems") or []
