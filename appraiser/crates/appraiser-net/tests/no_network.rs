@@ -61,3 +61,19 @@ fn loopback_is_told_apart() {
         assert!(!is_loopback_url(u), "{u}");
     }
 }
+
+#[test]
+fn net1_the_cargo_config_forces_the_switch() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cargo/config.toml");
+    let s = std::fs::read_to_string(&p).unwrap();
+    let line = s
+        .lines()
+        .find(|l| l.trim_start().starts_with("APPRAISER_NO_NETWORK"))
+        .expect("the variable is set in .cargo/config.toml");
+    assert!(s.contains("[env]"), "{s}");
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    assert_eq!(
+        compact, r#"APPRAISER_NO_NETWORK={value="1",force=true}"#,
+        "forced, so a shell value cannot override it"
+    );
+}

@@ -307,7 +307,9 @@ fn main() {
     #[cfg(feature = "layout-check")]
     if let Some(i) = args.iter().position(|a| a == "--layout-check") {
         let lang = args.get(i + 1).cloned().unwrap_or_else(|| "zh-TW".into());
-        layout_check::run(&lang, context);
+        // round 5 C2: `--layout-check <lang> waystone` measures a waystone with every row
+        let variant = args.get(i + 2).cloned();
+        layout_check::run(&lang, variant.as_deref(), context);
     }
     if args.iter().any(|a| a == "--self-test") {
         // D5: the windowed program prints nothing in a terminal, so the result also goes to

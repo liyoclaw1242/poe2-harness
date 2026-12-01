@@ -3,8 +3,17 @@
   "status": {
    "option": "securable"
   },
-  "type": "Waystone (Tier 15)",
   "filters": {
+   "type_filters": {
+    "filters": {
+     "category": {
+      "option": "map.waystone"
+     },
+     "rarity": {
+      "option": "nonunique"
+     }
+    }
+   },
    "map_filters": {
     "filters": {
      "map_tier": {

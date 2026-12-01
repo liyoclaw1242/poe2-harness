@@ -2457,7 +2457,7 @@ pub fn self_test() -> Result<String, String> {
 /// B10-5: an application state holding the layout fixture: a Traditional Chinese rare with
 /// every block present, in a temporary folder (feature `layout-check` only).
 #[cfg(feature = "layout-check")]
-pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
+pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppState, String> {
     use appraiser_core::pack::{Meta, SCHEMA_VERSION};
     let dir = std::env::temp_dir().join(format!("appraiser-layout-{}-{lang}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2507,6 +2507,23 @@ pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
         },
         Box::new(dev::DevPlatform),
     );
+    // round 5 C2: a waystone with every row: the tier, all eight property rows ticked, and an
+    // unbound line, in the interface language under test
+    if variant == Some("waystone") {
+        app.open_text(include_str!(
+            "../../../tests/fixtures/items/waystone_rare.txt"
+        ))
+        .map_err(|e| e.text())?;
+        if let Some(sess) = app.session.as_mut() {
+            for name in appraiser_core::endgame::MAP_FILTERS {
+                sess.apply(&PanelAction::SetFilter {
+                    name: name.into(),
+                    on: true,
+                });
+            }
+        }
+        return Ok(app);
+    }
     let text = "物品種類: 戒指\n稀有度: 稀有\n幽暗之環幽暗之環幽暗之環幽暗之環\n藍玉戒指\n--------\n品質: +20%\n護甲值: 120\n閃避值: 80\n能量護盾: 40\n--------\n插槽: S S\n--------\n物品等級: 79\n--------\n+24% 冰冷抗性 (implicit)\n--------\n+35 命中值\n+52 最大生命\n+31% 火焰抗性\n這是一行很長很長的無法對應文字用來測試換行行為與寬度限制是否正確\n";
     app.open_text(text).map_err(|e| e.text())?;
     if let Some(sess) = app.session.as_mut() {

@@ -1,0 +1,11 @@
+Item Class: Tablets
+Rarity: Rare
+Grim Ledger
+Delirium Tablet
+--------
+Item Level: 81
+--------
+Uses Remaining: 5
+--------
+Delirium Fog in Map dissipates 25% faster
+12% increased Quantity of Waystones found in Map

@@ -1,0 +1,51 @@
+{
+  "base_type": "Sectioned Bracers",
+  "item_class": "Gloves",
+  "item_level": 78,
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "+60 to maximum Life"
+      ],
+      "stat": {
+        "id": "explicit.stat_3299347043",
+        "value": 60
+      },
+      "template": "+# to maximum Life",
+      "values": [
+        60
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+30% to Cold Resistance"
+      ],
+      "stat": {
+        "id": "explicit.stat_4220027924",
+        "value": 30
+      },
+      "template": "+#% to Cold Resistance",
+      "values": [
+        30
+      ]
+    }
+  ],
+  "name": "Veiled Grasp",
+  "properties": [
+    {
+      "name": "Evasion Rating",
+      "values": [
+        120
+      ]
+    }
+  ],
+  "rarity": "Rare",
+  "requirements": {
+    "dex": 80,
+    "level": 60
+  },
+  "unrevealed_prefixes": 1,
+  "unrevealed_suffixes": 1
+}

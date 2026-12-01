@@ -165,11 +165,17 @@ pub struct ExchangeView {
 /// PF1, IL1, CQ2, CQ3: one item-filter row: the item's value, ticked or not, and the minimum.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FilterRow {
-    /// A property name of `PROPERTY_FILTERS`, or `ilvl`, `quality`, `sockets`.
+    /// A property name of `PROPERTY_FILTERS`, or `ilvl`, `quality`, `sockets`; round 5:
+    /// `map_tier`, a map filter id (WP2), `uses_remaining`, `unrevealed_prefix`/`_suffix`.
     pub name: String,
     pub value: f64,
     pub on: bool,
     pub min: f64,
+    /// WP2: the property lines as copied that this row came from (one row per filter, however
+    /// many copied lines the table maps to it).
+    pub copied: Vec<String>,
+    /// UD3: shown disabled (the realm's list lacks the stat); nothing is sent.
+    pub disabled: bool,
 }
 
 /// The round-3 item filters of an equipment check (absent on exchange, basic and by-name checks).
@@ -185,6 +191,26 @@ pub struct ItemFilters {
     pub corrupted: Option<bool>,
     /// CQ4: the copied item is corrupted (the sockets hint).
     pub item_corrupted: bool,
+    /// WT3: a waystone's tier row.
+    pub map_tier: Option<FilterRow>,
+    /// WP2: waystone property lines bound to a map filter (off by default).
+    pub map_props: Vec<FilterRow>,
+    /// WP3: property lines the table does not know, as copied ("not used in the search").
+    pub unbound: Vec<String>,
+    /// WT4: a tablet's uses-remaining row.
+    pub uses: Option<FilterRow>,
+    /// UD2: one row per kind of unrevealed desecrated modifier present.
+    pub unrevealed: Vec<FilterRow>,
+}
+
+/// Round 5 (C1): every row name an item filter can have, the closed set `set_filter` and
+/// `set_filter_bound` accept (each still only when the open check shows that row).
+pub fn filter_names() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = appraiser_core::query::PROPERTY_FILTERS.to_vec();
+    v.extend(["ilvl", "quality", "sockets", "map_tier"]);
+    v.extend(appraiser_core::endgame::MAP_FILTERS);
+    v.extend(["uses_remaining", "unrevealed_prefix", "unrevealed_suffix"]);
+    v
 }
 
 /// B12b U3–U5: what a zh unique on the international realm was resolved to, shown and
@@ -529,6 +555,23 @@ impl PanelSession {
             opts.quality_min = f.quality.as_ref().filter(|r| r.on).map(|r| r.min as u32);
             opts.sockets_min = f.sockets.as_ref().filter(|r| r.on).map(|r| r.min as u32);
             opts.corrupted = f.corrupted;
+            // WT3, WP2, WT4, UD2: the round-5 rows, only what is ticked
+            opts.map_tier = f.map_tier.as_ref().is_some_and(|r| r.on);
+            opts.map_tier_min = f.map_tier.as_ref().map(|r| r.min as u32);
+            opts.map_filters = f
+                .map_props
+                .iter()
+                .filter(|r| r.on)
+                .map(|r| (r.name.clone(), r.min))
+                .collect();
+            opts.uses_remaining = f.uses.as_ref().is_some_and(|r| r.on);
+            opts.uses_min = f.uses.as_ref().map(|r| r.min);
+            opts.unrevealed = f
+                .unrevealed
+                .iter()
+                .filter(|r| r.on && !r.disabled)
+                .map(|r| (r.name.trim_start_matches("unrevealed_").to_string(), r.min))
+                .collect();
         }
         if let Ok(b) = build_query(&self.item, &opts) {
             self.built = b;
@@ -629,10 +672,18 @@ impl PanelSession {
                                 })
                                 .collect::<Vec<_>>()
                                 .join(", ");
+                            // TL1: the item level each candidate needs, in candidate order
+                            let levels = t
+                                .candidates
+                                .iter()
+                                .map(|c| c.level.to_string())
+                                .collect::<Vec<_>>()
+                                .join(" / ");
                             Msg::new("tier.label")
                                 .p("tier", c.tier)
                                 .p("count", c.tier_count)
                                 .p("range", range)
+                                .p("levels", levels)
                         }
                         None => Msg::new("tier.unknown"),
                     })
@@ -880,7 +931,7 @@ impl PanelSession {
             PanelAction::Report => PanelEffect::Report,
             PanelAction::Close => PanelEffect::Close,
             PanelAction::SetFilter { name, on } => {
-                if let Some(r) = self.filter_row(name) {
+                if let Some(r) = self.filter_row(name).filter(|r| !r.disabled) {
                     r.on = *on;
                     self.rebuild();
                 }
@@ -888,7 +939,7 @@ impl PanelSession {
             }
             PanelAction::SetFilterBound { name, min } => {
                 if bound_ok(name, *min) {
-                    if let Some(r) = self.filter_row(name) {
+                    if let Some(r) = self.filter_row(name).filter(|r| !r.disabled) {
                         r.min = *min;
                         self.rebuild();
                     }
@@ -947,6 +998,7 @@ impl PanelSession {
                     value: v,
                     on: false,
                     min,
+                    ..FilterRow::default()
                 })
             })
             .collect();
@@ -955,8 +1007,9 @@ impl PanelSession {
             FilterRow {
                 name: "ilvl".into(),
                 value: f64::from(l),
-                on: rarity == "Normal",
+                on: rarity == "Normal" && !appraiser_core::endgame::is_map_item(item),
                 min: f64::from(min),
+                ..FilterRow::default()
             }
         });
         let row = |name: &str, v: f64| FilterRow {
@@ -964,7 +1017,68 @@ impl PanelSession {
             value: v,
             on: false,
             min: v,
+            ..FilterRow::default()
         };
+        // WT3: the tier row, on; WP2/WP3: the property lines, bound (off) or not used
+        let map_tier = item
+            .waystone_tier
+            .filter(|_| appraiser_core::endgame::is_map_item(item))
+            .map(|t| FilterRow {
+                on: true,
+                ..row("map_tier", f64::from(t))
+            });
+        let bound = appraiser_core::endgame::bind(item);
+        // one row per filter: a second copied line for the same filter joins the first row (its
+        // value from the first line), and the row shows every line it came from
+        let mut map_props: Vec<FilterRow> = Vec::new();
+        for b in &bound {
+            let (Some(target), Some(v)) = (
+                b.target.filter(|t| *t != appraiser_core::endgame::USES_ROW),
+                b.value,
+            ) else {
+                continue;
+            };
+            match map_props.iter_mut().find(|r| r.name == target) {
+                Some(r) => r.copied.push(b.text.clone()),
+                None => {
+                    let min = filter_bounds(v, self.opts.tolerance_pct)
+                        .min
+                        .map_or(v, |m| m.0);
+                    map_props.push(FilterRow {
+                        min,
+                        copied: vec![b.text.clone()],
+                        ..row(target, v)
+                    });
+                }
+            }
+        }
+        let unbound = bound
+            .iter()
+            .filter(|b| b.target.is_none())
+            .map(|b| b.text.clone())
+            .collect();
+        // WT4: on by default when the item states its uses
+        let uses = item
+            .uses_remaining
+            .filter(|_| appraiser_core::endgame::is_tablet(item))
+            .map(|u| FilterRow {
+                on: true,
+                disabled: !self.realm_has(appraiser_core::item::USES_REMAINING_ID),
+                ..row("uses_remaining", f64::from(u))
+            });
+        // UD2/UD3: a row per kind present, off; disabled when the realm lacks the pseudo stat
+        let unrevealed = [
+            ("prefix", item.unrevealed_prefixes),
+            ("suffix", item.unrevealed_suffixes),
+        ]
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(kind, n)| FilterRow {
+            disabled: !appraiser_core::query::unrevealed_id(kind)
+                .is_some_and(|id| self.realm_has(id)),
+            ..row(&format!("unrevealed_{kind}"), f64::from(*n))
+        })
+        .collect();
         Some(ItemFilters {
             props,
             ilvl,
@@ -973,7 +1087,17 @@ impl PanelSession {
             sockets: item.sockets.map(|s| row("sockets", f64::from(s))),
             corrupted: None,
             item_corrupted: item.corrupted,
+            map_tier,
+            map_props,
+            unbound,
+            uses,
+            unrevealed,
         })
+    }
+
+    /// DR3: whether the realm's stat list has an id (no list: every id).
+    fn realm_has(&self, id: &str) -> bool {
+        self.opts.realm_ids.as_ref().is_none_or(|s| s.contains(id))
     }
 
     fn filter_row(&mut self, name: &str) -> Option<&mut FilterRow> {
@@ -985,6 +1109,10 @@ impl PanelSession {
             "ilvl" => f.ilvl.as_mut(),
             "quality" => f.quality.as_mut(),
             "sockets" => f.sockets.as_mut(),
+            "map_tier" => f.map_tier.as_mut(),
+            "uses_remaining" => f.uses.as_mut(),
+            n if n.starts_with("unrevealed_") => f.unrevealed.iter_mut().find(|r| r.name == n),
+            n if n.starts_with("map_") => f.map_props.iter_mut().find(|r| r.name == n),
             n => f.props.iter_mut().find(|r| r.name == n),
         }
     }
@@ -1220,6 +1348,12 @@ pub fn bound_ok(name: &str, min: f64) -> bool {
         "ilvl" => whole && (1.0..=100.0).contains(&min),
         "quality" => whole && (0.0..=100.0).contains(&min),
         "sockets" => whole && (0.0..=10.0).contains(&min),
+        "map_tier" => whole && (1.0..=16.0).contains(&min),
+        "uses_remaining" => whole && (0.0..=100.0).contains(&min),
+        "unrevealed_prefix" | "unrevealed_suffix" => whole && (1.0..=6.0).contains(&min),
+        n if appraiser_core::endgame::MAP_FILTERS.contains(&n) => {
+            min.is_finite() && (0.0..=1e6).contains(&min)
+        }
         n if appraiser_core::query::PROPERTY_FILTERS.contains(&n) => {
             min.is_finite() && (0.0..=1e9).contains(&min)
         }

@@ -220,7 +220,8 @@ fn v2_controls_are_per_check_and_v3_absent_where_they_do_not_apply() {
         .props
         .iter()
         .all(|r| !r.on));
-    for name in ["unique_amulet", "gem", "currency_stack", "waystone"] {
+    // round 5 WT3 (deliberate update): a waystone has item filters now (its tier row)
+    for name in ["unique_amulet", "gem", "currency_stack"] {
         let mut s = session(name);
         assert_eq!(s.model().search_options.filters, None, "{name}");
         let before = s.body();

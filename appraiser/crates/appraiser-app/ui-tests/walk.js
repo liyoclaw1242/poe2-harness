@@ -29,7 +29,23 @@ const FILTER_LEAVES = {
 function filterRowLeaf(k) {
   if (FILTER_LEAVES[k]) return FILTER_LEAVES[k];
   const m = /^query\.filters\.equipment_filters\.filters\.([a-z]+)\.min$/.exec(k);
-  return m ? m[1] : null;
+  if (m) return m[1];
+  // round 5 WP2: the eight waystone property filters, each a row named by its filter
+  const w = /^query\.filters\.map_filters\.filters\.(map_(packsize|magic_monsters|iir|rare_monsters|revives|bonus|gold|experience))\.min$/.exec(k);
+  return w ? w[1] : null;
+}
+// round 5 UD2/WT4: the pseudo stats a filter row sends, by stat id
+const PSEUDO_ROWS = {
+  "pseudo.pseudo_number_of_unrevealed_prefix_mods": "unrevealed_prefix",
+  "pseudo.pseudo_number_of_unrevealed_suffix_mods": "unrevealed_suffix",
+  "pseudo.pseudo_number_of_uses_remaining": "uses_remaining",
+};
+/** A ticked, enabled item-filter row of this name, and its minimum field. */
+function tickedRow(nodes, name) {
+  const row = nodes.find((n) => n.filter === name);
+  const box = row && walkTree(row).find((c) => c.type === "checkbox");
+  const min = row && walkTree(row).find((c) => c.filterBound === name);
+  return { row, ok: !!box && box.checked && !box.disabled && !!min, min };
 }
 
 function fill(lang, key, params = {}) {
@@ -85,7 +101,12 @@ export function unstated(lang, view, body, exchange) {
     else if (k === "query.type") ok = has(fill(lang, "search.base_type", { base: v }));
     else if (k === "query.filters.type_filters.filters.ilvl.min" && !nodes.some((n) => n.filter === "ilvl")) ok = has(fill(lang, "search.ilvl", { level: v }));
     else if (k === "query.filters.misc_filters.filters.gem_level.min") ok = has(fill(lang, "search.gem_level", { level: fmt(v) }));
-    else if (k.startsWith("query.filters.map_filters.filters.map_tier.")) {
+    else if (k.startsWith("query.filters.map_filters.filters.map_tier.") && nodes.some((n) => n.filter === "map_tier")) {
+      // round 5 WT3: the tier row: min in its field, max its value
+      const r = tickedRow(nodes, "map_tier");
+      const value = r.row && walkTree(r.row).find((c) => c.cls === "fvalue");
+      ok = r.ok && (k.endsWith(".min") ? Number(r.min.value) === v : !!value && value.children[0].text === fmt(v));
+    } else if (k.startsWith("query.filters.map_filters.filters.map_tier.")) {
       const mt = body.query.filters.map_filters.filters.map_tier;
       const range = mt.min !== undefined && mt.min === mt.max ? fmt(mt.min) : `${mt.min !== undefined ? fmt(mt.min) : ""}–${mt.max !== undefined ? fmt(mt.max) : ""}`;
       ok = has(fill(lang, "search.map_tier", { range }));
@@ -113,7 +134,11 @@ export function unstated(lang, view, body, exchange) {
       else if (p[3] === "filters") {
         const f = g.filters[Number(p[4])];
         if (count) ok = p[5] === "id" ? countLine("") : countLine(fmt(v));
-        else {
+        else if (PSEUDO_ROWS[f.id]) {
+          // round 5: an unrevealed or uses row, ticked, with its minimum in the field
+          const r = tickedRow(nodes, PSEUDO_ROWS[f.id]);
+          ok = r.ok && (p[5] === "id" || Number(r.min.value) === v);
+        } else {
           const row = view.rows.find((r) => r.checked && r.stat_id === f.id);
           const ps = (view.pseudo || []).find((x) => x.id === f.id);
           if (row) {

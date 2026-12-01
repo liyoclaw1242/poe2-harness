@@ -44,6 +44,8 @@ pub struct ClientStrings {
     pub word_pairs: [(&'static str, &'static str); 2],
     /// Joins the two numbers of a two-value line in a lookup key (M4).
     pub two_value_join: &'static str,
+    /// UD1: the lines of an unrevealed desecrated prefix and suffix.
+    pub unrevealed: [&'static str; 2],
 }
 
 const EN_DATA_KEYS: &[(&str, &str)] = &[
@@ -116,6 +118,7 @@ pub const EN: ClientStrings = ClientStrings {
     tier_labels: ["(Tier: ", "(Rank: "],
     word_pairs: [("increased", "reduced"), ("more", "less")],
     two_value_join: "# to #",
+    unrevealed: ["Desecrated Prefix", "Desecrated Suffix"],
 };
 
 /// Traditional Chinese client strings (Exiled Exchange 2 `cmn-Hant`, MIT), except
@@ -176,6 +179,7 @@ pub const ZH_TW: ClientStrings = ClientStrings {
     tier_labels: ["(階層：", "(階級："],
     word_pairs: [("增加", "減少"), ("更多", "更少")],
     two_value_join: "#至#",
+    unrevealed: ["褻瀆前綴", "褻瀆後綴"],
 };
 
 /// Line suffixes naming the modifier kind. The clients copy them in English in every language
@@ -237,6 +241,7 @@ pub const CANONICAL_CLASSES: &[&str] = &[
     "Skill Gems",
     "Support Gems",
     "Waystones",
+    "Tablets",
 ];
 
 /// zh item class → canonical English class, from the TW site's `data/filters` category labels
@@ -278,6 +283,7 @@ pub const ZH_CLASSES: &[(&str, &str)] = &[
     ("技能寶石", "Skill Gems"),
     ("輔助寶石", "Support Gems"),
     ("換界石", "Waystones"),
+    ("碑牌", "Tablets"),
 ];
 
 /// Detects the language from the `Rarity:` key of the header section (RL2).

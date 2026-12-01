@@ -543,6 +543,18 @@ fn view_unstated(a: &appraiser_app::AppState, lang: &str) -> Option<String> {
                     "search.corrupted_no"
                 }])
             }
+            // round 5: the tier row states the tier (min in its field, max its value)
+            ["query", "filters", "map_filters", "filters", "map_tier", k @ ("min" | "max")]
+                if s["filters"]["map_tier"].is_object() =>
+            {
+                let r = &s["filters"]["map_tier"];
+                r["on"] == true
+                    && if *k == "min" {
+                        r["min"].as_f64() == val.as_f64()
+                    } else {
+                        r["value"].as_str() == Some(num.as_str())
+                    }
+            }
             ["query", "filters", "map_filters", "filters", "map_tier", "min" | "max"] => {
                 let mt = &body["query"]["filters"]["map_filters"]["filters"]["map_tier"];
                 let (a1, b1) = (mt["min"].as_f64(), mt["max"].as_f64());
@@ -556,6 +568,13 @@ fn view_unstated(a: &appraiser_app::AppState, lang: &str) -> Option<String> {
                 };
                 has(&r(&t, "search.map_tier", &[("range", range)]))
             }
+            // round 5 WP2: a ticked waystone property row, by its filter name and minimum
+            ["query", "filters", "map_filters", "filters", id, "min"] if *id != "map_tier" => s
+                ["filters"]["map_props"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| r["name"] == *id && r["on"] == true && r["min"].as_f64() == val.as_f64()),
             ["query", "filters", "trade_filters", "filters", "price", "option"] => {
                 s["price_currency"]["value"] == st.as_str()
             }
@@ -597,6 +616,34 @@ fn view_unstated(a: &appraiser_app::AppState, lang: &str) -> Option<String> {
                                 .unwrap()
                                 .iter()
                                 .find(|x| x["id"] == id);
+                            // round 5 UD2/WT4: an unrevealed or uses row of the item filters
+                            let fname = if id.contains("unrevealed_prefix") {
+                                "unrevealed_prefix"
+                            } else if id.contains("unrevealed_suffix") {
+                                "unrevealed_suffix"
+                            } else if id.contains("uses_remaining") {
+                                "uses_remaining"
+                            } else {
+                                ""
+                            };
+                            let frow = s["filters"]["unrevealed"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .chain(std::iter::once(&s["filters"]["uses"]))
+                                .find(|r| {
+                                    !fname.is_empty() && r["name"] == fname && r["on"] == true
+                                })
+                                .cloned();
+                            if let Some(fr) = frow {
+                                match leaf {
+                                    ["id"] => continue,
+                                    ["value", "min"] if fr["min"].as_f64() == val.as_f64() => {
+                                        continue
+                                    }
+                                    _ => return Some(format!("{path} = {val}")),
+                                }
+                            }
                             match (row, pseudo, leaf) {
                                 (Some(_), _, ["id"]) | (_, Some(_), ["id"]) => true,
                                 (Some(x), _, ["value", k @ ("min" | "max")]) => {
@@ -833,4 +880,170 @@ fn cl1_copied_note_is_cleared_by_a_change_and_shown_again_by_each_copy() {
         "bounded: {}",
         a.copied_links().len()
     );
+}
+
+/// Round 5 WP5, UD2, WT4: every new row ticked and unticked, in both languages, and each time
+/// every request leaf is stated by a row; an unbound property line never makes a leaf.
+#[test]
+fn r5_wp5_ud2_wt4_rows_and_request_leaves_appear_together() {
+    for lang in LANGS {
+        let mut a = offline(&format!("r5w-{lang}"), lang);
+        a.open_text(&item_text("waystone_rare")).unwrap();
+        assert_eq!(view_unstated(&a, lang), None, "waystone defaults ({lang})");
+        let mf = |a: &appraiser_app::AppState| -> Vec<String> {
+            let b: Value = serde_json::from_str(&a.panel().unwrap().request_preview).unwrap();
+            b["query"]["filters"]["map_filters"]["filters"]
+                .as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            mf(&a),
+            vec!["map_tier".to_string()],
+            "only the tier at first"
+        );
+        for name in appraiser_core::endgame::MAP_FILTERS {
+            bridge::act(
+                &mut a,
+                json!({"action": "set_filter", "name": name, "on": true}),
+            )
+            .unwrap();
+            assert_eq!(view_unstated(&a, lang), None, "{name} ticked ({lang})");
+        }
+        let mut got = mf(&a);
+        got.sort();
+        let mut want: Vec<String> = appraiser_core::endgame::MAP_FILTERS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        want.push("map_tier".into());
+        want.sort();
+        assert_eq!(got, want);
+        // the unbound line is shown and never sent
+        let preview = a.panel().unwrap().request_preview.clone();
+        assert!(
+            !preview.contains("Quantity") && !preview.contains("item_quantity"),
+            "{preview}"
+        );
+        let v = bridge::get_view(&a);
+        assert_eq!(
+            v["search"]["filters"]["unbound"]["lines"],
+            json!(["Item Quantity: +32% (augmented)"])
+        );
+        bridge::act(
+            &mut a,
+            json!({"action": "set_filter", "name": "map_tier", "on": false}),
+        )
+        .unwrap();
+        assert_eq!(view_unstated(&a, lang), None);
+        assert!(!mf(&a).contains(&"map_tier".to_string()));
+        // a name outside the closed set, or one the item has no row for, is refused
+        assert!(bridge::act(
+            &mut a,
+            json!({"action": "set_filter", "name": "item_quantity", "on": true})
+        )
+        .is_err());
+        assert!(bridge::act(
+            &mut a,
+            json!({"action": "set_filter", "name": "uses_remaining", "on": true})
+        )
+        .is_err());
+
+        a.open_text(&item_text("tablet_rare")).unwrap();
+        assert_eq!(view_unstated(&a, lang), None, "tablet defaults ({lang})");
+        bridge::act(
+            &mut a,
+            json!({"action": "set_filter_bound", "name": "uses_remaining", "min": 3}),
+        )
+        .unwrap();
+        assert!(a
+            .panel()
+            .unwrap()
+            .request_preview
+            .contains(r#""pseudo.pseudo_number_of_uses_remaining","value":{"min":3}"#));
+        assert_eq!(view_unstated(&a, lang), None);
+        bridge::act(
+            &mut a,
+            json!({"action": "set_filter", "name": "uses_remaining", "on": false}),
+        )
+        .unwrap();
+        assert!(!a
+            .panel()
+            .unwrap()
+            .request_preview
+            .contains("uses_remaining"));
+        assert_eq!(view_unstated(&a, lang), None);
+
+        a.open_text(&item_text("rare_unrevealed")).unwrap();
+        assert!(
+            !a.panel().unwrap().request_preview.contains("unrevealed"),
+            "off by default"
+        );
+        for k in ["unrevealed_prefix", "unrevealed_suffix"] {
+            bridge::act(
+                &mut a,
+                json!({"action": "set_filter", "name": k, "on": true}),
+            )
+            .unwrap();
+            assert!(a.panel().unwrap().request_preview.contains(k), "{k}");
+            assert_eq!(view_unstated(&a, lang), None, "{k} ({lang})");
+        }
+        for k in ["unrevealed_prefix", "unrevealed_suffix"] {
+            bridge::act(
+                &mut a,
+                json!({"action": "set_filter", "name": k, "on": false}),
+            )
+            .unwrap();
+            assert!(!a.panel().unwrap().request_preview.contains(k), "{k}");
+        }
+    }
+}
+
+/// Round 5 C1: the accepted row names are a closed set.
+#[test]
+fn r5_c1_the_filter_names_are_a_closed_set() {
+    let mut names = appraiser_shell::model::filter_names();
+    names.sort();
+    let mut want = vec![
+        "dps",
+        "pdps",
+        "edps",
+        "aps",
+        "crit",
+        "ar",
+        "ev",
+        "es",
+        "block",
+        "spirit",
+        "ilvl",
+        "quality",
+        "sockets",
+        "map_tier",
+        "map_packsize",
+        "map_magic_monsters",
+        "map_iir",
+        "map_rare_monsters",
+        "map_revives",
+        "map_bonus",
+        "map_gold",
+        "map_experience",
+        "uses_remaining",
+        "unrevealed_prefix",
+        "unrevealed_suffix",
+    ];
+    want.sort();
+    assert_eq!(names, want);
+    let mut a = offline("r5-c1", "en");
+    a.open_text(&item_text("waystone_rare")).unwrap();
+    for bad in ["map_tier ", "MAP_BONUS", "map_ultimatum", "free text"] {
+        assert!(
+            bridge::act(
+                &mut a,
+                json!({"action": "set_filter", "name": bad, "on": true})
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(bridge::COMMANDS.len(), 11);
 }

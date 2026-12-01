@@ -62,9 +62,9 @@ fn uc3_unknown_class_normal_keeps_the_rr2_search() {
 
 #[test]
 fn uc1_known_non_equipment_classes_are_unchanged() {
-    // a waystone and a gem keep their base-type searches
+    // a gem and a currency keep their base-type searches (round 5 WT1: a waystone no longer)
     let pack = testpack::mini_pack();
-    for f in ["waystone", "gem", "currency_stack"] {
+    for f in ["gem", "currency_stack"] {
         let b = build_query(&fixture(f, &pack), &QueryOptions::default()).unwrap();
         assert!(b.basic, "{f}");
         assert_eq!(b.unknown_class, None, "{f}");

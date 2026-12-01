@@ -80,9 +80,15 @@ fn refreshed(cache: &Path, realm: &str) {
     } else {
         appraiser_data::testpack::stats()
     };
+    // as the site publishes them: a second text of an id is an entry of its own (WT2)
     let entries: Vec<Value> = stats
         .iter()
-        .map(|s| json!({"id": s.id, "text": s.text, "type": s.kind}))
+        .flat_map(|s| {
+            std::iter::once(&s.text)
+                .chain(&s.alt_texts)
+                .map(|t| json!({"id": s.id, "text": t, "type": s.kind}))
+                .collect::<Vec<_>>()
+        })
         .collect();
     appraiser_data::refresh::save(
         cache,

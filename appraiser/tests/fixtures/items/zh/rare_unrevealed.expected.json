@@ -1,0 +1,53 @@
+{
+  "base_type": "分節護腕",
+  "item_class": "Gloves",
+  "item_class_text": "手套",
+  "item_level": 78,
+  "language": "zh-TW",
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "+60 最大生命"
+      ],
+      "stat": {
+        "id": "explicit.stat_3299347043",
+        "value": 60
+      },
+      "template": "+# 最大生命",
+      "values": [
+        60
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "+30% 冰冷抗性"
+      ],
+      "stat": {
+        "id": "explicit.stat_4220027924",
+        "value": 30
+      },
+      "template": "+#% 冰冷抗性",
+      "values": [
+        30
+      ]
+    }
+  ],
+  "name": "隱秘之握",
+  "properties": [
+    {
+      "name": "Evasion Rating",
+      "values": [
+        120
+      ]
+    }
+  ],
+  "rarity": "Rare",
+  "requirements": {
+    "dex": 80,
+    "level": 60
+  },
+  "unrevealed_prefixes": 1,
+  "unrevealed_suffixes": 1
+}

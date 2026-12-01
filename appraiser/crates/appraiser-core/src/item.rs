@@ -56,6 +56,19 @@ pub struct Item {
     pub modifiers: Vec<Modifier>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<Unmatched>,
+    /// UD1: unrevealed desecrated prefixes (`Desecrated Prefix` lines).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unrevealed_prefixes: u32,
+    /// UD1: unrevealed desecrated suffixes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unrevealed_suffixes: u32,
+    /// WT4: a tablet's remaining uses, from the pseudo stat's own text or a table key (WP1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses_remaining: Option<u32>,
+    /// WP: every `Key: value` line of the data sections other than the structural ones, with
+    /// the key as copied; not serialised.
+    #[serde(skip)]
+    pub property_lines: Vec<PropertyLine>,
     /// UL2: the section index of each modifier (parallel to `modifiers`); not serialised.
     #[serde(skip)]
     pub modifier_sections: Vec<usize>,
@@ -108,6 +121,19 @@ impl Item {
             total: understood + unmatched,
         }
     }
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// WP: a `Key: value` line of a data section, the key as copied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropertyLine {
+    pub name: String,
+    pub text: String,
+    /// The first number of the value, sign dropped (`+32%` → 32).
+    pub value: Option<f64>,
 }
 
 /// A numeric property such as `Armour: 612 (augmented)`.
@@ -284,6 +310,10 @@ fn parse_data(s: &ClientStrings, lines: &[String], item: &mut Item) {
             continue;
         }
         let Some((k, v)) = key_value(s, line) else {
+            // WP: kept as copied, so an unknown property line is shown, never dropped
+            if let Some((k, v)) = line.split_once(": ") {
+                item.property_lines.push(property_line(k, v, line));
+            }
             continue;
         };
         if in_requirements && matches!(k, "Level" | "Str" | "Dex" | "Int") {
@@ -314,6 +344,9 @@ fn parse_data(s: &ClientStrings, lines: &[String], item: &mut Item) {
             "Sockets" => item.sockets = Some(v.split_whitespace().count() as u32),
             "Waystone Tier" => item.waystone_tier = first_u32(v),
             _ => {
+                if let Some((copied, _)) = line.split_once(": ") {
+                    item.property_lines.push(property_line(copied, v, line));
+                }
                 let augmented = v.contains("(augmented)");
                 let values = numbers_in(&v.replace("(augmented)", ""));
                 if !values.is_empty() {
@@ -325,6 +358,16 @@ fn parse_data(s: &ClientStrings, lines: &[String], item: &mut Item) {
                 }
             }
         }
+    }
+}
+
+fn property_line(key: &str, value: &str, line: &str) -> PropertyLine {
+    PropertyLine {
+        name: key.trim().to_string(),
+        text: line.to_string(),
+        value: numbers_in(&value.replace("(augmented)", "").replace(',', ""))
+            .first()
+            .map(|n| n.abs()),
     }
 }
 
@@ -468,6 +511,17 @@ fn parse_mod_section(index: usize, lines: &[String], ctx: &Ctx, item: &mut Item)
         let raw = &lines[j];
         if is_header_line(raw) {
             header = Some(parse_header(s, raw));
+            j += 1;
+            continue;
+        }
+        // UD1: an unrevealed desecrated line is counted, never matched or listed as unmatched
+        if raw == s.unrevealed[0] {
+            item.unrevealed_prefixes += 1;
+            j += 1;
+            continue;
+        }
+        if raw == s.unrevealed[1] {
+            item.unrevealed_suffixes += 1;
             j += 1;
             continue;
         }
@@ -639,5 +693,71 @@ pub fn parse(text: &str, pack: &Pack) -> Result<Item, ParseError> {
         }
         (_, [line, ..]) => item.base_type = Some(line.to_string()),
     }
+    // WP: on a waystone or tablet, a `Key: value` line outside a data section is a property
+    // line too (shown bound or "not used"), not an unmatched modifier
+    if crate::endgame::is_map_item(&item) {
+        let mut keep = Vec::new();
+        for u in std::mem::take(&mut item.unmatched) {
+            match u.text.split_once(": ") {
+                Some((k, v)) if !k.chars().any(|c| c.is_ascii_digit()) => {
+                    item.property_lines.push(property_line(k, v, &u.text))
+                }
+                _ => keep.push(u),
+            }
+        }
+        item.unmatched = keep;
+    }
+    find_uses_remaining(&mut item, pack, lang);
     Ok(item)
+}
+
+/// The pseudo stat a tablet's remaining uses are searched with (WT4).
+pub const USES_REMAINING_ID: &str = "pseudo.pseudo_number_of_uses_remaining";
+
+/// WT4: the remaining uses, in two forms and no other: a modifier-section line that is the
+/// pseudo stat's own text with a number (with or without its trailing bracketed note), or a
+/// `Key: N` line whose key the WP1 table maps to the uses row.
+fn find_uses_remaining(item: &mut Item, pack: &Pack, lang: Language) {
+    let list = match lang {
+        Language::En => pack.stats(),
+        Language::ZhTw => pack.zh_stats(),
+    };
+    if let Some(text) = list
+        .iter()
+        .find(|e| e.id == USES_REMAINING_ID)
+        .map(|e| e.text.clone())
+    {
+        let short = strip_note(&text);
+        let hit = item.unmatched.iter().position(|u| {
+            let t = tokenize(&u.text);
+            t.values().len() == 1 && (t.template == text || t.template == short)
+        });
+        if let Some(i) = hit {
+            let u = item.unmatched.remove(i);
+            item.uses_remaining = tokenize(&u.text).values().first().map(|v| *v as u32);
+            return;
+        }
+    }
+    item.uses_remaining = item
+        .property_lines
+        .iter()
+        .find(|p| crate::endgame::target_of(lang, &p.name) == Some(crate::endgame::USES_ROW))
+        .and_then(|p| p.value)
+        .map(|v| v as u32);
+}
+
+/// A stat text without its trailing bracketed note (`… (Tablets)`, `…（碑牌）`).
+fn strip_note(text: &str) -> String {
+    let t = text.trim_end();
+    if let Some(stripped) = t.strip_suffix(')') {
+        if let Some(i) = stripped.rfind(" (") {
+            return t[..i].to_string();
+        }
+    }
+    if let Some(stripped) = t.strip_suffix('）') {
+        if let Some(i) = stripped.rfind('（') {
+            return t[..i].trim_end().to_string();
+        }
+    }
+    t.to_string()
 }

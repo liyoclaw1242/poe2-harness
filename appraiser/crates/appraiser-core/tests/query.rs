@@ -207,7 +207,8 @@ fn q3_unique_by_name_and_unidentified_by_type() {
 #[test]
 fn q4_basic_queries_for_currency_gems_waystones() {
     let pack = testpack::mini_pack();
-    for name in ["currency_stack", "gem", "waystone"] {
+    // round 5 WT1 (deliberate update): a waystone is searched by category, rarity and tier now
+    for name in ["currency_stack", "gem"] {
         let q = build_ok(&fixture(name, &pack), &QueryOptions::default());
         assert!(q.basic, "{name} is basic");
         assert!(q.body["query"].get("stats").is_none(), "{name}");

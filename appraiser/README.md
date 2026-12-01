@@ -317,6 +317,22 @@ panel, menu, settings, log and tray menu show no English interface text and noth
 switching language in the menu changes everything at once; the unit control and the background
 upload work in WebView2.
 
+## Loop round 5: waystones, tablets, unrevealed modifiers, tier levels
+
+- **Waystones and tablets** are searched by category (`map.waystone`, `map.tablet`) and rarity. A
+  waystone sends its tier (a row, on) and starts with its modifiers unticked; a tablet sends its
+  modifiers and, when the copied text states them, its remaining uses (a row, on).
+- **Waystone property lines** are matched against a small table of names (the site's own filter
+  labels, plus a few names the game is believed to use, marked "assumed" in
+  `crates/appraiser-core/src/endgame.rs`). A known line becomes a row, off until ticked; any other
+  line is listed under "Not used in the search" and never sent. `parse --check-dir DIR` prints each
+  property line of a waystone or tablet and what it was bound to, so real copies can settle the
+  assumed names. In the command line, `--map-filters map_bonus,…` ticks rows.
+- **Unrevealed desecrated modifiers** (`Desecrated Prefix` / `Desecrated Suffix`) are counted, one
+  row per kind, off until ticked (`--unrevealed` in the command line).
+- **Tier lines** name the item level each candidate tier needs.
+- `--layout-check <lang> waystone` measures a waystone with every row.
+
 ## After a game patch
 
 The tool has no automatic update; it keeps working, degraded and honest about it, with what can be

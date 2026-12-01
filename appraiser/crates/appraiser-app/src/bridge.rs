@@ -338,7 +338,16 @@ fn has_filter_row(m: &PanelModel, name: &str) -> bool {
         "ilvl" => f.ilvl.is_some(),
         "quality" => f.quality.is_some(),
         "sockets" => f.sockets.is_some(),
-        n => f.props.iter().any(|r| r.name == n),
+        "map_tier" => f.map_tier.is_some(),
+        "uses_remaining" => f.uses.is_some(),
+        n => {
+            appraiser_shell::model::filter_names().contains(&n)
+                && f.props
+                    .iter()
+                    .chain(&f.map_props)
+                    .chain(&f.unrevealed)
+                    .any(|r| r.name == n)
+        }
     }
 }
 
@@ -357,6 +366,16 @@ fn filter_key(name: &str) -> &'static str {
         "spirit" => "filter.spirit",
         "ilvl" => "filter.ilvl",
         "quality" => "filter.quality",
+        "map_tier" => "filter.map_tier",
+        "map_packsize" => "filter.map_packsize",
+        "map_magic_monsters" => "filter.map_magic_monsters",
+        "map_iir" => "filter.map_iir",
+        "map_rare_monsters" => "filter.map_rare_monsters",
+        "map_revives" => "filter.map_revives",
+        "map_bonus" => "filter.map_bonus",
+        "map_gold" => "filter.map_gold",
+        "map_experience" => "filter.map_experience",
+        "uses_remaining" => "filter.uses_remaining",
         _ => "filter.sockets",
     }
 }
@@ -380,12 +399,55 @@ fn filters_json(f: &ItemFilters, lang: &str) -> Value {
         .iter()
         .map(|r| row(r, if r.value.fract() == 0.0 { 1.0 } else { 0.01 }, 0.0, 1e9))
         .collect();
-    let ticked = f.props.iter().filter(|r| r.on).count()
-        + [&f.ilvl, &f.quality, &f.sockets]
+    let ticked = f
+        .props
+        .iter()
+        .chain(&f.map_props)
+        .chain(f.unrevealed.iter().filter(|r| !r.disabled))
+        .filter(|r| r.on)
+        .count()
+        + [&f.ilvl, &f.quality, &f.sockets, &f.map_tier, &f.uses]
             .iter()
-            .filter(|r| r.as_ref().is_some_and(|r| r.on))
+            .filter(|r| r.as_ref().is_some_and(|r| r.on && !r.disabled))
             .count()
         + usize::from(f.corrupted.is_some());
+    // WP2: a waystone property row shows the line as copied beside the filter's own name
+    let map_props: Vec<Value> = f
+        .map_props
+        .iter()
+        .map(|r| {
+            let mut v = row(r, if r.value.fract() == 0.0 { 1.0 } else { 0.01 }, 0.0, 1e6);
+            v["copied"] = json!(r.copied);
+            v
+        })
+        .collect();
+    // UD2/UD3: "1 unrevealed desecrated prefix", disabled with the DR3 wording
+    let unrevealed: Vec<Value> = f
+        .unrevealed
+        .iter()
+        .map(|r| {
+            let mut v = row(r, 1.0, 1.0, 6.0);
+            let n = r.value as u32;
+            let key = match (r.name.as_str(), n) {
+                ("unrevealed_prefix", 1) => "filter.unrevealed_prefix_one",
+                ("unrevealed_prefix", _) => "filter.unrevealed_prefix_many",
+                (_, 1) => "filter.unrevealed_suffix_one",
+                _ => "filter.unrevealed_suffix_many",
+            };
+            v["label"] = json!(t(lang, &Msg::new(key).p("count", n)));
+            if r.disabled {
+                v["disabled"] = json!(i18n::key(lang, "filter.not_on_realm"));
+            }
+            v
+        })
+        .collect();
+    let uses = f.uses.as_ref().map(|r| {
+        let mut v = row(r, 1.0, 0.0, 100.0);
+        if r.disabled {
+            v["disabled"] = json!(i18n::key(lang, "filter.not_on_realm"));
+        }
+        v
+    });
     let summary = if ticked == 0 {
         i18n::key(lang, "filters.summary_none")
     } else {
@@ -427,6 +489,15 @@ fn filters_json(f: &ItemFilters, lang: &str) -> Value {
         "ilvl": ilvl,
         "quality": f.quality.as_ref().map(|r| row(r, 1.0, 0.0, 100.0)),
         "sockets": sockets,
+        "map_tier": f.map_tier.as_ref().map(|r| row(r, 1.0, 1.0, 16.0)),
+        "map_props": map_props,
+        "uses": uses,
+        "unrevealed": unrevealed,
+        // WP3: lines the table does not know, shown as copied and never searched
+        "unbound": (!f.unbound.is_empty()).then(|| json!({
+            "heading": i18n::key(lang, "wp.unbound"),
+            "lines": f.unbound,
+        })),
         "corrupted": {
             "label": i18n::key(lang, "filter.corrupted"),
             "value": value,
@@ -634,7 +705,9 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
     if let Some(g) = so.gem_level {
         lines.push(t(lang, &Msg::new("search.gem_level").p("level", fmt(g))));
     }
-    if let Some((a, b)) = so.map_tier {
+    // round 5: with the tier row present, the row states the tier; the line would repeat it
+    let tier_row = so.filters.as_ref().is_some_and(|f| f.map_tier.is_some());
+    if let Some((a, b)) = so.map_tier.filter(|_| !tier_row) {
         let range = match (a, b) {
             (Some(a), Some(b)) if a == b => fmt(a),
             (a, b) => format!(
@@ -1015,6 +1088,19 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             if !app.panel().is_some_and(|m| has_filter_row(m, name)) =>
         {
             return Err(format!("no item filter {name} for this item"));
+        }
+        // UD3: a disabled row takes nothing
+        UiAction::SetFilter { name, .. } | UiAction::SetFilterBound { name, .. }
+            if app.panel().is_some_and(|m| {
+                m.search_options.filters.as_ref().is_some_and(|f| {
+                    f.unrevealed
+                        .iter()
+                        .chain(&f.uses)
+                        .any(|r| &r.name == name && r.disabled)
+                })
+            }) =>
+        {
+            return Err(format!("{name} is not searchable on this realm"));
         }
         UiAction::SetFilterBound { name, min } if !appraiser_shell::model::bound_ok(name, *min) => {
             return Err(format!("{name}: minimum out of range"));

@@ -40,8 +40,8 @@ fn get_strings(state: tauri::State<'_, Shared>) -> serde_json::Value {
 }
 
 /// Runs the check for one language and exits with 0 when the page fits.
-pub fn run(lang: &str, context: tauri::Context<tauri::Wry>) -> ! {
-    let state = match appraiser_app::layout_fixture_state(lang) {
+pub fn run(lang: &str, variant: Option<&str>, context: tauri::Context<tauri::Wry>) -> ! {
+    let state = match appraiser_app::layout_fixture_state(lang, variant) {
         Ok(s) => Arc::new(Mutex::new(s)),
         Err(e) => {
             eprintln!("layout check: {e}");

@@ -1,0 +1,40 @@
+{
+  "base_type": "換界石（階級 15）",
+  "item_class": "Waystones",
+  "item_class_text": "換界石",
+  "item_level": 79,
+  "language": "zh-TW",
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "怪物造成等同於傷害25%的額外火焰傷害"
+      ],
+      "stat": {
+        "id": "explicit.stat_92381065",
+        "value": 25
+      },
+      "template": "怪物造成等同於傷害#%的額外火焰傷害",
+      "values": [
+        25
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "增加22%地圖內找到的換界石數量"
+      ],
+      "stat": {
+        "id": "explicit.stat_2777224821",
+        "value": 22
+      },
+      "template": "增加#%地圖內找到的換界石數量",
+      "values": [
+        22
+      ]
+    }
+  ],
+  "name": "沉沒之境",
+  "rarity": "Rare",
+  "waystone_tier": 15
+}

@@ -1,0 +1,47 @@
+{
+  "query": {
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "category": {
+            "option": "map.tablet"
+          },
+          "rarity": {
+            "option": "nonunique"
+          }
+        }
+      }
+    },
+    "stats": [
+      {
+        "filters": [
+          {
+            "id": "explicit.stat_3350944114",
+            "value": {
+              "min": 23
+            }
+          },
+          {
+            "id": "explicit.stat_2777224821",
+            "value": {
+              "min": 11
+            }
+          },
+          {
+            "id": "pseudo.pseudo_number_of_uses_remaining",
+            "value": {
+              "min": 5
+            }
+          }
+        ],
+        "type": "and"
+      }
+    ],
+    "status": {
+      "option": "securable"
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

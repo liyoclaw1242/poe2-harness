@@ -23,7 +23,8 @@ Files consulted:
 
 The Traditional Chinese client strings the parser reads (the `Item Class:` and `Rarity:` keys, the
 rarity words, the corrupted/unidentified/mirrored flags, the note key, the requirement words, the
-property keys, the advanced-copy header words and tier labels; 49 strings) were taken from
+property keys, the advanced-copy header words and tier labels, and (round 5) the two lines of an
+unrevealed desecrated prefix and suffix, `VEILED_PREFIX` and `VEILED_SUFFIX`; 51 strings) were taken from
 Exiled Exchange 2's `renderer/public/data/cmn-Hant/client_strings.js` (MIT, (c) Kvan7 and
 contributors, commit cca30662bf31eaf38bd711e2ec1a6b899a06c40e) and written into our own table with
 our own keys (`crates/appraiser-core/src/lang.rs`). Nothing else was taken from it. The

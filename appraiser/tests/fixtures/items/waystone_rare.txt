@@ -1,0 +1,21 @@
+Item Class: Waystones
+Rarity: Rare
+Sunken Reach
+Waystone (Tier 15)
+--------
+Waystone Tier: 15
+Monster Pack Size: +25% (augmented)
+Item Rarity: +40% (augmented)
+Revives Available: 3
+Waystone Drop Chance: +120% (augmented)
+Monster Effectiveness: +30% (augmented)
+Monster Rarity: +20% (augmented)
+Rare Monsters: +20% (augmented)
+Waystone Gold: +15% (augmented)
+Waystone Experience: +10% (augmented)
+Item Quantity: +32% (augmented)
+--------
+Item Level: 79
+--------
+Monsters deal 25% of Damage as Extra Fire
+22% increased Quantity of Waystones found in Map

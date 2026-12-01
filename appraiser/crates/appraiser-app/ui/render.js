@@ -69,13 +69,19 @@ function choice(c, action, key) {
 
 /** PF1, IL1, CQ2, CQ3: one item-filter row: tick, name, the item's value, and the minimum. */
 function filterRow(r) {
-  const kids = [
-    el("input", "check", [], { type: "checkbox", checked: !!r.on, action: { action: "set_filter", name: r.name, on: !r.on } }),
-    el("span", "text", [t(r.label)]),
-    el("span", "fvalue", [t(r.value)]),
-    el("input", "bound fmin", [], { type: "number", value: r.min, step: r.step, min: r.lo, max: r.hi, title: S("label.min"), filterBound: r.name }),
-  ];
+  // UD3: a disabled row has no control that could send anything, and says why
+  const kids = r.disabled
+    ? [el("input", "check", [], { type: "checkbox", checked: false, disabled: true }), el("span", "text", [t(r.label)]), el("span", "fvalue", [t(r.value)])]
+    : [
+        el("input", "check", [], { type: "checkbox", checked: !!r.on, action: { action: "set_filter", name: r.name, on: !r.on } }),
+        el("span", "text", [t(r.label)]),
+        el("span", "fvalue", [t(r.value)]),
+        el("input", "bound fmin", [], { type: "number", value: r.min, step: r.step, min: r.lo, max: r.hi, title: S("label.min"), filterBound: r.name }),
+      ];
   const row = [el("div", "line1", kids)];
+  // WP2: the property line as copied, under the filter's own name
+  for (const c of r.copied || []) row.push(el("p", "fcopied", [t(c)]));
+  if (r.disabled) row.push(el("p", "hint", [t(r.disabled)]));
   if (r.explain) row.push(el("p", "fexplain", [t(r.explain)]));
   if (r.hint) row.push(el("p", "hint", [t(r.hint)]));
   return el("div", "frow", row, { filter: r.name });
@@ -136,7 +142,11 @@ function itemFilters(f) {
   const rows = [el("p", "fheading", [t(f.heading)])];
   for (const r of f.props || []) rows.push(filterRow(r));
   for (const r of [f.ilvl, f.quality, f.sockets]) if (r) rows.push(filterRow(r));
+  // WT3, WP2, WT4, UD2: the round-5 rows
+  for (const r of [f.map_tier, ...(f.map_props || []), f.uses, ...(f.unrevealed || [])]) if (r) rows.push(filterRow(r));
   if (f.corrupted) rows.push(choice(f.corrupted, "set_corrupted", "value"));
+  // WP3: shown as copied, never a control
+  if (f.unbound) rows.push(el("div", "unbound", [el("p", "fheading", [t(f.unbound.heading)]), ...f.unbound.lines.map((l) => el("p", "fcopied", [t(l)]))]));
   return el("details", "item-filters", [el("summary", "fsummary", [t(f.summary)]), ...rows], { open: !!f.open });
 }
 

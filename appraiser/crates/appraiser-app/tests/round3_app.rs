@@ -201,7 +201,8 @@ fn v1_v3_unticked_and_inapplicable_filters_are_absent_from_the_request() {
         for (g, n) in leaves {
             assert_eq!(leaf(&body, g, n), Value::Null, "{f}: {g}.{n} after untick");
         }
-        if ["unique_amulet", "gem", "currency_stack", "waystone"].contains(&f) {
+        // round 5 WT3 (deliberate update): a waystone shows its filters (the tier row)
+        if ["unique_amulet", "gem", "currency_stack"].contains(&f) {
             assert!(
                 bridge::get_view(&a)["search"]["filters"].is_null(),
                 "{f}: not shown"

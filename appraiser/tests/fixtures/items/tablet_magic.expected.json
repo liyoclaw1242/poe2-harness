@@ -1,0 +1,22 @@
+{
+  "item_class": "Tablets",
+  "item_level": 70,
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "Delirium Fog in Area dissipates 20% faster"
+      ],
+      "stat": {
+        "id": "explicit.stat_3350944114",
+        "value": 20
+      },
+      "template": "Delirium Fog in Area dissipates #% faster",
+      "values": [
+        20
+      ]
+    }
+  ],
+  "rarity": "Magic",
+  "uses_remaining": 8
+}

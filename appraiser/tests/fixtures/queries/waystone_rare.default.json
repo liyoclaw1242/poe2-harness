@@ -1,0 +1,30 @@
+{
+  "query": {
+    "filters": {
+      "map_filters": {
+        "filters": {
+          "map_tier": {
+            "max": 15,
+            "min": 15
+          }
+        }
+      },
+      "type_filters": {
+        "filters": {
+          "category": {
+            "option": "map.waystone"
+          },
+          "rarity": {
+            "option": "nonunique"
+          }
+        }
+      }
+    },
+    "status": {
+      "option": "securable"
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

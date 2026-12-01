@@ -52,10 +52,8 @@ const STATS: &[(&str, &str)] = &[
     ("explicit.stat_3917489142", "#% increased Rarity of Items found"),
     ("explicit.stat_889691035", "#% increased Attack Speed per 10 Dexterity"),
     ("explicit.stat_720908147", "#% increased Attack Speed per 20 Dexterity"),
-    ("explicit.stat_680068163", "#% increased Stun Threshold"),
     ("implicit.stat_4220027924", "#% to Cold Resistance"),
     ("implicit.stat_3917489142", "#% increased Rarity of Items found"),
-    ("implicit.stat_680068163", "#% increased Stun Threshold"),
     ("implicit.stat_809229260", "# to Armour"),
     ("fractured.stat_691932474", "# to Accuracy Rating (Local)"),
     ("fractured.stat_803737631", "# to Accuracy Rating"),
@@ -72,7 +70,18 @@ const STATS: &[(&str, &str)] = &[
     ("pseudo.pseudo_total_strength", "+# total to Strength"),
     ("pseudo.pseudo_total_dexterity", "+# total to Dexterity"),
     ("pseudo.pseudo_total_intelligence", "+# total to Intelligence"),
+    // round 5: unrevealed modifiers, tablet uses, waystone and tablet modifiers
+    ("pseudo.pseudo_number_of_unrevealed_prefix_mods", "# Unrevealed Prefix Modifiers"),
+    ("pseudo.pseudo_number_of_unrevealed_suffix_mods", "# Unrevealed Suffix Modifiers"),
+    ("pseudo.pseudo_number_of_uses_remaining", "# uses remaining (Tablets)"),
+    ("explicit.stat_3350944114", "Delirium Fog in Area dissipates #% faster"),
 ];
+
+/// Second texts the stat list gives for an id (WT2: "… in Area" and "… in Map").
+const ALT_TEXTS: &[(&str, &str)] = &[(
+    "explicit.stat_3350944114",
+    "Delirium Fog in Map dissipates #% faster",
+)];
 
 pub fn stats() -> Vec<StatEntry> {
     STATS
@@ -87,7 +96,11 @@ pub fn stats() -> Vec<StatEntry> {
                 } else {
                     group.into()
                 },
-                alt_texts: Vec::new(),
+                alt_texts: ALT_TEXTS
+                    .iter()
+                    .filter(|(i, _)| i == id)
+                    .map(|(_, t)| t.to_string())
+                    .collect(),
             }
         })
         .collect()
@@ -334,6 +347,24 @@ const ZH_STATS: &[(&str, &str)] = &[
     ("explicit.stat_644456512", "減少#%藥劑充能使用"),
     ("explicit.stat_1379411836", "#點全部能力值"),
     ("explicit.stat_2897413282", "#點全部能力值"),
+    (
+        "pseudo.pseudo_number_of_unrevealed_prefix_mods",
+        "#未揭露前綴",
+    ),
+    (
+        "pseudo.pseudo_number_of_unrevealed_suffix_mods",
+        "#未揭露後綴",
+    ),
+    (
+        "pseudo.pseudo_number_of_uses_remaining",
+        "# 次剩餘使用次數（碑牌）",
+    ),
+    ("explicit.stat_2777224821", "增加#%地圖內找到的換界石數量"),
+    (
+        "explicit.stat_92381065",
+        "怪物造成等同於傷害#%的額外火焰傷害",
+    ),
+    ("explicit.stat_3350944114", "增加#%地圖內的譫妄迷霧消散速度"),
 ];
 
 pub fn zh_stats() -> Vec<StatEntry> {

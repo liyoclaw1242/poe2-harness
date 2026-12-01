@@ -1,0 +1,31 @@
+{
+  "item_class": "Waystones",
+  "item_level": 75,
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "18% increased Quantity of Waystones found in Map"
+      ],
+      "stat": {
+        "id": "explicit.stat_2777224821",
+        "value": 18
+      },
+      "template": "#% increased Quantity of Waystones found in Map",
+      "values": [
+        18
+      ]
+    }
+  ],
+  "properties": [
+    {
+      "augmented": true,
+      "name": "Item Quantity",
+      "values": [
+        8
+      ]
+    }
+  ],
+  "rarity": "Magic",
+  "waystone_tier": 12
+}

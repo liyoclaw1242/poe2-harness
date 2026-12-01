@@ -4,6 +4,7 @@
 //! This crate does no I/O: no files, no clock, no network. Everything it needs is passed in.
 
 pub mod detail;
+pub mod endgame;
 pub mod exchange;
 pub mod identify;
 pub mod item;

@@ -1,0 +1,15 @@
+Item Class: Gloves
+Rarity: Rare
+Veiled Grasp
+Sectioned Bracers
+--------
+Evasion Rating: 120
+--------
+Requires: Level 60, 80 Dex
+--------
+Item Level: 78
+--------
++60 to maximum Life
++30% to Cold Resistance
+Desecrated Prefix
+Desecrated Suffix

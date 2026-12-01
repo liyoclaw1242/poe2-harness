@@ -1,0 +1,24 @@
+{
+  "item_class": "Tablets",
+  "item_class_text": "碑牌",
+  "item_level": 70,
+  "language": "zh-TW",
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "增加15%地圖內的譫妄迷霧消散速度"
+      ],
+      "stat": {
+        "id": "explicit.stat_3350944114",
+        "value": 15
+      },
+      "template": "增加#%地圖內的譫妄迷霧消散速度",
+      "values": [
+        15
+      ]
+    }
+  ],
+  "rarity": "Magic",
+  "uses_remaining": 8
+}

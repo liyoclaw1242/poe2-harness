@@ -282,7 +282,10 @@ fn z2_1_zh_tables_within_limits_and_cited() {
         + s.req_words.len()
         + s.data_keys.len()
         + s.header_words.len()
-        + s.tier_labels.len();
+        + s.tier_labels.len()
+        + s.unrevealed.len();
+    // round 5 UD1: the two unrevealed-modifier lines bring the total to 51 of at most 60
+    assert_eq!(count, 51, "client strings from Exiled Exchange 2");
     assert!(count <= 60, "{count} client strings from Exiled Exchange 2");
     assert!(ZH_CLASSES.len() <= 45);
     let n = read("NOTICE.md");

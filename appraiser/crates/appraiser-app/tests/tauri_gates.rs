@@ -142,6 +142,8 @@ mod r3_views;
 mod r4_views;
 #[path = "r5/mod.rs"]
 mod r5_views;
+#[path = "r6/mod.rs"]
+mod r6_views;
 
 /// Every fixture view the JavaScript tests read (F1: plus every flow in both languages).
 fn export_views(dir: &Path) -> usize {
@@ -149,7 +151,8 @@ fn export_views(dir: &Path) -> usize {
         + r2_views::export(dir)
         + r3_views::export(dir)
         + r4_views::export(dir)
-        + r5_views::export(dir);
+        + r5_views::export(dir)
+        + r6_views::export(dir);
     let mut write = |name: &str, v: Value| {
         std::fs::write(dir.join(format!("{name}.json")), v.to_string()).unwrap();
         n += 1;

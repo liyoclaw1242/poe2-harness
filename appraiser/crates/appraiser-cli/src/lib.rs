@@ -157,6 +157,15 @@ struct QueryArgs {
     /// English name only)
     #[arg(long, value_name = "NAME")]
     unique: Option<String>,
+    /// UD5: add the unrevealed desecrated prefix and suffix counts as filters
+    #[arg(long)]
+    unrevealed: bool,
+    /// WT4: do not send a tablet's remaining uses (sent by default when the item states them)
+    #[arg(long)]
+    no_uses: bool,
+    /// WP2: waystone property filters to tick, a comma list of map_packsize, map_magic_monsters, map_iir, map_rare_monsters, map_revives, map_bonus, map_gold, map_experience (each needs a copied line bound to it)
+    #[arg(long, value_name = "LIST")]
+    map_filters: Option<String>,
     /// Rarity to search: as-copied (Magic → magic, Normal → normal, Rare → nonunique), normal, magic, rare or nonunique
     #[arg(long, value_name = "R", default_value = "as-copied")]
     rarity: String,
@@ -638,6 +647,19 @@ fn check_dir(dir: &Path, pack: &Pack, io: &mut Io) -> i32 {
                     "{name}: matched {matched}, unmatched {}",
                     item.unmatched.len()
                 );
+                // WP4: each property line of a waystone or tablet, and what it was bound to
+                for b in appraiser_core::endgame::bind(&item) {
+                    match b.target {
+                        Some(t) => say!(io.out, "  property: {}  bound to {t}", b.text),
+                        None => say!(io.out, "  property: {}  not bound", b.text),
+                    }
+                }
+                if appraiser_core::endgame::is_tablet(&item) {
+                    match item.uses_remaining {
+                        Some(u) => say!(io.out, "  uses remaining: {u}"),
+                        None => say!(io.out, "  uses remaining: not found"),
+                    }
+                }
                 for t in infer_tiers(&item, pack) {
                     if let Some(s) = t.stated {
                         stated += 1;
@@ -738,6 +760,8 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
         zh_resolved: false,
         english_type: None,
         unique_by_mods: false,
+        uses_remaining: !q.no_uses,
+        ..QueryOptions::default()
     })
 }
 
@@ -869,6 +893,47 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
         }
         ZhResolution::Untouched => {}
     }
+    // UD5: the unrevealed counts, as the panel's ticked rows would send them
+    if q.unrevealed {
+        for (kind, n) in [
+            ("prefix", item.unrevealed_prefixes),
+            ("suffix", item.unrevealed_suffixes),
+        ] {
+            if n > 0 {
+                opts.unrevealed.push((kind.to_string(), f64::from(n)));
+            }
+        }
+    }
+    // WP2: named map filters, each from a copied line the table binds to it
+    if let Some(list) = &q.map_filters {
+        let bound = appraiser_core::endgame::bind(&item);
+        for name in list.split(',').map(str::trim) {
+            if !appraiser_core::endgame::MAP_FILTERS.contains(&name) {
+                say!(
+                    io.err,
+                    "error: invalid --map-filters name '{name}'; use one of: {}",
+                    appraiser_core::endgame::MAP_FILTERS.join(", ")
+                );
+                return Err(exit::USAGE);
+            }
+            match bound
+                .iter()
+                .find(|b| b.target == Some(name))
+                .and_then(|b| b.value)
+            {
+                Some(v) => {
+                    let min = appraiser_core::query::filter_bounds(v, opts.tolerance_pct)
+                        .min
+                        .map_or(v, |m| m.0);
+                    opts.map_filters.push((name.to_string(), min));
+                }
+                None => say!(
+                    io.err,
+                    "note: no copied property line is bound to {name}; it is not sent"
+                ),
+            }
+        }
+    }
     let built = build_query(&item, &opts).map_err(|e| {
         say!(io.err, "error: {e}");
         exit::USAGE
@@ -906,6 +971,9 @@ fn clone_query_args(q: &QueryArgs) -> QueryArgs {
         rarity: q.rarity.clone(),
         price_currency: q.price_currency.clone(),
         unique: q.unique.clone(),
+        unrevealed: q.unrevealed,
+        no_uses: q.no_uses,
+        map_filters: q.map_filters.clone(),
         mechanism: q.mechanism.clone(),
         json: q.json,
         data_dir: q.data_dir.clone(),
@@ -1136,8 +1204,36 @@ fn print_filters(p: &Prepared, exchange: Option<&ExchangeParts>, io: &mut Io) {
         None => print_search_options(&p.built.body, io),
     }
     say!(io.out, "Filters:");
-    if p.built.filters.is_empty() && p.built.pseudo.is_empty() && p.built.count_groups.is_empty() {
+    // UD5, WT4: the unrevealed and uses-remaining pseudo stats; WP2: map filters (the tier is
+    // printed with the search options)
+    let extra: Vec<(String, f64)> = p.built.body["query"]["stats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|g| g["filters"].as_array().cloned().unwrap_or_default())
+        .filter_map(|f| {
+            let id = f["id"].as_str()?;
+            (id.starts_with("pseudo.pseudo_number_of_"))
+                .then(|| (id.to_string(), f["value"]["min"].as_f64().unwrap_or(0.0)))
+        })
+        .chain(
+            p.built.body["query"]["filters"]["map_filters"]["filters"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| k.as_str() != "map_tier")
+                .map(|(k, v)| (k.clone(), v["min"].as_f64().unwrap_or(0.0))),
+        )
+        .collect();
+    if p.built.filters.is_empty()
+        && p.built.pseudo.is_empty()
+        && p.built.count_groups.is_empty()
+        && extra.is_empty()
+    {
         say!(io.out, "  (none)");
+    }
+    for (id, min) in &extra {
+        say!(io.out, "  [filter] {id}  min {}", fmt_num(*min));
     }
     let range = |min: Option<Num>, max: Option<Num>| {
         let mut r = String::new();
@@ -1198,6 +1294,18 @@ fn print_filters(p: &Prepared, exchange: Option<&ExchangeParts>, io: &mut Io) {
             }
         }
     }
+    // WP3: property lines the table does not know: shown, never searched
+    let unbound: Vec<String> = appraiser_core::endgame::bind(&p.item)
+        .into_iter()
+        .filter(|b| b.target.is_none())
+        .map(|b| b.text)
+        .collect();
+    if !unbound.is_empty() {
+        say!(io.out, "Not used in the search:");
+        for l in unbound {
+            say!(io.out, "  {l}");
+        }
+    }
     print_unmatched(&p.item, io);
 }
 
@@ -1234,7 +1342,7 @@ fn print_tiers(tiers: &[TierInference], item: &Item, io: &mut Io) {
                 .collect();
             say!(
                 io.out,
-                "  [{}] {line}: {} {} \"{}\" level {}, tier {} of {}, range {}{base_note}",
+                "  [{}] {line}: {} {} \"{}\" needs item level {}, tier {} of {}, range {}{base_note}",
                 t.index,
                 c.key,
                 c.affix_type,

@@ -53,12 +53,15 @@ pub const CATEGORY_TABLE: &[(&str, &str)] = &[
     ("Life Flasks", "flask.life"),
     ("Mana Flasks", "flask.mana"),
     ("Charms", "flask.charm"),
+    // WT1: waystones and tablets are searched by category, rarity and their filters
+    ("Waystones", "map.waystone"),
+    ("Tablets", "map.tablet"),
+    ("Tablet", "map.tablet"),
 ];
 
 /// UC1: classes that are not equipment and keep their base-type search.
 pub const BASIC_CLASSES: &[&str] = &[
     "Stackable Currency",
-    "Waystones",
     "Skill Gems",
     "Support Gems",
     "Uncut Skill Gems",
@@ -150,6 +153,27 @@ pub struct QueryOptions {
     /// B12b U5: a unique not recognised: searched by `rarity: unique`, its class's category and
     /// its matched modifiers (no name, no base).
     pub unique_by_mods: bool,
+    /// WT3: a waystone's tier filter (on by default).
+    pub map_tier: bool,
+    /// WT3: a minimum typed for the tier row (the maximum stays the copied tier).
+    pub map_tier_min: Option<u32>,
+    /// WP2: ticked waystone property rows: (map filter id, minimum).
+    pub map_filters: Vec<(String, f64)>,
+    /// WT4: a tablet's uses-remaining row (on by default when the item states its uses).
+    pub uses_remaining: bool,
+    /// WT4: a minimum typed for the uses row.
+    pub uses_min: Option<f64>,
+    /// UD2/UD5: ticked unrevealed rows: (`prefix` or `suffix`, minimum count).
+    pub unrevealed: Vec<(String, f64)>,
+}
+
+/// UD2: the site's pseudo stat for unrevealed desecrated modifiers of a kind.
+pub fn unrevealed_id(kind: &str) -> Option<&'static str> {
+    match kind {
+        "prefix" => Some("pseudo.pseudo_number_of_unrevealed_prefix_mods"),
+        "suffix" => Some("pseudo.pseudo_number_of_unrevealed_suffix_mods"),
+        _ => None,
+    }
 }
 
 impl Default for QueryOptions {
@@ -177,6 +201,12 @@ impl Default for QueryOptions {
             zh_resolved: false,
             english_type: None,
             unique_by_mods: false,
+            map_tier: true,
+            map_tier_min: None,
+            map_filters: Vec::new(),
+            uses_remaining: true,
+            uses_min: None,
+            unrevealed: Vec::new(),
         }
     }
 }
@@ -655,6 +685,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     } else {
         None
     };
+    let map_item = crate::endgame::is_map_item(item);
     let normal = rarity == "Normal" && (category.is_some() || english_unknown);
     let equipment = normal
         || (matches!(rarity, "Rare" | "Magic")
@@ -740,7 +771,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             other => other,
         };
         type_filters.insert("rarity".into(), json!({ "option": option }));
-        if normal && opts.normal_ilvl {
+        if normal && opts.normal_ilvl && !map_item {
             if let Some(l) = item.item_level {
                 // IL2: above the base's cap an item level buys nothing
                 let min = opts.ilvl_cap.map_or(l, |c| l.min(c));
@@ -841,7 +872,11 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             let is_absorbed = absorbed.iter().any(|(a, _)| *a == index);
             let selected = match &opts.mods {
                 ModSelection::Default => {
-                    (!unique || opts.unique_by_mods) && default_selected(m.kind) && !is_absorbed
+                    // WT3: a waystone is first of all its tier; its modifiers start unticked
+                    (!unique || opts.unique_by_mods)
+                        && default_selected(m.kind)
+                        && !is_absorbed
+                        && !crate::endgame::is_waystone(item)
                 }
                 ModSelection::All => true,
                 ModSelection::None => false,
@@ -961,6 +996,21 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             },
         )
     }));
+    // UD2: ticked unrevealed rows; WT4: a tablet's remaining uses (pseudo stats, `and` group)
+    if equipment && !unique {
+        for (kind, min) in &opts.unrevealed {
+            if let Some(id) = unrevealed_id(kind).filter(|id| realm_ok(id)) {
+                and.push(json!({ "id": id, "value": { "min": Num(*min) } }));
+            }
+        }
+        if crate::endgame::is_tablet(item) && opts.uses_remaining {
+            let id = crate::item::USES_REMAINING_ID;
+            if let Some(u) = item.uses_remaining.filter(|_| realm_ok(id)) {
+                let min = opts.uses_min.unwrap_or(f64::from(u));
+                and.push(json!({ "id": id, "value": { "min": Num(min) } }));
+            }
+        }
+    }
     if !and.is_empty() {
         groups.push(json!({ "type": "and", "filters": and }));
     }
@@ -982,6 +1032,19 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     }
     if !groups.is_empty() {
         query.insert("stats".into(), Value::Array(groups));
+    }
+
+    // WT3: the waystone tier row; WP2: ticked property rows (map filters)
+    if equipment && map_item {
+        if let Some(t) = item.waystone_tier.filter(|_| opts.map_tier) {
+            let min = opts.map_tier_min.unwrap_or(t).min(t);
+            map_filters.insert("map_tier".into(), json!({ "min": min, "max": t }));
+        }
+        for (id, min) in &opts.map_filters {
+            if crate::endgame::MAP_FILTERS.contains(&id.as_str()) {
+                map_filters.insert(id.clone(), json!({ "min": Num(*min) }));
+            }
+        }
     }
 
     // property and item filters (PF)

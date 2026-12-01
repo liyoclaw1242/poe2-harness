@@ -1,0 +1,9 @@
+Item Class: Tablets
+Rarity: Magic
+Breach Tablet of the Swarm
+--------
+Item Level: 70
+--------
+Delirium Fog in Area dissipates 20% faster
+--------
+8 uses remaining

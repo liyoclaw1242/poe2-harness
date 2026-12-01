@@ -1,0 +1,38 @@
+{
+  "base_type": "Delirium Tablet",
+  "item_class": "Tablets",
+  "item_level": 81,
+  "modifiers": [
+    {
+      "kind": "explicit",
+      "lines": [
+        "Delirium Fog in Map dissipates 25% faster"
+      ],
+      "stat": {
+        "id": "explicit.stat_3350944114",
+        "value": 25
+      },
+      "template": "Delirium Fog in Map dissipates #% faster",
+      "values": [
+        25
+      ]
+    },
+    {
+      "kind": "explicit",
+      "lines": [
+        "12% increased Quantity of Waystones found in Map"
+      ],
+      "stat": {
+        "id": "explicit.stat_2777224821",
+        "value": 12
+      },
+      "template": "#% increased Quantity of Waystones found in Map",
+      "values": [
+        12
+      ]
+    }
+  ],
+  "name": "Grim Ledger",
+  "rarity": "Rare",
+  "uses_remaining": 5
+}

@@ -1,0 +1,11 @@
+Item Class: Waystones
+Rarity: Magic
+Waystone (Tier 12) of Plunder
+--------
+Waystone Tier: 12
+Waystone Drop Chance: +10% (augmented)
+Item Quantity: +8% (augmented)
+--------
+Item Level: 75
+--------
+18% increased Quantity of Waystones found in Map

@@ -3058,3 +3058,133 @@ being offered instead. Known cost: a unique with several variants has all their 
 one variant may fall under 0.8 covered and be offered rather than identified. That is the fail-soft side and is
 accepted. U2, U3 and U7 are edited in place above; U4 to U6 and U8, U9 are unchanged.
 
+
+---
+
+## (q) Improvement loop, round 5 gates: waystones, tablets, unrevealed modifiers, tier levels (registered 2026-12-02, before implementation; base 381b9ca)
+
+Source as before: `docs/research/2026-12-01-appraiser-user-needs.md`.
+
+**Scope, and why both.** Backlog ranks 12 and 14 together. Rank 14 is small and well grounded: unrevealed
+desecrated lines have a fixed text that PoB's parser also reads, the trade site has pseudo stats for them, and
+the required level of a tier is already in the pack. Rank 12 (20 issues) is the larger half, and it is taken
+here only as far as the official data supports it: category, rarity, tier, modifiers and uses remaining are all
+ids the site publishes; the waystone's own property lines are the one part that depends on what the game writes
+in the copied text, which nobody here has seen, so that part is table-driven and fails soft (WP below). Neither
+half depends on Chinese base or gem names, which stay an open owner decision.
+
+**Standing network rule (after the phase 4.3 incident).**
+- NET1. No test needs the network. Every cargo-driven run has `APPRAISER_NO_NETWORK=1` forced by
+  `appraiser/.cargo/config.toml`; a test asserts that file's content, and another that the real transport
+  refuses a non-loopback request under that variable before a socket opens. The hand-off states in one line that
+  no test needed the network and that the mocks saw every request the tests made.
+- NET2. An authorised live run starts the built binary directly (`./target/debug/appraiser …` or
+  `./target/release/appraiser …`), never `cargo run` and never a test. The hand-off gives the exact command
+  lines and the request count from the log.
+- NET3. A new test that builds a real transport must point it at loopback; the round-4 flows that reached
+  poe.ninja are the example the reviewer checks against.
+
+**Rules of the round.** No new dependency, plugin, Windows API or command (eleven). No setting, so no help line.
+i18n in both tables. Standing discipline: T1 red table against 381b9ca plus real stubs; "shown" through the tree
+rendered by `render.js`, both languages; the visible-request walk over every new leaf; no raw id in the rendered
+tree; production-path tests with the body read on the mock; no free text in new tags; Chinese terms from the
+cached TW data with the entry named. Both CI jobs green after the push.
+
+### UD — unrevealed desecrated modifiers (backlog 14; N15: EE2#608 with 14 comments, EE2#626, EE2#633, EE2#963, EE2#1060 "filter applied but not shown")
+
+- UD1. The lines `Desecrated Prefix` and `Desecrated Suffix` in a modifier section are recognised as unrevealed
+  modifiers: counted per kind, never listed as unmatched, never matched as a stat. The Traditional Chinese forms
+  are two more client strings under the phase-2 exception (51 of at most 60), from the same source and cited the
+  same way. Fixtures: an English and a zh rare with one unrevealed prefix and one unrevealed suffix.
+- UD2. The panel shows a row for each kind present, "1 unrevealed desecrated prefix", with a checkbox that is
+  **off** by default. Ticked, it sends the site's pseudo stat for that kind with `min` equal to the count
+  (`…unrevealed_prefix_mods`, `…unrevealed_suffix_mods`), in the `and` group. The row and the request leaf appear
+  and disappear together (the walk proves it); EE2#1060 is exactly a filter sent without a row.
+- UD3. If the realm's stat list lacks the pseudo id, the row is shown disabled with the DR3 wording and nothing
+  is sent.
+- UD4. An item with unrevealed lines keeps its tier inference for the revealed lines; the unrevealed ones have no
+  tier line.
+- UD5. CLI: `--unrevealed` adds the same filters; the filter list prints them.
+
+### TL — the item level a tier needs (backlog 14; N9: EE2#1063, EE2#630, EE2#385, SK#943, XT#91)
+
+- TL1. Each tier line names the required item level of that tier when a candidate is known: "T3 / 8 (31–35),
+  needs item level 60". With several candidates the levels are listed in the same order as the candidates. No
+  level is shown for an unknown tier.
+- TL2. When the copied item's level is below a candidate's required level, that candidate is already excluded
+  (TI3); a test pins that the line never claims a level above the item's own.
+- TL3. CLI: the tier section prints the same.
+
+### WT — waystones and tablets as searchable items (backlog 12; N14: EE2#1070, EE2#1068, EE2#1067, EE2#1011, EE2#941, EE2#936, SK#1276, SK#1125 and twelve more)
+
+- WT1. Categories: Waystones → `map.waystone`, Tablets → `map.tablet` (both in the site's category list of
+  section (e)). Rarity by RR1 (Normal, Magic, Rare → `nonunique`), with the per-check control.
+- WT2. Their modifiers match through the stat list like any item's, including the texts the list gives in two
+  forms ("… in Area" and "… in Map", merged in D2). Fixtures: a magic and a rare waystone, a magic and a rare
+  tablet, in English, and a zh twin of one of each; the expected files name the stat ids.
+- WT3. Defaults, by what the evidence says each is priced on:
+  - Waystone: the tier filter on (`map_tier`, min and max the tier, a visible row with a checkbox, replacing the
+    fixed filter of PF3), modifiers shown and **unticked**, because a waystone is first of all its tier.
+  - Tablet: modifiers ticked by the usual rule (explicit, matched), since a tablet is its modifiers.
+- WT4. Tablet uses: when the copied text states the remaining uses, a row "uses remaining ≥ N", on by default,
+  sends `pseudo.pseudo_number_of_uses_remaining` with `min` N. The text is recognised in two forms and no other:
+  a line that matches the pseudo stat's own text with a number, or a `Key: N` line whose key is in the table of
+  WP1. A tablet without such a line has no row.
+- WT5. A unique tablet or waystone follows the unique rules (name and base; on a Chinese client on `intl`, phase
+  4.3's identification applies only if the pack knows it, else its fallback).
+- WT6. The CLI builds the same requests; goldens for the four English fixtures under defaults.
+
+### WP — waystone property lines, table-driven and failing soft (N14: "implicit totals")
+
+Nobody in this loop has a copied waystone to read. The site's filters are known (`map_packsize`,
+`map_magic_monsters`, `map_rare_monsters`, `map_iir`, `map_bonus`, `map_revives`, `map_gold`, `map_experience`,
+with their labels in both languages in the cached `data/filters`); what the game calls the matching lines in the
+copied text is an assumption.
+
+- WP1. One table per language maps a copied property name to a filter id. English entries: the site's own filter
+  labels, plus these names the game is believed to use: `Waystone Drop Chance` → `map_bonus`, `Revives Available`
+  → `map_revives`, `Monster Pack Size` → `map_packsize`, `Item Rarity` → `map_iir`, `Monster Rarity` and `Rare
+  Monsters` → `map_rare_monsters`, `Monster Effectiveness` and `Magic Monsters` → `map_magic_monsters`. Chinese
+  entries: the TW site's filter labels only. The hand-off marks each English name as "from the site's labels" or
+  "assumed".
+- WP2. A property line whose name is in the table becomes a row with its value and a checkbox, **off** by
+  default; ticked, it sends that `map_filters` entry with `min` from the tolerance rule.
+- WP3. A property line whose name is not in the table is shown under "not used in the search", with its text.
+  It is never guessed into a filter and never dropped silently.
+- WP4. `parse --check-dir` prints, per waystone or tablet file, each property line and whether it was bound,
+  so the owner's real copies settle the assumed names. No gate depends on that directory.
+- WP5. The visible-request walk covers a waystone with every table row ticked, and proves that an unbound line
+  produces no request leaf.
+
+### C — bridge and layout
+
+- C1. Commands unchanged (eleven). The new rows reuse round 3's closed-set tags `set_filter{name, on}` and
+  `set_filter_bound{name, min}` with new names: `map_tier`, the eight waystone properties, `uses_remaining`,
+  `unrevealed_prefix`, `unrevealed_suffix`. The set of accepted names is closed and tested.
+- C2. 420 px in both languages with a waystone that has every row (layout-check numbers in the hand-off).
+
+### LS — three live requests (by the implementer, after green, through the built binary, logged)
+
+All `--search-only`, international realm, synthetic items, no retry:
+1. a waystone with the tier filter and one property filter ticked: is `map.waystone` with `map_filters` accepted;
+2. a tablet with the uses-remaining row: is `map.tablet` with that pseudo stat accepted;
+3. a rare with one unrevealed prefix ticked: is the unrevealed pseudo stat accepted.
+
+- LS1. Each is first run against the mock to confirm it sends exactly one request. A refusal is recorded with the
+  site's message and corrected offline; no second request without the reviewer's word.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. NET1–NET3 first: read the test list for any real transport that is not on loopback.
+- Z3. WP is the part built on assumption: check that an unknown property line can only ever be displayed, and
+  that the hand-off's "assumed" marks match the table.
+- Z4. The two new Chinese client strings keep the total within the phase-2 limit and are cited.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. Unrevealed-modifier filters are shown and off until ticked.
+2. A waystone searches by tier with its modifiers unticked; a tablet by its modifiers and its remaining uses.
+3. Waystone property names are a table with assumed entries marked; anything unrecognised is shown and unused.
+4. Tier lines always say the item level the tier needs.
+5. Three live requests, search only, through the built binary.
