@@ -50,6 +50,7 @@ is not affiliated with or endorsed by Grinding Gear Games.
 | `tauri-build` 2.8 (build dependency) | appraiser-app | Apache-2.0 OR MIT |
 | `png` 0.18 (build dependency, writes the generated icon) | appraiser-app | MIT OR Apache-2.0 |
 | `windows` 0.62 (Microsoft's bindings; only under `cfg(windows)`) | appraiser-win | MIT OR Apache-2.0 |
+| `getrandom` 0.3 (the localhost page's token; phase 4) | appraiser-shell | MIT OR Apache-2.0 |
 
 Every transitive dependency's licence is on the allow-list in `deny.toml`.
 

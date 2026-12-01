@@ -56,4 +56,20 @@ impl Platform for DevPlatform {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    fn open_folder(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if !path.is_absolute() || !path.is_dir() {
+            return Err("not a folder".into());
+        }
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }

@@ -1,4 +1,6 @@
-//! Window definitions as data (UI9). The binary builds every window from this list.
+//! Window definitions as data (UI9, LK5). The binary builds every window from this list.
+
+use appraiser_shell::overlay::PanelMode;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowDef {
@@ -16,8 +18,15 @@ pub struct WindowDef {
     pub focusable: bool,
 }
 
-/// The panel (borderless, on top, never focused, created hidden), then the two ordinary windows.
+/// The windows in overlay mode (the default).
 pub fn window_defs() -> Vec<WindowDef> {
+    window_defs_for(PanelMode::Overlay)
+}
+
+/// The panel (overlay: borderless, on top, never focused, created hidden; window mode: an
+/// ordinary window), the ordinary paste, settings and log windows, and the menu (a small
+/// borderless top-most window that takes focus when shown).
+pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
     let ordinary = |label, url, title, width, height| WindowDef {
         label,
         url,
@@ -31,8 +40,8 @@ pub fn window_defs() -> Vec<WindowDef> {
         focused: true,
         focusable: true,
     };
-    vec![
-        WindowDef {
+    let panel = match mode {
+        PanelMode::Overlay => WindowDef {
             label: "panel",
             url: "panel.html",
             title: "appraiser",
@@ -45,6 +54,10 @@ pub fn window_defs() -> Vec<WindowDef> {
             focused: false,
             focusable: false,
         },
+        PanelMode::Window => ordinary("panel", "panel.html", "appraiser", 440.0, 600.0),
+    };
+    vec![
+        panel,
         ordinary(
             "paste",
             "paste.html",
@@ -56,8 +69,22 @@ pub fn window_defs() -> Vec<WindowDef> {
             "settings",
             "settings.html",
             "appraiser: settings",
-            520.0,
-            480.0,
+            640.0,
+            720.0,
         ),
+        ordinary("log", "log.html", "appraiser: log", 720.0, 560.0),
+        WindowDef {
+            label: "menu",
+            url: "menu.html",
+            title: "appraiser: menu",
+            width: 280.0,
+            height: 300.0,
+            decorations: false,
+            always_on_top: true,
+            skip_taskbar: true,
+            visible: false,
+            focused: true,
+            focusable: true,
+        },
     ]
 }

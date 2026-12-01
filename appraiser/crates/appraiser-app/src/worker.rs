@@ -96,6 +96,11 @@ pub enum Event {
         retry_after_s: Option<u64>,
         ninja: bool,
     },
+    /// One request went out (for the log).
+    Request {
+        line: String,
+        headers: String,
+    },
     /// One job finished (or was dropped).
     Done {
         session: u64,
@@ -125,12 +130,39 @@ fn fail_kind(e: &ApiError) -> (FailKind, Option<u64>) {
 struct Counting {
     inner: Box<dyn Transport>,
     sent: Arc<AtomicUsize>,
+    events: Sender<Event>,
 }
 
 impl Transport for Counting {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
         self.sent.fetch_add(1, Ordering::SeqCst);
-        self.inner.send(req)
+        let r = self.inner.send(req);
+        // LG2: method, host, path and status; the rate-limit headers for the verbose level.
+        // Never the query string, the body or any other header.
+        let rest = req.url.split_once("://").map(|x| x.1).unwrap_or("");
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let path = path.split('?').next().unwrap_or("");
+        let method = format!("{:?}", req.method).to_uppercase();
+        let (status, headers) = match &r {
+            Ok(resp) => (
+                resp.status.to_string(),
+                resp.headers
+                    .iter()
+                    .filter(|(k, _)| {
+                        let k = k.to_ascii_lowercase();
+                        k.starts_with("x-rate-limit") || k == "retry-after"
+                    })
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            Err(_) => ("failed".to_string(), String::new()),
+        };
+        let _ = self.events.send(Event::Request {
+            line: format!("{method} {host}/{path} -> {status}"),
+            headers: format!("[{headers}]"),
+        });
+        r
     }
 }
 
@@ -217,6 +249,7 @@ impl State {
         if !self.clients.contains_key(base) {
             let inner = (self.transport)().map_err(ApiError::Network)?;
             let t = Box::new(Counting {
+                events: self.events.clone(),
                 inner,
                 sent: self.sent.clone(),
             });
@@ -373,6 +406,25 @@ impl State {
                 match r {
                     Ok(b) => {
                         self.ninja_cache.insert(key, (now, b.clone()));
+                        // the same cache file the command line writes (FM2 reads it)
+                        if let (Some(dir), Ok(v)) = (
+                            &self.cache_dir,
+                            serde_json::from_str::<serde_json::Value>(&b),
+                        ) {
+                            let p = dir
+                                .join("ninja")
+                                .join("poe2")
+                                .join(appraiser_core::link::percent_encode(&league))
+                                .join(format!("{kind}.json"));
+                            if let Some(parent) = p.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            let tmp = p.with_extension("json.tmp");
+                            let text = serde_json::json!({"fetched_at": now, "response": v});
+                            if std::fs::write(&tmp, text.to_string()).is_ok() {
+                                let _ = std::fs::rename(&tmp, &p);
+                            }
+                        }
                         let _ = self.events.send(Event::NinjaBody {
                             session,
                             kind,

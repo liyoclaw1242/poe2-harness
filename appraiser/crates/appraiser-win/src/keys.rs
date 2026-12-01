@@ -40,6 +40,27 @@ pub fn inputs_for(plan: &[KeyEvent]) -> Vec<INPUT> {
 
 /// Virtual-key code of a hotkey's key: letters, digits and F1–F24.
 pub fn vk_for_key_name(name: &str) -> Option<u32> {
+    // the named keys of the chord parser's table (RB2)
+    let named = [
+        ("Space", 0x20),
+        ("PageUp", 0x21),
+        ("PageDown", 0x22),
+        ("End", 0x23),
+        ("Home", 0x24),
+        ("Left", 0x25),
+        ("Up", 0x26),
+        ("Right", 0x27),
+        ("Down", 0x28),
+        ("Insert", 0x2D),
+        ("Delete", 0x2E),
+        ("Backquote", 0xC0),
+        ("Minus", 0xBD),
+        ("Equal", 0xBB),
+        ("Backslash", 0xDC),
+    ];
+    if let Some((_, vk)) = named.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+        return Some(*vk);
+    }
     let up = name.to_ascii_uppercase();
     let mut chars = up.chars();
     match (chars.next(), chars.next()) {
@@ -90,6 +111,10 @@ mod tests {
         assert_eq!(vk_for_key_name("D"), Some(0x44));
         assert_eq!(vk_for_key_name("F5"), Some(0x74));
         assert_eq!(vk_for_key_name("F25"), None);
+        assert_eq!(vk_for_key_name("Space"), Some(0x20));
+        for k in appraiser_shell::settings::key_names() {
+            assert!(vk_for_key_name(&k).is_some(), "{k}");
+        }
         assert_eq!(vk_for_key_name("Enter"), None);
         let m = modifiers_for(&Hotkey {
             ctrl: true,

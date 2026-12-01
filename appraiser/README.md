@@ -83,8 +83,8 @@ bundler, no dev server):
   network). Searches are reused for 5 minutes and poe.ninja data for 30. Closing the panel drops
   requests not yet sent; one already on the wire finishes and its result is cached.
 - **Tray menu**: Paste an item… (a window with a text box and Parse, the entry point on macOS),
-  Settings… (shows the current values and the path of the settings file; edit `settings.json`
-  and restart), Refresh leagues, the version, Quit. The icon is drawn by our own code: `build.rs`
+  Settings… (since phase 4 an editable form), Log, Open settings folder, Refresh leagues, the
+  version, Quit. The icon is drawn by our own code: `build.rs`
   writes it into the git-ignored `crates/appraiser-app/icons/`.
 - **Settings** live in `settings.json` under `%APPDATA%\poe2-harness-appraiser` (realm, league per
   realm, status, tolerance, pseudo, copy mode, hotkey, panel width, font size). A broken file is
@@ -94,9 +94,10 @@ bundler, no dev server):
   the checkout's `data/generated`.
 - **Rate-limit state** is the command line's own file (`limiter.json` in the user cache folder,
   under the same lock), so a block or a spent window seen by one is respected by the other.
-- **Front-end safety.** The page can call exactly five commands (`get_view`, `act`,
-  `paste_parse`, `get_settings`, `refresh_leagues`) and listen to one event (`view`); it has no
-  file, shell, HTTP, clipboard or opener permission. Actions are a closed set checked in Rust
+- **Front-end safety.** Each window can call only its own commands (phase 4: `get_view`, `act`,
+  `paste_parse`, `get_settings`, `set_settings`, `refresh_leagues`, `get_log`, `menu_action`,
+  `localhost`, split per window) and listen to one event (`view`); no window has a file, shell,
+  HTTP, clipboard or opener permission. Actions are a closed set checked in Rust
   (indices in range, finite numbers, no URL, path, host or league from the page); Trade and Report
   links are built in Rust. Text reaches the page only as text nodes (no `innerHTML`). A strict
   Content-Security-Policy allows only the app's own files and its IPC, and the webview refuses to
@@ -136,6 +137,72 @@ put a data pack beside the executable; PoE2 windowed or borderless):
 9. Exclusive fullscreen: the panel is expected not to show; this is a stated limit.
 10. The page looks right in WebView2: Chinese text displays, nothing is cut off at the panel's
     width, and the panel shows no white flash when it appears.
+
+## Phase 4: overlay parity
+
+- **Locked panel.** `Ctrl+Alt+D` makes the same single capture and opens the panel locked: it
+  stays when Ctrl is released or the cursor leaves, and closes on Close, on Esc while it has
+  focus, or on the locked hotkey pressed again with no item under the cursor. A new capture
+  replaces its content in place. The Pin control locks a transient panel. A locked panel can be
+  dragged by its header; the position is remembered per mode and re-clamped to a visible screen
+  at start. While a panel is locked, the Ctrl and cursor checks do not run.
+- **Window mode** (`panel_mode: "window"`, after a restart): the panel is an ordinary window that
+  stays open and can be focused; captures replace its content.
+- **Focus toggle.** `Shift+Space` (rebindable, or empty to disable; registered only while the
+  game or one of the app's windows is in front): with a panel open it gives the panel keyboard
+  focus, so bounds can be typed (Enter searches, Tab moves, Esc returns to the game); pressed
+  again it gives focus back to the game window. With no panel open it opens the floating menu.
+  It is a window-focus change only; no key is ever sent to the game.
+- **Floating menu**: the league chooser (stored leagues only), the rate-limit state, the
+  divine-to-exalted rate and its 7-day change from the poe.ninja cache only (no request; it
+  appears after the first price check), and Paste an item, Settings, Log, Refresh leagues (the
+  one entry that sends a request).
+- **Editable settings.** The settings window edits every setting; one validation function checks
+  each change (ranges, the five statuses, the three exchange statuses, `#rrggbb` accents,
+  hotkeys that differ and are not reserved) and nothing is half-applied. Hotkeys are recorded by
+  pressing them and re-register at once; realm, panel mode and the localhost switch take effect
+  after a restart and are marked so.
+- **Appearance**: four themes of our own (`dark`, `light`, `slate`, `sand`), an accent colour,
+  font size, panel width and opacity. A custom background is a file you put into the settings
+  folder (tray menu: Open settings folder) as `background.png`, `.jpg` or `.webp`, at most 2 MB;
+  it is checked by size and file signature, never decoded by the app, never sent anywhere.
+- **Log window** (tray and menu): the last 2,000 lines with category and text filters, from
+  `tray.log` in the settings folder (rotated at 1 MB, lines older than 7 days dropped). It holds
+  timings, state changes, request lines and setting names; never item or clipboard text, search
+  bodies, account names or the localhost token. `log_level`: `errors`, `normal` (default) or
+  `verbose` (adds the rate-limit headers of each request).
+- **Exchange default**: bulk exchange requests use status `any` (`--status online` or
+  `onlineleague` still work); the line names the status, and a book with fewer than 3 usable
+  offers or more than 80% outliers is reported as too thin to price, with no median.
+- **The settings page on localhost** (optional, off by default; turn `localhost` on and restart,
+  then start it from the settings window). It is a small server built into the app that listens
+  only on `127.0.0.1`, on a port the system chooses, under a random 128-bit path token that is
+  new at every start, and stops when you press Stop, when the app quits, or after 10 minutes
+  without use. It serves the settings page and reads and changes settings, nothing else (no
+  prices, no items, no log). It cannot be reached from other machines. Anyone on this computer
+  who can read the URL while it runs can change your settings (within the same validation as the
+  settings window; nothing outside settings). The app opens the URL in your browser itself.
+
+**Verification for phase 4.** Everything above is tested on macOS with the fake platform, mock
+HTTP, plain TCP clients against the localhost server, and Node's built-in test runner for the
+front end. The Windows additions (`SetForegroundWindow` and `IsWindow` to give focus back to the
+game, `ShellExecuteW` for the settings folder, the no-activate style removed and restored, three
+hotkeys on the hotkey thread) have **not** been compiled for Windows locally or run there.
+
+Owner's checks on Windows for phase 4 (after phase 3's ten):
+
+11. If a window shows blank, check the log for a refused navigation first; `about:blank` is
+    allowed, any other refused URL at start is a finding to report.
+12. The locked hotkey opens a panel that stays; Pin locks a transient one; dragging works and the
+    position is remembered.
+13. `Shift+Space` gives the panel keyboard focus, typing a bound and pressing Enter searches, and
+    `Shift+Space` or Esc returns input to the game with no stuck modifier.
+14. `Shift+Space` with no panel opens the menu; it closes on Esc and the game has focus again.
+15. A rebound hotkey works immediately; a reserved chord is refused in the settings window.
+16. Each theme, an accent, a font size and a background file look right in WebView2.
+17. The localhost page opens in the browser, changes a setting, shows restart notes, and stops;
+    the same URL from another device on the network does not connect.
+18. Window mode after a restart: an ordinary window that stays open and can be focused normally.
 
 ## Commands
 

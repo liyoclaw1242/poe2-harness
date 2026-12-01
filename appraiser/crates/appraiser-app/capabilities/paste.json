@@ -1,0 +1,11 @@
+{
+  "identifier": "paste",
+  "description": "The paste window: its own commands only (C4-3).",
+  "local": true,
+  "windows": [
+    "paste"
+  ],
+  "permissions": [
+    "allow-paste-parse"
+  ]
+}

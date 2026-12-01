@@ -1,19 +1,26 @@
 // Turns a description from render.js into DOM nodes and wires controls to actions. Text only
-// ever reaches the page through createTextNode (UI3).
+// ever reaches the page through createTextNode (UI3); appearance only through setProperty on
+// fixed custom-property names (RA2).
+
+const THEMES = ["dark", "light", "slate", "sand"];
 
 function build(doc, d, onAction) {
   if (typeof d.text === "string") return doc.createTextNode(d.text);
   const e = doc.createElement(d.tag);
   if (d.cls) e.className = d.cls;
   if (d.title) e.setAttribute("title", d.title);
+  if (d.readonly) e.setAttribute("readonly", "readonly");
   if (d.tag === "input") {
     e.setAttribute("type", d.type);
     if (d.type === "checkbox") e.checked = !!d.checked;
     if (d.type === "number") {
       e.setAttribute("step", String(d.step));
-      e.value = String(d.value);
+      if (d.min !== undefined) e.setAttribute("min", String(d.min));
+      if (d.max !== undefined) e.setAttribute("max", String(d.max));
     }
+    if (d.type !== "checkbox") e.value = d.value === undefined || d.value === null ? "" : String(d.value);
   }
+  if (d.tag === "option") e.value = String(d.value);
   if (d.action) {
     const event = d.tag === "input" ? "change" : "click";
     e.addEventListener(event, () => onAction({ ...d.action }));
@@ -29,11 +36,40 @@ function build(doc, d, onAction) {
       onAction({ action: "set_bound", index: b.index, min, max });
     });
   }
+  if (d.field) {
+    e.addEventListener("change", () => {
+      let value = e.value;
+      if (d.type === "checkbox") value = !!e.checked;
+      else if (d.type === "number") value = String(e.value).trim() === "" ? null : Number(e.value);
+      onAction({ action: "field", name: d.field, value });
+    });
+  }
+  if (d.drag) {
+    e.addEventListener("mousedown", (ev) => onAction({ action: "drag_start", x: ev.screenX, y: ev.screenY }));
+  }
   for (const c of d.children || []) e.appendChild(build(doc, c, onAction));
+  if (d.tag === "select") e.value = d.value === undefined || d.value === null ? "" : String(d.value);
   return e;
 }
 
 /** Replaces the content of `root` with the description. */
 export function mount(doc, root, desc, onAction) {
   root.replaceChildren(build(doc, desc, onAction));
+}
+
+const isHex = (v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
+const inRange = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+const isImage = (v) => typeof v === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
+
+/** Applies validated appearance values to the root element (RA1, RA2). */
+export function applyAppearance(rootEl, ap) {
+  if (!ap) return;
+  if (THEMES.includes(ap.theme)) rootEl.setAttribute("data-theme", ap.theme);
+  const set = (k, v) => rootEl.style.setProperty(k, v);
+  if (isHex(ap.accent)) set("--accent", ap.accent);
+  if (inRange(ap.font_size, 10, 24)) set("--font-size", `${ap.font_size}px`);
+  if (inRange(ap.panel_width, 320, 720)) set("--panel-width", `${ap.panel_width}px`);
+  if (inRange(ap.background_brightness, 20, 100)) set("--bg-brightness", String(ap.background_brightness / 100));
+  if (inRange(ap.panel_opacity, 40, 100)) set("--panel-opacity", String(ap.panel_opacity / 100));
+  if (isImage(ap.background)) set("--bg-image", `url("${ap.background}")`);
 }

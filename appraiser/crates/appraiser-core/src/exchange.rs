@@ -6,8 +6,12 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Status options the exchange accepts, default first.
-pub const EXCHANGE_STATUS: [&str; 3] = ["online", "onlineleague", "any"];
-pub const DEFAULT_EXCHANGE_STATUS: &str = "online";
+/// `any` by default (E2): the live book had no offers under `online`, and the CF3 rule sets
+/// junk aside.
+pub const EXCHANGE_STATUS: [&str; 3] = ["any", "online", "onlineleague"];
+pub const DEFAULT_EXCHANGE_STATUS: &str = "any";
+/// More outliers than this share of the counted offers: too thin to price (E3).
+pub const MAX_OUTLIER_SHARE: f64 = 0.8;
 /// Offers outside [reference / OUTLIER_FACTOR, reference × OUTLIER_FACTOR] are outliers (CF3).
 pub const OUTLIER_FACTOR: f64 = 2.0;
 
@@ -213,11 +217,17 @@ pub fn summarize_exchange(offers: &[Offer], reference: Option<f64>) -> ExchangeS
     };
     let mut ratios: Vec<f64> = kept.iter().map(|o| o.ratio()).collect();
     let few = ratios.len() < 3;
+    let thin =
+        !few && (counted.len() - kept.len()) as f64 > MAX_OUTLIER_SHARE * counted.len() as f64;
     let lowest = ratios
         .iter()
         .copied()
         .fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))));
-    let med = if few { None } else { median(&mut ratios) };
+    let med = if few || thin {
+        None
+    } else {
+        median(&mut ratios)
+    };
     ExchangeSummary {
         offers: offers.len(),
         counted: counted.len(),
@@ -228,6 +238,10 @@ pub fn summarize_exchange(offers: &[Offer], reference: Option<f64>) -> ExchangeS
         total_stock: Num(kept.iter().filter_map(|o| o.stock).sum()),
         reference: reference.map(Num),
         reference_source: reference.and(source).map(str::to_string),
-        label: (few && !offers.is_empty()).then(|| "few".to_string()),
+        label: if thin {
+            Some("thin".to_string())
+        } else {
+            (few && !offers.is_empty()).then(|| "few".to_string())
+        },
     }
 }

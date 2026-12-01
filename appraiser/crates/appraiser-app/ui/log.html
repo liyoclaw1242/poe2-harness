@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>appraiser: log</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="log.js"></script>
+</head>
+<body data-page="log" class="window">
+<p>
+<select id="category">
+<option value="">all</option>
+<option value="error">error</option>
+<option value="price">price</option>
+<option value="hotkey">hotkey</option>
+<option value="net">net</option>
+<option value="settings">settings</option>
+</select>
+<input id="filter" type="text" maxlength="200" placeholder="filter">
+<button id="reload" class="btn">Reload</button>
+</p>
+<div id="root"></div>
+<p id="status" class="status"></p>
+</body>
+</html>

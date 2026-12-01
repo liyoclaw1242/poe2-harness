@@ -1,0 +1,14 @@
+{
+  "identifier": "settings",
+  "description": "The settings window: its own commands only (C4-3).",
+  "local": true,
+  "windows": [
+    "settings"
+  ],
+  "permissions": [
+    "allow-get-settings",
+    "allow-set-settings",
+    "allow-refresh-leagues",
+    "allow-localhost"
+  ]
+}

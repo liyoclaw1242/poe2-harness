@@ -52,6 +52,16 @@ pub struct FakePlatform {
     pub cursor: Point,
     pub monitors: Vec<Rect>,
     pub opened: Vec<String>,
+    /// Every slot registration, in order: `register Locked Ctrl+Alt+D`, `unregister Focus`.
+    pub slot_log: Vec<String>,
+    /// Key-state reads (LK3).
+    pub modifier_reads: Cell<usize>,
+    pub foreground_handle: Option<u64>,
+    /// Window handles that exist.
+    pub windows: Vec<u64>,
+    /// Every `focus_window` call.
+    pub focused: Vec<u64>,
+    pub folders: Vec<std::path::PathBuf>,
 }
 
 impl FakePlatform {
@@ -93,6 +103,7 @@ impl Platform for FakePlatform {
         self.registered = None;
     }
     fn modifiers(&self) -> Modifiers {
+        self.modifier_reads.set(self.modifier_reads.get() + 1);
         self.held
     }
     fn send_keys(&mut self, plan: &[KeyEvent]) -> Result<(), String> {
@@ -144,6 +155,33 @@ impl Platform for FakePlatform {
     }
     fn open_url(&mut self, url: &str) -> Result<(), String> {
         self.opened.push(url.to_string());
+        Ok(())
+    }
+    fn register_hotkey_slot(&mut self, slot: HotkeySlot, hotkey: &Hotkey) -> Result<(), String> {
+        self.slot_log.push(format!("register {slot:?} {hotkey}"));
+        if slot == HotkeySlot::Price {
+            return self.register_hotkey(hotkey);
+        }
+        Ok(())
+    }
+    fn unregister_hotkey_slot(&mut self, slot: HotkeySlot) {
+        self.slot_log.push(format!("unregister {slot:?}"));
+        if slot == HotkeySlot::Price {
+            self.unregister_hotkey();
+        }
+    }
+    fn foreground_handle(&self) -> Option<u64> {
+        self.foreground_handle
+    }
+    fn focus_window(&mut self, handle: u64) -> Result<(), String> {
+        self.focused.push(handle);
+        Ok(())
+    }
+    fn window_exists(&self, handle: u64) -> bool {
+        self.windows.contains(&handle)
+    }
+    fn open_folder(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.folders.push(path.to_path_buf());
         Ok(())
     }
 }

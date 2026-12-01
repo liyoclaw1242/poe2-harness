@@ -39,6 +39,13 @@ class FakeElement extends FakeNode {
     this.checked = false;
     this.value = "";
     this.disabled = false;
+    const props = {};
+    this.style = {
+      props,
+      setProperty(k, v) {
+        props[k] = String(v);
+      },
+    };
   }
   setAttribute(k, v) {
     if (/^on/i.test(k)) throw new Error(`event attribute ${k}`);
@@ -47,8 +54,8 @@ class FakeElement extends FakeNode {
   addEventListener(ev, f) {
     (this.listeners[ev] ||= []).push(f);
   }
-  dispatch(ev) {
-    for (const f of this.listeners[ev] || []) f({ target: this });
+  dispatch(ev, extra = {}) {
+    for (const f of this.listeners[ev] || []) f({ target: this, preventDefault() {}, ...extra });
   }
   set textContent(t) {
     this.children = [];

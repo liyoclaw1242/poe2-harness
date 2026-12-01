@@ -1,10 +1,19 @@
-//! The only URLs the app asks the system to open (RP5).
+//! The only URLs and the only folder the app asks the system to open (RP5, LH10, W4-2).
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+
+/// The running localhost settings page: (port, token). Only its URL is ever opened over http.
+static LOCAL_PAGE: Mutex<Option<(u16, String)>> = Mutex::new(None);
 
 pub const OPENABLE_HOSTS: [&str; 3] = ["www.pathofexile.com", "pathofexile.tw", "poe.ninja"];
 pub const GITHUB_HOST: &str = "github.com";
 pub const GITHUB_ISSUE_PATH: &str = "/liyoclaw1242/poe2-harness/issues/new";
 
 pub fn url_openable(url: &str) -> bool {
+    if local_page_url(url) {
+        return true;
+    }
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
@@ -18,4 +27,53 @@ pub fn url_openable(url: &str) -> bool {
     }
     let path = tail.split(['?', '#']).next().unwrap_or("");
     authority == GITHUB_HOST && path == GITHUB_ISSUE_PATH
+}
+
+/// Records the running localhost page, or that none runs (LH10).
+pub fn set_local_page(page: Option<(u16, String)>) {
+    *LOCAL_PAGE.lock().unwrap_or_else(|e| e.into_inner()) = page;
+}
+
+/// `http://127.0.0.1:<port>/<token>/…` of the running page, nothing else.
+fn local_page_url(url: &str) -> bool {
+    let guard = LOCAL_PAGE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((port, token)) = guard.as_ref() else {
+        return false;
+    };
+    let prefix = format!("http://127.0.0.1:{port}/{token}/");
+    url.starts_with(&prefix) || url == prefix.trim_end_matches('/')
+}
+
+/// Lexical normalisation: `.` and `..` resolved, trailing separators dropped.
+fn normalise(p: &Path) -> Option<PathBuf> {
+    if !p.is_absolute() {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    Some(out)
+}
+
+/// The settings folder, and no other path (W4-2).
+pub fn folder_openable(path: &Path, settings_dir: &Path) -> bool {
+    match (normalise(path), normalise(settings_dir)) {
+        (Some(a), Some(b)) => {
+            if cfg!(windows) {
+                a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+            } else {
+                a == b
+            }
+        }
+        _ => false,
+    }
 }

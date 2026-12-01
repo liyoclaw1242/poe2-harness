@@ -1,11 +1,50 @@
-/* System and generic font families only; no font file is loaded (UI10). */
+/* System and generic font families only; no font file is loaded (UI10). Four themes of our own
+   (RA1), chosen by data-theme on the root element; accent, sizes, brightness, opacity and the
+   background image arrive as custom properties set by mount.js (RA2, RA3). */
 :root {
+  --accent: #d6aa46;
+  --font-size: 13px;
+  --panel-width: 420px;
+  --bg-brightness: 0.6;
+  --panel-opacity: 1;
+  --bg-image: none;
   --bg: #1b1916;
   --fg: #ece4d6;
   --dim: #a79c8a;
   --line: #3a352e;
-  --accent: #d6aa46;
+  --field: #26231f;
+  --button: #2c2823;
   --bad: #e07a5f;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f6f3ee;
+  --fg: #23201b;
+  --dim: #6b6458;
+  --line: #d8d0c2;
+  --field: #ffffff;
+  --button: #ebe5da;
+  --bad: #b23a1e;
+  color-scheme: light;
+}
+:root[data-theme="slate"] {
+  --bg: #1c2128;
+  --fg: #e3e8ef;
+  --dim: #94a0b0;
+  --line: #333c48;
+  --field: #252c35;
+  --button: #2b333e;
+  --bad: #e0705f;
+  color-scheme: dark;
+}
+:root[data-theme="sand"] {
+  --bg: #2a241b;
+  --fg: #f1e7d2;
+  --dim: #b9a88a;
+  --line: #4a3f30;
+  --field: #342c21;
+  --button: #3b3226;
+  --bad: #e58a6a;
   color-scheme: dark;
 }
 html, body {
@@ -13,25 +52,46 @@ html, body {
   background: var(--bg);
   color: var(--fg);
   font-family: system-ui, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif;
-  font-size: 13px;
+  font-size: var(--font-size);
 }
 body { padding: 8px 10px; }
+body.panel-page { opacity: var(--panel-opacity); position: relative; }
+body.panel-page::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--bg-image);
+  background-size: cover;
+  background-position: center;
+  opacity: var(--bg-brightness);
+}
 body.window { padding: 12px 16px; }
-h1 { font-size: 15px; margin: 0 0 2px; color: var(--accent); }
-h2 { font-size: 12px; margin: 10px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+body.menu-page { padding: 6px 8px; }
+h1 { font-size: 1.15em; margin: 0 0 2px; color: var(--accent); }
+h2 { font-size: 0.9em; margin: 10px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
 p { margin: 4px 0; }
 ul { margin: 0; padding-left: 16px; }
+.top { display: flex; align-items: center; gap: 6px; }
+.top .header { flex: 1; }
 .meta { color: var(--dim); }
 .error { color: var(--bad); }
 .rate { color: var(--accent); }
 .row { display: flex; align-items: center; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--line); }
 .row .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row:not(.on) .text { color: var(--dim); }
-.tier { color: var(--dim); font-size: 11px; }
-input.bound { width: 56px; background: #26231f; color: var(--fg); border: 1px solid var(--line); }
-.buttons { display: flex; gap: 6px; margin-top: 10px; }
-.btn { background: #2c2823; color: var(--fg); border: 1px solid var(--line); padding: 4px 10px; cursor: pointer; }
-.btn:hover { border-color: var(--accent); }
+.tier { color: var(--dim); font-size: 0.85em; }
+input, select, textarea { background: var(--field); color: var(--fg); border: 1px solid var(--line); font: inherit; }
+input.bound { width: 56px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.btn { background: var(--button); color: var(--fg); border: 1px solid var(--line); padding: 4px 10px; cursor: pointer; font: inherit; }
+.btn:hover, .entry.selected .btn { border-color: var(--accent); }
+.field { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.field-label { width: 160px; color: var(--dim); }
+.restart { color: var(--accent); font-size: 0.85em; }
 .path { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
-textarea { width: 100%; box-sizing: border-box; background: #26231f; color: var(--fg); border: 1px solid var(--line); font-family: ui-monospace, Consolas, monospace; }
+.menu .entries { list-style: none; padding: 0; }
+.menu .entry .btn { width: 100%; text-align: left; }
+textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; }
+textarea.log { min-height: 420px; }
 .status { color: var(--bad); min-height: 1em; }

@@ -7,13 +7,15 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use appraiser_app::nav::navigation_allowed;
-use appraiser_app::winspec::{window_defs, WindowDef};
-use appraiser_app::{bridge, AppConfig, AppState, TransportFactory};
+use appraiser_app::winspec::{window_defs, window_defs_for, WindowDef};
+use appraiser_app::{bridge, AppConfig, AppState, TransportFactory, WindowRequest};
 use appraiser_net::{ReqwestTransport, SystemClock, Transport};
+use appraiser_shell::hotkeys::HotkeySlot;
+use appraiser_shell::log::LogCategory;
+use appraiser_shell::overlay::PanelMode;
 use appraiser_shell::platform::Platform;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -62,16 +64,24 @@ fn refresh_leagues(state: tauri::State<'_, Shared>) -> Result<(), String> {
     bridge::refresh_leagues(&mut state.lock())
 }
 
-/// Appends one line to the tray log. Timings and errors only; never item or copied text.
-fn log_line(path: &Path, line: &str) {
-    eprintln!("{line}");
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "{line}");
-    }
+#[tauri::command]
+fn set_settings(state: tauri::State<'_, Shared>, patch: Value) -> Result<Value, Value> {
+    bridge::set_settings(&mut state.lock(), patch)
+}
+
+#[tauri::command]
+fn get_log(state: tauri::State<'_, Shared>, filter: Value) -> Result<Value, String> {
+    bridge::get_log(&state.lock(), filter)
+}
+
+#[tauri::command]
+fn menu_action(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, String> {
+    bridge::menu_action(&mut state.lock(), action)
+}
+
+#[tauri::command]
+fn localhost(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, String> {
+    bridge::localhost(&mut state.lock(), action)
 }
 
 fn build_window(app: &AppHandle, d: &WindowDef) -> tauri::Result<WebviewWindow> {
@@ -98,27 +108,31 @@ fn build_window(app: &AppHandle, d: &WindowDef) -> tauri::Result<WebviewWindow> 
     Ok(w)
 }
 
-/// Sets WS_EX_NOACTIVATE and WS_EX_TOPMOST on the panel (OV2, UI9).
+/// Sets or removes WS_EX_NOACTIVATE (with WS_EX_TOPMOST) on the panel (OV2, FT2, UI9, W4-3).
 #[cfg(windows)]
-fn style_panel(w: &WebviewWindow) -> Result<(), String> {
+fn panel_no_activate(w: &WebviewWindow, on: bool) -> Result<(), String> {
     let h = w.hwnd().map_err(|e| e.to_string())?;
-    appraiser_win::window::make_panel_window(h.0 as isize)
+    if on {
+        appraiser_win::window::make_panel_window(h.0 as isize)
+    } else {
+        appraiser_win::window::allow_activation(h.0 as isize)
+    }
 }
 
 #[cfg(not(windows))]
-fn style_panel(_w: &WebviewWindow) -> Result<(), String> {
+fn panel_no_activate(_w: &WebviewWindow, _on: bool) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(windows)]
-fn make_platform() -> (Box<dyn Platform>, Option<Receiver<()>>) {
+fn make_platform() -> (Box<dyn Platform>, Option<Receiver<HotkeySlot>>) {
     let mut p = appraiser_win::WinPlatform::new();
     let events = p.take_hotkey_events();
     (Box::new(p), events)
 }
 
 #[cfg(not(windows))]
-fn make_platform() -> (Box<dyn Platform>, Option<Receiver<()>>) {
+fn make_platform() -> (Box<dyn Platform>, Option<Receiver<HotkeySlot>>) {
     (Box::new(appraiser_app::dev::DevPlatform), None)
 }
 
@@ -129,28 +143,74 @@ fn show_window(app: &AppHandle, label: &str) {
     }
 }
 
-/// The timer: hotkey presses, the state's tick, panel placement, and `view` events.
+/// Carries out the state's window requests (FT2, FM1, menu entries).
+fn do_window_requests(app: &AppHandle, reqs: Vec<WindowRequest>, mode: PanelMode) {
+    for r in reqs {
+        match r {
+            WindowRequest::FocusPanel => {
+                if let Some(p) = app.get_webview_window("panel") {
+                    if mode == PanelMode::Overlay {
+                        let _ = panel_no_activate(&p, false);
+                        let _ = p.set_focusable(true);
+                    }
+                    let _ = p.set_focus();
+                }
+            }
+            WindowRequest::RestoreNoActivate => {
+                if let Some(p) = app.get_webview_window("panel") {
+                    if mode == PanelMode::Overlay {
+                        let _ = p.set_focusable(false);
+                        let _ = panel_no_activate(&p, true);
+                    }
+                }
+            }
+            WindowRequest::OpenMenu => show_window(app, "menu"),
+            WindowRequest::CloseMenu => {
+                if let Some(m) = app.get_webview_window("menu") {
+                    let _ = m.hide();
+                }
+            }
+            WindowRequest::Show(label) => show_window(app, label),
+        }
+    }
+}
+
+/// The timer: hotkey presses, the state's tick, window requests, panel placement, and `view`
+/// events.
 fn run_timer(
     app: AppHandle,
     state: Arc<Mutex<AppState>>,
-    hotkeys: Option<Receiver<()>>,
-    log: PathBuf,
+    hotkeys: Option<Receiver<HotkeySlot>>,
+    mode: PanelMode,
 ) {
     let mut last_view = Value::Null;
     let mut shown = false;
+    let mut placed: Option<appraiser_shell::platform::Rect> = None;
     let mut hotkey_at: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(TICK_MS));
-        let (view, open, rect) = {
+        let (view, open, rect, reqs) = {
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-            if hotkeys.as_ref().is_some_and(|rx| rx.try_iter().count() > 0) {
-                hotkey_at = Some(Instant::now());
-                let _ = s.hotkey_pressed();
-                shown = false;
+            for slot in hotkeys
+                .iter()
+                .flat_map(|rx| rx.try_iter())
+                .collect::<Vec<_>>()
+            {
+                if slot != HotkeySlot::Focus {
+                    hotkey_at = Some(Instant::now());
+                    shown = false;
+                }
+                let _ = s.hotkey_slot_pressed(slot);
             }
             s.tick();
-            (bridge::get_view(&s), s.panel_open(), s.panel_rect())
+            (
+                bridge::get_view(&s),
+                s.panel_open(),
+                s.panel_rect(),
+                s.take_window_requests(),
+            )
         };
+        do_window_requests(&app, reqs, mode);
         if view != last_view {
             let _ = app.emit("view", &view);
             if open && last_view.get("header") != view.get("header") {
@@ -171,13 +231,21 @@ fn run_timer(
             }
             let _ = panel.show();
             shown = true;
+            placed = rect;
             if let Some(t) = hotkey_at.take() {
-                log_line(
-                    &log,
-                    &format!("hotkey to panel shown: {} ms", t.elapsed().as_millis()),
+                let ms = t.elapsed().as_millis();
+                state.lock().unwrap_or_else(|e| e.into_inner()).log_event(
+                    LogCategory::Hotkey,
+                    &format!("hotkey to panel shown: {ms} ms"),
                 );
             }
-        } else if !open && shown {
+        } else if open && shown && rect != placed {
+            // a drag moved the panel (LK4)
+            if let Some(r) = rect {
+                let _ = panel.set_position(tauri::PhysicalPosition::new(r.left, r.top));
+            }
+            placed = rect;
+        } else if !open && shown && mode == PanelMode::Overlay {
             let _ = panel.hide();
             shown = false;
         }
@@ -242,7 +310,6 @@ fn main() {
             .map_err(|e| e.to_string())
     });
     let (platform, hotkeys) = make_platform();
-    let log = settings_dir.join("tray.log");
     let state = Arc::new(Mutex::new(AppState::new(
         AppConfig {
             settings_dir,
@@ -255,6 +322,7 @@ fn main() {
         },
         platform,
     )));
+    let mode = state.lock().unwrap_or_else(|e| e.into_inner()).panel_mode();
     let timer_state = state.clone();
     let tray_state = state.clone();
     let built = tauri::Builder::default()
@@ -264,22 +332,47 @@ fn main() {
             act,
             paste_parse,
             get_settings,
-            refresh_leagues
+            refresh_leagues,
+            set_settings,
+            get_log,
+            menu_action,
+            localhost
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
-            for d in window_defs() {
+            let defs = match mode {
+                PanelMode::Overlay => window_defs(),
+                PanelMode::Window => window_defs_for(mode),
+            };
+            for d in defs {
                 let w = build_window(&handle, &d)?;
-                if d.label == "panel" {
-                    if let Err(e) = style_panel(&w) {
-                        log_line(&log, &format!("panel window style not set: {e}"));
+                if d.label == "panel" && mode == PanelMode::Overlay {
+                    if let Err(e) = panel_no_activate(&w, true) {
+                        timer_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .log_event(
+                                LogCategory::Error,
+                                &format!("panel window style not set: {e}"),
+                            );
                     }
+                }
+                if d.label == "menu" {
+                    let st = timer_state.clone();
+                    w.on_window_event(move |e| {
+                        if let WindowEvent::Focused(false) = e {
+                            st.lock().unwrap_or_else(|e| e.into_inner()).menu_closed();
+                        }
+                    });
                 }
             }
             let paste = MenuItem::with_id(app, "paste", "Paste an item…", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+            let log = MenuItem::with_id(app, "log", "Log", true, None::<&str>)?;
+            let folder =
+                MenuItem::with_id(app, "folder", "Open settings folder", true, None::<&str>)?;
             let refresh = MenuItem::with_id(app, "refresh", "Refresh leagues", true, None::<&str>)?;
             let version = MenuItem::with_id(
                 app,
@@ -290,8 +383,12 @@ fn main() {
             )?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu =
-                Menu::with_items(app, &[&paste, &settings, &refresh, &sep, &version, &quit])?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &paste, &settings, &log, &folder, &refresh, &sep, &version, &quit,
+                ],
+            )?;
             let n = 32;
             let icon =
                 tauri::image::Image::new(&appraiser_app::icon::icon_rgba(n), n, n).to_owned();
@@ -302,6 +399,13 @@ fn main() {
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "paste" => show_window(app, "paste"),
                     "settings" => show_window(app, "settings"),
+                    "log" => show_window(app, "log"),
+                    "folder" => {
+                        tray_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .open_settings_folder();
+                    }
                     "refresh" => {
                         tray_state
                             .lock()
@@ -309,14 +413,20 @@ fn main() {
                             .refresh_leagues();
                         show_window(app, "settings");
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        tray_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .localhost_stop();
+                        app.exit(0)
+                    }
                     _ => {}
                 })
                 .build(app)?;
             #[cfg(not(windows))]
             show_window(&handle, "paste");
-            let log = log.clone();
-            std::thread::spawn(move || run_timer(handle, timer_state, hotkeys, log));
+            let st = timer_state.clone();
+            std::thread::spawn(move || run_timer(handle, st, hotkeys, mode));
             Ok(())
         })
         .build(tauri::generate_context!());

@@ -4,8 +4,12 @@
 /// (Windows, WebView2).
 const APP_ORIGINS: [(&str, &str); 2] = [("tauri", "localhost"), ("http", "tauri.localhost")];
 
-/// Whether the webview may navigate to this URL: only the app's own origin, any path.
+/// Whether the webview may navigate to this URL: the app's own origin, any path, and exactly
+/// `about:blank`, which some webviews visit while a window is created (N4-1).
 pub fn navigation_allowed(url: &str) -> bool {
+    if url == "about:blank" {
+        return true;
+    }
     let Some((scheme, rest)) = url.split_once("://") else {
         return false;
     };

@@ -32,10 +32,26 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
-    PostThreadMessageW, MSG, SW_SHOWNORMAL, WM_APP, WM_HOTKEY,
+    IsWindow, PostThreadMessageW, SetForegroundWindow, MSG, SW_SHOWNORMAL, WM_APP, WM_HOTKEY,
 };
 
-const HOTKEY_ID: i32 = 1;
+/// Hotkey ids per slot (1, 2, 3); also the WPARAM of the register and unregister messages.
+fn slot_id(slot: HotkeySlot) -> i32 {
+    match slot {
+        HotkeySlot::Price => 1,
+        HotkeySlot::Locked => 2,
+        HotkeySlot::Focus => 3,
+    }
+}
+
+fn slot_of(id: i32) -> Option<HotkeySlot> {
+    match id {
+        1 => Some(HotkeySlot::Price),
+        2 => Some(HotkeySlot::Locked),
+        3 => Some(HotkeySlot::Focus),
+        _ => None,
+    }
+}
 const MSG_REGISTER: u32 = WM_APP + 1;
 const MSG_UNREGISTER: u32 = WM_APP + 2;
 /// Clipboard open: 5 tries, 10 ms apart (WN5).
@@ -45,12 +61,12 @@ const CLIPBOARD_RETRY_MS: u64 = 10;
 /// The thread that owns the hotkey and its message loop (WN2).
 struct HotkeyThread {
     thread_id: u32,
-    wanted: Arc<Mutex<Option<Hotkey>>>,
+    wanted: Arc<Mutex<[Option<Hotkey>; 3]>>,
     replies: Receiver<Result<(), String>>,
 }
 
-fn spawn_hotkey_thread(events: Sender<()>) -> Option<HotkeyThread> {
-    let wanted: Arc<Mutex<Option<Hotkey>>> = Arc::new(Mutex::new(None));
+fn spawn_hotkey_thread(events: Sender<HotkeySlot>) -> Option<HotkeyThread> {
+    let wanted: Arc<Mutex<[Option<Hotkey>; 3]>> = Arc::new(Mutex::new([None, None, None]));
     let (id_tx, id_rx) = channel::<u32>();
     let (reply_tx, replies) = channel::<Result<(), String>>();
     let w = wanted.clone();
@@ -66,28 +82,32 @@ fn spawn_hotkey_thread(events: Sender<()>) -> Option<HotkeyThread> {
             }
             match msg.message {
                 MSG_REGISTER => {
-                    let hk = w.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let id = msg.wParam.0 as i32;
+                    let hk = slot_of(id).and_then(|_| {
+                        w.lock().unwrap_or_else(|e| e.into_inner())[(id - 1) as usize].clone()
+                    });
                     let r = match hk
                         .as_ref()
                         .and_then(|h| vk_for_key_name(&h.key).map(|vk| (h, vk)))
                     {
                         // SAFETY: registers a hotkey for this thread's queue (null window); the id
                         // is ours and is unregistered on this same thread.
-                        Some((h, vk)) => {
-                            unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers_for(h), vk) }
-                                .map_err(|e| e.to_string())
-                        }
+                        Some((h, vk)) => unsafe { RegisterHotKey(None, id, modifiers_for(h), vk) }
+                            .map_err(|e| e.to_string()),
                         None => Err("unsupported hotkey key".into()),
                     };
                     let _ = reply_tx.send(r);
                 }
                 MSG_UNREGISTER => {
-                    // SAFETY: unregisters the id this thread registered; harmless if none is.
-                    let _ = unsafe { UnregisterHotKey(None, HOTKEY_ID) };
+                    let id = msg.wParam.0 as i32;
+                    // SAFETY: unregisters an id this thread registered; harmless if none is.
+                    let _ = unsafe { UnregisterHotKey(None, id) };
                     let _ = reply_tx.send(Ok(()));
                 }
                 WM_HOTKEY => {
-                    let _ = events.send(());
+                    if let Some(slot) = slot_of(msg.wParam.0 as i32) {
+                        let _ = events.send(slot);
+                    }
                 }
                 _ => {}
             }
@@ -102,10 +122,17 @@ fn spawn_hotkey_thread(events: Sender<()>) -> Option<HotkeyThread> {
 }
 
 impl HotkeyThread {
-    fn post(&self, msg: u32) -> Result<(), String> {
-        // SAFETY: posts a message to our own hotkey thread's queue; parameters are unused.
-        unsafe { PostThreadMessageW(self.thread_id, msg, WPARAM(0), LPARAM(0)) }
-            .map_err(|e| e.to_string())?;
+    fn post(&self, msg: u32, slot: HotkeySlot) -> Result<(), String> {
+        // SAFETY: posts a message to our own hotkey thread's queue; WPARAM is the slot's id.
+        unsafe {
+            PostThreadMessageW(
+                self.thread_id,
+                msg,
+                WPARAM(slot_id(slot) as usize),
+                LPARAM(0),
+            )
+        }
+        .map_err(|e| e.to_string())?;
         self.replies
             .recv_timeout(Duration::from_millis(500))
             .unwrap_or_else(|_| Err("the hotkey thread did not answer".into()))
@@ -115,7 +142,7 @@ impl HotkeyThread {
 /// The Windows platform.
 pub struct WinPlatform {
     hotkeys: Option<HotkeyThread>,
-    events: Option<Receiver<()>>,
+    events: Option<Receiver<HotkeySlot>>,
 }
 
 impl WinPlatform {
@@ -128,7 +155,7 @@ impl WinPlatform {
     }
 
     /// Hotkey presses, once per WM_HOTKEY.
-    pub fn take_hotkey_events(&mut self) -> Option<Receiver<()>> {
+    pub fn take_hotkey_events(&mut self) -> Option<Receiver<HotkeySlot>> {
         self.events.take()
     }
 
@@ -237,14 +264,72 @@ impl Platform for WinPlatform {
     }
 
     fn register_hotkey(&mut self, hotkey: &Hotkey) -> Result<(), String> {
-        let t = self.hotkeys.as_ref().ok_or("no hotkey thread")?;
-        *t.wanted.lock().unwrap_or_else(|e| e.into_inner()) = Some(hotkey.clone());
-        t.post(MSG_REGISTER)
+        self.register_hotkey_slot(HotkeySlot::Price, hotkey)
     }
 
     fn unregister_hotkey(&mut self) {
+        self.unregister_hotkey_slot(HotkeySlot::Price)
+    }
+
+    fn register_hotkey_slot(&mut self, slot: HotkeySlot, hotkey: &Hotkey) -> Result<(), String> {
+        let t = self.hotkeys.as_ref().ok_or("no hotkey thread")?;
+        t.wanted.lock().unwrap_or_else(|e| e.into_inner())[(slot_id(slot) - 1) as usize] =
+            Some(hotkey.clone());
+        t.post(MSG_REGISTER, slot)
+    }
+
+    fn unregister_hotkey_slot(&mut self, slot: HotkeySlot) {
         if let Some(t) = &self.hotkeys {
-            let _ = t.post(MSG_UNREGISTER);
+            let _ = t.post(MSG_UNREGISTER, slot);
+        }
+    }
+
+    fn foreground_handle(&self) -> Option<u64> {
+        self.foreground_pid().map(|(h, _)| h.0 as usize as u64)
+    }
+
+    /// W4-1: gives focus back to the game window the foreground check saw.
+    fn focus_window(&mut self, handle: u64) -> Result<(), String> {
+        let hwnd = HWND(handle as usize as *mut core::ffi::c_void);
+        // SAFETY: `hwnd` came from GetForegroundWindow and was checked with IsWindow by the
+        // caller; SetForegroundWindow only asks the system to bring it to the front.
+        let ok = unsafe { SetForegroundWindow(hwnd) }.as_bool();
+        if ok {
+            Ok(())
+        } else {
+            Err("the game window could not be brought to the front".into())
+        }
+    }
+
+    /// W4-1: whether the remembered handle still names a window.
+    fn window_exists(&self, handle: u64) -> bool {
+        let hwnd = HWND(handle as usize as *mut core::ffi::c_void);
+        // SAFETY: IsWindow accepts any value and only reports whether it names a window.
+        unsafe { IsWindow(Some(hwnd)) }.as_bool()
+    }
+
+    /// W4-2: the settings folder, after the caller's `folder_openable` check.
+    fn open_folder(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if !path.is_absolute() || !path.is_dir() {
+            return Err("not a folder".into());
+        }
+        let wide = to_wide(&path.to_string_lossy());
+        // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call; the "open" verb
+        // on a folder shows it in the file manager.
+        let r = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if r.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err("the folder could not be opened".into())
         }
     }
 

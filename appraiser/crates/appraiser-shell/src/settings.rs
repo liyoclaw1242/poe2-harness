@@ -10,8 +10,11 @@ use std::path::{Path, PathBuf};
 pub const APP_DIR: &str = "poe2-harness-appraiser";
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const DEFAULT_HOTKEY: &str = "Ctrl+D";
-/// Chords a hotkey may not be (ST4); a chord of modifiers only is refused too.
-pub const RESERVED: [&str; 9] = [
+pub const DEFAULT_LOCKED_HOTKEY: &str = "Ctrl+Alt+D";
+pub const DEFAULT_FOCUS_HOTKEY: &str = "Shift+Space";
+/// Chords a hotkey may not be (ST4, RB2); a chord of modifiers only is refused too. The
+/// `Ctrl+Scroll` names are kept for later phases.
+pub const RESERVED: [&str; 11] = [
     "Ctrl+C",
     "Ctrl+V",
     "Ctrl+X",
@@ -21,6 +24,28 @@ pub const RESERVED: [&str; 9] = [
     "Alt+F4",
     "Alt+Tab",
     "Ctrl+Enter",
+    "Ctrl+ScrollUp",
+    "Ctrl+ScrollDown",
+];
+
+/// Named keys besides letters, digits and F1–F24 (RB2); `ui/keys.js` maps the page's key codes
+/// to exactly these names.
+pub const NAMED_KEYS: [&str; 15] = [
+    "Space",
+    "Insert",
+    "Delete",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Backquote",
+    "Minus",
+    "Equal",
+    "Backslash",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,6 +61,20 @@ pub struct Settings {
     pub hotkey: String,
     pub panel_width: f32,
     pub font_size: f32,
+    pub exchange_status: String,
+    pub panel_mode: String,
+    pub locked_hotkey: String,
+    /// Empty: disabled.
+    pub focus_hotkey: String,
+    pub theme: String,
+    pub accent: String,
+    pub background: bool,
+    pub background_brightness: u32,
+    pub panel_opacity: u32,
+    pub localhost: bool,
+    pub log_level: String,
+    /// Remembered panel position per mode (LK4).
+    pub panel_pos: BTreeMap<String, (i32, i32)>,
     /// Keys this version does not know, kept on rewrite.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -53,16 +92,32 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.into(),
             panel_width: 420.0,
             font_size: 14.0,
+            exchange_status: "any".into(),
+            panel_mode: "overlay".into(),
+            locked_hotkey: "Ctrl+Alt+D".into(),
+            focus_hotkey: "Shift+Space".into(),
+            theme: "dark".into(),
+            accent: "#d6aa46".into(),
+            background: false,
+            background_brightness: 60,
+            panel_opacity: 100,
+            localhost: false,
+            log_level: "normal".into(),
+            panel_pos: BTreeMap::new(),
             extra: Map::new(),
         }
     }
 }
 
-/// Settings as loaded, with the hotkey in force and the warnings to show.
+/// Settings as loaded, with the hotkeys in force and the warnings to show.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Loaded {
     pub settings: Settings,
     pub hotkey: Hotkey,
+    /// `None` when it would equal the price-check hotkey.
+    pub locked_hotkey: Option<Hotkey>,
+    /// `None`: the focus toggle is disabled.
+    pub focus_hotkey: Option<Hotkey>,
     pub warnings: Vec<String>,
 }
 
@@ -96,14 +151,10 @@ pub fn parse_hotkey(s: &str) -> Result<Hotkey, String> {
                 return Err(format!("'{s}' has more than one non-modifier key"))
             }
             other => {
-                hk.key = if other.chars().count() == 1 {
-                    other.to_ascii_uppercase()
-                } else {
-                    let mut c = other.chars();
-                    c.next()
-                        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
-                        .unwrap_or_default()
-                }
+                hk.key = key_names()
+                    .into_iter()
+                    .find(|k| k.eq_ignore_ascii_case(other))
+                    .ok_or_else(|| format!("'{s}' uses a key this tool does not know"))?;
             }
         }
     }
@@ -170,9 +221,45 @@ pub fn load(dir: &Path) -> Loaded {
             default_hotkey()
         }
     };
+    let locked = match parse_hotkey(&settings.locked_hotkey) {
+        Ok(h) => h,
+        Err(e) => {
+            warnings.push(format!(
+                "locked hotkey {}: {e}; using {DEFAULT_LOCKED_HOTKEY}",
+                settings.locked_hotkey
+            ));
+            parse_hotkey(DEFAULT_LOCKED_HOTKEY).expect("valid default")
+        }
+    };
+    let locked_hotkey = if locked == hotkey {
+        warnings.push("the locked hotkey equals the price-check hotkey; it is disabled".into());
+        None
+    } else {
+        Some(locked)
+    };
+    let focus_hotkey = if settings.focus_hotkey.trim().is_empty() {
+        None
+    } else {
+        match parse_hotkey(&settings.focus_hotkey) {
+            Ok(h) if h != hotkey && Some(&h) != locked_hotkey.as_ref() => Some(h),
+            Ok(_) => {
+                warnings.push("the focus hotkey equals another hotkey; it is disabled".into());
+                None
+            }
+            Err(e) => {
+                warnings.push(format!(
+                    "focus hotkey {}: {e}; it is disabled",
+                    settings.focus_hotkey
+                ));
+                None
+            }
+        }
+    };
     Loaded {
         settings,
         hotkey,
+        locked_hotkey,
+        focus_hotkey,
         warnings,
     }
 }
@@ -184,4 +271,13 @@ pub fn save(dir: &Path, s: &Settings) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, dir.join(SETTINGS_FILE))
+}
+
+/// Key names a chord may use (RB2), shared with the page's key table: A–Z, 0–9, F1–F24 and
+/// the named keys.
+pub fn key_names() -> Vec<String> {
+    let mut v: Vec<String> = ('A'..='Z').chain('0'..='9').map(String::from).collect();
+    v.extend((1..=24).map(|n| format!("F{n}")));
+    v.extend(NAMED_KEYS.iter().map(|k| k.to_string()));
+    v
 }

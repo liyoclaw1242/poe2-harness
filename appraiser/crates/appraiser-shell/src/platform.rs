@@ -103,6 +103,14 @@ impl std::fmt::Display for Hotkey {
     }
 }
 
+/// The three hotkeys (price check, locked panel, focus toggle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HotkeySlot {
+    Price,
+    Locked,
+    Focus,
+}
+
 /// Operating-system services the shell uses. Nothing else of the system is touched.
 pub trait Platform: Send {
     fn foreground(&self) -> Option<ForegroundWindow>;
@@ -124,6 +132,34 @@ pub trait Platform: Send {
     fn work_area_at(&self, p: Point) -> Rect;
     /// Opens a URL that passed `opener::url_openable`.
     fn open_url(&mut self, url: &str) -> Result<(), String>;
+    /// Registers one of the three hotkeys; the price-check slot is the phase-3 hotkey.
+    fn register_hotkey_slot(&mut self, slot: HotkeySlot, hotkey: &Hotkey) -> Result<(), String> {
+        match slot {
+            HotkeySlot::Price => self.register_hotkey(hotkey),
+            _ => Err("this platform has one hotkey".into()),
+        }
+    }
+    fn unregister_hotkey_slot(&mut self, slot: HotkeySlot) {
+        if slot == HotkeySlot::Price {
+            self.unregister_hotkey()
+        }
+    }
+    /// The handle of the foreground window, to give focus back to it later (FT2).
+    fn foreground_handle(&self) -> Option<u64> {
+        None
+    }
+    /// Brings a window to the front (W4-1).
+    fn focus_window(&mut self, _handle: u64) -> Result<(), String> {
+        Err("not available on this platform".into())
+    }
+    /// Whether a window handle still names a window (W4-1).
+    fn window_exists(&self, _handle: u64) -> bool {
+        false
+    }
+    /// Opens a folder that passed `opener::folder_openable` (W4-2).
+    fn open_folder(&mut self, _path: &std::path::Path) -> Result<(), String> {
+        Err("not available on this platform".into())
+    }
 }
 
 /// Time source of the shell.

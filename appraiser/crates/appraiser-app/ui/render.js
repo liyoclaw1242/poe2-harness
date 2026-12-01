@@ -1,15 +1,12 @@
-// Pure presentation: a view-model (from Rust) to a description of elements. No bounds, prices
-// or selections are computed here (UI1); every string arrives as text, never as markup (UI3).
+// Pure presentation: view-models (from Rust) to descriptions of elements. No bounds, prices or
+// selections are computed here (UI1); every string arrives as text, never as markup (UI3).
 
 const t = (text) => ({ text: String(text) });
 const el = (tag, cls, children = [], extra = {}) => ({ tag, cls, children, ...extra });
 
 function list(title, lines) {
   if (!lines || lines.length === 0) return [];
-  return [
-    el("h2", "section", [t(title)]),
-    el("ul", "lines", lines.map((l) => el("li", "", [t(l)]))),
-  ];
+  return [el("h2", "section", [t(title)]), el("ul", "lines", lines.map((l) => el("li", "", [t(l)])))];
 }
 
 function boundInput(row, which) {
@@ -26,11 +23,7 @@ function boundInput(row, which) {
 
 function rowView(row) {
   const children = [
-    el("input", "check", [], {
-      type: "checkbox",
-      checked: !!row.checked,
-      action: { action: "toggle", index: row.index },
-    }),
+    el("input", "check", [], { type: "checkbox", checked: !!row.checked, action: { action: "toggle", index: row.index } }),
     el("span", "text", [t(row.text)]),
     boundInput(row, "min"),
     boundInput(row, "max"),
@@ -39,8 +32,8 @@ function rowView(row) {
   return el("div", row.checked ? "row on" : "row", children);
 }
 
-function button(label, action) {
-  return el("button", `btn ${action}`, [t(label)], { action: { action } });
+function button(label, action, extra = {}) {
+  return el("button", `btn ${action}`, [t(label)], { action: { action, ...extra } });
 }
 
 /** The panel. */
@@ -51,7 +44,10 @@ export function render(view) {
     for (const n of (view && view.notes) || []) out.push(el("p", "note", [t(n)]));
     return el("div", "panel", out);
   }
-  out.push(el("h1", "header", [t(view.header)]));
+  const top = [el("h1", "header", [t(view.header)], { drag: !!view.locked })];
+  if (!view.locked) top.push(button("Pin", "pin"));
+  if (view.focused) top.push(button("Back to game", "focus_game"));
+  out.push(el("div", "top", top));
   out.push(el("p", "meta", [t(view.realm + (view.language ? " · " + view.language : ""))]));
   if (view.error) out.push(el("p", "error", [t(view.error)]));
   if (view.rate) out.push(el("p", "rate", [t(view.rate)]));
@@ -67,27 +63,143 @@ export function render(view) {
   }
   out.push(...list("Notes", view.notes));
   out.push(
-    el("div", "buttons", [
-      button("Search", "search"),
-      button("Trade", "trade"),
-      button("Report", "report"),
-      button("Close", "close"),
-    ]),
+    el("div", "buttons", [button("Search", "search"), button("Trade", "trade"), button("Report", "report"), button("Close", "close")]),
   );
   return el("div", "panel", out);
 }
 
-/** The settings window: current values and the file's path (read only in this phase). */
-export function renderSettings(s) {
-  const lines = Object.entries((s && s.values) || {}).map(
-    ([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`,
+/** Keys in a focused panel (FT4, FT2): Enter searches, Esc closes. */
+export function panelKey(key) {
+  if (key === "Enter") return { action: "search" };
+  if (key === "Escape") return { action: "close" };
+  return null;
+}
+
+/** The floating menu's entries, in order (FM2). */
+export const MENU_ENTRIES = [
+  ["Paste an item…", "open_paste"],
+  ["Settings…", "open_settings"],
+  ["Log", "open_log"],
+  ["Refresh leagues", "refresh_leagues"],
+];
+
+/** Up, Down, Enter and Esc in the menu (FM5). */
+export function menuKey(index, count, key) {
+  if (key === "ArrowDown") return { index: (index + 1) % count };
+  if (key === "ArrowUp") return { index: (index - 1 + count) % count };
+  if (key === "Enter") return { index, activate: true };
+  if (key === "Escape") return { index, close: true };
+  return { index };
+}
+
+/** The floating menu (FM2). */
+export function renderMenu(menu, selected) {
+  const leagues = (menu && menu.leagues) || [];
+  const chooser = el(
+    "select",
+    "league",
+    leagues.map((l) => el("option", "", [t(l)], { value: l })),
+    { value: (menu && menu.league) || "", field: "league" },
   );
+  return el("div", "menu", [
+    el("p", "menu-league", [t("League")]),
+    chooser,
+    el("p", "rate", [t((menu && menu.rate_state) || "")]),
+    el("p", "divine", [t((menu && menu.rate) || "")]),
+    el(
+      "ul",
+      "entries",
+      MENU_ENTRIES.map(([label, action], i) =>
+        el("li", i === selected ? "entry selected" : "entry", [button(label, action)]),
+      ),
+    ),
+  ]);
+}
+
+/** The log window's text (LG3): one read-only text area the user can select and copy. */
+export function renderLog(lines) {
+  return el("textarea", "log", [t((lines || []).join("\n"))], { readonly: true });
+}
+
+/** Fields of a settings patch that differ from the original (RB). */
+export function formPatch(original, edited) {
+  const patch = {};
+  for (const [k, v] of Object.entries(edited)) {
+    if (JSON.stringify(v) !== JSON.stringify(original[k])) patch[k] = v;
+  }
+  return patch;
+}
+
+const SELECTS = {
+  realm: ["intl", "tw"],
+  status: ["securable", "available", "onlineleague", "online", "any"],
+  exchange_status: ["any", "online", "onlineleague"],
+  copy_mode: ["plain", "advanced"],
+  panel_mode: ["overlay", "window"],
+  log_level: ["errors", "normal", "verbose"],
+};
+const NUMBERS = {
+  tolerance: [0, 100],
+  font_size: [10, 24],
+  panel_width: [320, 720],
+  background_brightness: [20, 100],
+  panel_opacity: [40, 100],
+};
+const BOOLS = ["pseudo", "background", "localhost"];
+const HOTKEYS = ["hotkey", "locked_hotkey", "focus_hotkey"];
+
+function fieldRow(label, name, control, restart) {
+  const kids = [el("label", "field-label", [t(label)]), control];
+  if (restart) kids.push(el("span", "restart", [t("takes effect after a restart")]));
+  return el("div", "field", kids);
+}
+
+function select(name, options, value) {
+  return el("select", "", options.map((o) => el("option", "", [t(o)], { value: o })), { value, field: name });
+}
+
+/** The settings form (RB): values, the stored leagues, restart notes. */
+export function renderSettings(s, edited, status) {
+  const v = edited || (s && s.values) || {};
+  const restartFields = (s && s.restart_fields) || [];
+  const rows = [];
+  const restart = (n) => restartFields.includes(n);
+  for (const [name, options] of Object.entries(SELECTS)) {
+    rows.push(fieldRow(name.replace("_", " "), name, select(name, options, v[name]), restart(name)));
+  }
+  const realm = v.realm || "intl";
+  const stored = ((s && s.leagues_by_realm) || {})[realm] || [];
+  const league = ((v.leagues || {})[realm]) || "";
+  rows.push(fieldRow(`league (${realm})`, "league", select("league", ["", ...stored], league), false));
+  rows.push(fieldRow("theme", "theme", select("theme", (s && s.themes) || ["dark"], v.theme), false));
+  rows.push(fieldRow("accent", "accent", el("input", "text", [], { type: "text", value: v.accent || "", field: "accent" }), false));
+  for (const [name, [lo, hi]] of Object.entries(NUMBERS)) {
+    rows.push(
+      fieldRow(name.replace("_", " "), name, el("input", "num", [], { type: "number", value: v[name], step: 1, min: lo, max: hi, field: name }), false),
+    );
+  }
+  for (const name of BOOLS) {
+    rows.push(fieldRow(name, name, el("input", "check", [], { type: "checkbox", checked: !!v[name], field: name }), restart(name)));
+  }
+  for (const name of HOTKEYS) {
+    rows.push(
+      fieldRow(
+        name.replace("_", " "),
+        name,
+        el("span", "chord", [t(v[name] || "(off)"), button("Press keys", "capture", { field: name })]),
+        false,
+      ),
+    );
+  }
+  const pending = (s && s.restart_pending) || [];
   return el("div", "settings", [
     el("h1", "header", [t("Settings")]),
-    el("p", "", [t("Edit this file and restart the app to change them:")]),
     el("p", "path", [t((s && s.path) || "")]),
-    ...list("Current values", lines),
-    ...list("Leagues", (s && s.leagues) || []),
+    el("p", "", [t("Background: put background.png, .jpg or .webp (at most 2 MB) into this folder; open it from the tray menu.")]),
+    ...rows,
+    el("div", "buttons", [button("Save", "save"), button("Refresh leagues", "refresh_leagues"), button("Open the settings page in the browser", "localhost_start"), button("Stop the settings page", "localhost_stop")]),
+    el("p", "status", [t(status || "")]),
+    ...list("Waiting for a restart", pending),
     ...list("Notes", (s && s.notes) || []),
   ]);
 }

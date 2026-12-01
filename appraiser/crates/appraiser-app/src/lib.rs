@@ -4,6 +4,7 @@
 pub mod bridge;
 pub mod catalog;
 pub mod dev;
+pub mod hub;
 pub mod icon;
 pub mod nav;
 pub mod winspec;
@@ -16,15 +17,19 @@ use appraiser_core::ninja;
 use appraiser_core::price::summarize;
 use appraiser_core::query::{QueryOptions, Realm};
 use appraiser_net::Transport;
+use appraiser_shell::background::{load_background, Background};
 use appraiser_shell::capture::{Capture, CaptureOutcome};
-use appraiser_shell::hotkeys::{HotkeyGuard, FOREGROUND_CHECK_MS};
+use appraiser_shell::focus::{Focus, FocusEffect, FocusState};
+use appraiser_shell::hotkeys::{HotkeySet, HotkeySlot, FOREGROUND_CHECK_MS};
+use appraiser_shell::localhost::LocalServer;
+use appraiser_shell::log::{Log, LogCategory, LogLevel};
 use appraiser_shell::model::{
     open_plan, ErrorState, NinjaRequest, PanelAction, PanelEffect, PanelModel, PanelSession,
     PriceBlock, PriceKind, RateState,
 };
-use appraiser_shell::overlay::{place, Overlay, OPEN_CHECK_MS};
+use appraiser_shell::overlay::{place, Overlay, PanelMode, OPEN_CHECK_MS};
 use appraiser_shell::platform::Platform;
-use appraiser_shell::settings::{self, Settings};
+use appraiser_shell::settings::{self, parse_hotkey, Settings};
 use catalog::Catalog;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -61,10 +66,35 @@ impl appraiser_shell::platform::Clock for ShellClock {
 /// Default panel height used to place it before the first frame.
 pub const PANEL_HEIGHT: i32 = 560;
 
+/// What the binary does with its windows after a state change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowRequest {
+    /// Make the panel focusable and focus it (FT2).
+    FocusPanel,
+    /// Give up focus and restore the panel's no-activate style (FT2).
+    RestoreNoActivate,
+    OpenMenu,
+    CloseMenu,
+    /// Show and focus one of the ordinary windows (`paste`, `settings`, `log`).
+    Show(&'static str),
+}
+
 pub struct AppState {
     cfg: AppConfig,
     settings: Settings,
-    hotkeys: HotkeyGuard,
+    hotkeys: HotkeySet,
+    focus: Focus,
+    menu_open: bool,
+    requests: Vec<WindowRequest>,
+    hub: hub::SharedHub,
+    seen_generation: u64,
+    /// Fields that take effect after a restart keep their start values here (RB4).
+    realm_at_start: String,
+    mode_at_start: PanelMode,
+    localhost_allowed: bool,
+    server: Option<LocalServer>,
+    log: Log,
+    background: Option<String>,
     platform: Box<dyn Platform>,
     capture: Capture,
     overlay: Overlay,
@@ -89,14 +119,47 @@ impl AppState {
     /// Builds the state. Sends nothing (PM8).
     pub fn new(cfg: AppConfig, platform: Box<dyn Platform>) -> AppState {
         let loaded = settings::load(&cfg.settings_dir);
-        AppState {
-            hotkeys: HotkeyGuard::new(loaded.hotkey.clone()),
+        let mode = if loaded.settings.panel_mode == "window" {
+            PanelMode::Window
+        } else {
+            PanelMode::Overlay
+        };
+        let mut overlay = Overlay::default();
+        overlay.set_mode(mode);
+        let now = cfg.clock.now_ms();
+        let log = Log::open(
+            &cfg.settings_dir.join("tray.log"),
+            LogLevel::parse(&loaded.settings.log_level),
+            now,
+        );
+        let hub = hub::SharedHub::new(
+            cfg.settings_dir.clone(),
+            cfg.cache_dir.clone(),
+            loaded.settings.clone(),
+        );
+        let mut app = AppState {
+            hotkeys: HotkeySet::new(
+                loaded.hotkey.clone(),
+                loaded.locked_hotkey.clone(),
+                loaded.focus_hotkey.clone(),
+            ),
+            focus: Focus::default(),
+            menu_open: false,
+            requests: Vec::new(),
+            hub,
+            seen_generation: 0,
+            realm_at_start: loaded.settings.realm.clone(),
+            mode_at_start: mode,
+            localhost_allowed: loaded.settings.localhost,
+            server: None,
+            log,
+            background: None,
             settings: loaded.settings,
             notes: loaded.warnings,
             cfg,
             platform,
             capture: Capture::new(),
-            overlay: Overlay::default(),
+            overlay,
             catalogs: HashMap::new(),
             session: None,
             session_id: 0,
@@ -111,7 +174,338 @@ impl AppState {
             rate_log: Vec::new(),
             leagues: Vec::new(),
             opened: Vec::new(),
+        };
+        app.leagues = app
+            .hub
+            .lock()
+            .leagues
+            .get(&app.realm_at_start)
+            .cloned()
+            .unwrap_or_default();
+        app.load_background();
+        app.log(LogCategory::Settings, "started");
+        app
+    }
+
+    fn log(&mut self, cat: LogCategory, text: &str) {
+        let now = self.cfg.clock.now_ms();
+        self.log.log(now, cat, text);
+    }
+
+    fn load_background(&mut self) {
+        self.background = None;
+        if !self.settings.background {
+            return;
         }
+        match load_background(&self.cfg.settings_dir) {
+            Background::Image(url) => self.background = Some(url),
+            Background::None => {}
+            Background::Rejected(note) => {
+                self.log(LogCategory::Error, &note);
+                if !self.notes.contains(&note) {
+                    self.notes.push(note);
+                }
+            }
+        }
+    }
+
+    /// Adopts settings changed through the hub (settings window or localhost page): hotkeys
+    /// re-register at once, appearance reaches the view, an open panel is rebuilt for a new
+    /// league; realm, panel mode and the localhost switch wait for a restart (RB4).
+    fn sync_settings(&mut self) {
+        let (generation, mut fresh, changed, leagues) = {
+            let mut h = self.hub.lock();
+            if h.generation == self.seen_generation {
+                return;
+            }
+            (
+                h.generation,
+                h.settings.clone(),
+                std::mem::take(&mut h.changed),
+                h.leagues
+                    .get(&self.realm_at_start)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        };
+        self.seen_generation = generation;
+        self.leagues = leagues;
+        fresh.realm = self.realm_at_start.clone();
+        fresh.panel_mode = self.settings.panel_mode.clone();
+        fresh.localhost = self.localhost_allowed;
+        let old = std::mem::replace(&mut self.settings, fresh);
+        if changed.iter().any(|c| c != "panel_pos") {
+            let mut names = changed.clone();
+            names.retain(|c| c != "panel_pos");
+            names.dedup();
+            self.log(
+                LogCategory::Settings,
+                &format!("settings changed: {}", names.join(", ")),
+            );
+        }
+        let slot_text = |s: &Settings, slot: HotkeySlot| match slot {
+            HotkeySlot::Price => s.hotkey.clone(),
+            HotkeySlot::Locked => s.locked_hotkey.clone(),
+            HotkeySlot::Focus => s.focus_hotkey.clone(),
+        };
+        for slot in [HotkeySlot::Price, HotkeySlot::Locked, HotkeySlot::Focus] {
+            let (a, b) = (slot_text(&old, slot), slot_text(&self.settings, slot));
+            if a != b {
+                let hk = parse_hotkey(&b).ok();
+                self.hotkeys.rebind(slot, hk, self.platform.as_mut());
+                self.log(LogCategory::Hotkey, &format!("{slot:?} hotkey rebound"));
+            }
+        }
+        self.log
+            .set_level(LogLevel::parse(&self.settings.log_level));
+        if old.background != self.settings.background
+            || changed.iter().any(|c| c.starts_with("background"))
+        {
+            self.load_background();
+        }
+        let realm = self.realm_at_start.clone();
+        if old.leagues.get(&realm) != self.settings.leagues.get(&realm) {
+            if let Some(text) = self.session.as_ref().map(|s| s.item_text().to_string()) {
+                let locked = self.overlay.is_locked();
+                let rect = self.overlay.rect();
+                if self.open_text(&text).is_ok() && locked {
+                    if let Some(r) = rect {
+                        self.overlay.open_locked(r);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A settings patch from the settings window (RB): the changed field names and those that
+    /// wait for a restart, or the field errors.
+    pub fn set_settings(
+        &mut self,
+        patch: &serde_json::Value,
+    ) -> Result<Vec<String>, Vec<appraiser_shell::patch::FieldError>> {
+        let r = self.hub.apply(patch);
+        self.sync_settings();
+        r
+    }
+
+    /// The settings view (UI12, RB).
+    pub fn settings_view(&self) -> serde_json::Value {
+        self.hub.view(&self.notes)
+    }
+
+    /// Stored league lists per realm.
+    pub fn stored_leagues(&self, realm: &str) -> Vec<String> {
+        self.hub
+            .lock()
+            .leagues
+            .get(realm)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Requests for the binary's windows since the last call.
+    pub fn take_window_requests(&mut self) -> Vec<WindowRequest> {
+        std::mem::take(&mut self.requests)
+    }
+
+    pub fn request_window(&mut self, r: WindowRequest) {
+        self.requests.push(r);
+    }
+
+    pub fn focus_state(&self) -> FocusState {
+        self.focus.state()
+    }
+
+    pub fn menu_is_open(&self) -> bool {
+        self.menu_open
+    }
+
+    pub fn panel_locked(&self) -> bool {
+        self.overlay.is_locked()
+    }
+
+    /// The panel mode in force (LK5; a change waits for a restart).
+    pub fn panel_mode(&self) -> PanelMode {
+        self.mode_at_start
+    }
+
+    pub fn background(&self) -> Option<&str> {
+        self.background.as_deref()
+    }
+
+    fn apply_focus_effect(&mut self, e: FocusEffect) {
+        match e {
+            FocusEffect::Nothing => {}
+            FocusEffect::FocusPanel => self.requests.push(WindowRequest::FocusPanel),
+            FocusEffect::RestoreNoActivate => self.requests.push(WindowRequest::RestoreNoActivate),
+            FocusEffect::ClosePanel => {
+                self.requests.push(WindowRequest::RestoreNoActivate);
+                self.overlay.close();
+                self.close_session();
+            }
+            FocusEffect::OpenMenu => {
+                self.menu_open = true;
+                self.requests.push(WindowRequest::OpenMenu);
+            }
+            FocusEffect::CloseMenu => {
+                self.menu_open = false;
+                self.requests.push(WindowRequest::CloseMenu);
+            }
+        }
+    }
+
+    /// The focus hotkey (FT1).
+    pub fn focus_toggle(&mut self) -> FocusEffect {
+        let e = self
+            .focus
+            .toggle(self.session.is_some(), self.platform.as_mut());
+        self.log(LogCategory::Hotkey, &format!("focus toggle: {e:?}"));
+        self.apply_focus_effect(e);
+        e
+    }
+
+    /// Esc in the focused panel or menu (FT2, LK1, FM1).
+    pub fn escape(&mut self) {
+        let locked = self.overlay.is_locked();
+        let e = self.focus.escape(locked, self.platform.as_mut());
+        if e == FocusEffect::Nothing && self.session.is_some() {
+            self.overlay.close();
+            self.close_session();
+        }
+        self.apply_focus_effect(e);
+    }
+
+    /// The menu lost focus or closed itself (FM1).
+    pub fn menu_closed(&mut self) {
+        if self.menu_open {
+            self.menu_open = false;
+            self.focus.menu_closed(self.platform.as_mut());
+            self.requests.push(WindowRequest::CloseMenu);
+        }
+    }
+
+    /// A timing or window event from the binary, for the log (OW2: hotkey to panel shown).
+    pub fn log_event(&mut self, cat: LogCategory, text: &str) {
+        self.log(cat, text);
+    }
+
+    /// Opens the settings folder (W4-2, RA3): only that folder, checked by the opener.
+    pub fn open_settings_folder(&mut self) {
+        let dir = self.cfg.settings_dir.clone();
+        let _ = std::fs::create_dir_all(&dir);
+        if appraiser_shell::opener::folder_openable(&dir, &self.cfg.settings_dir) {
+            if let Err(e) = self.platform.open_folder(&dir) {
+                self.log(
+                    LogCategory::Error,
+                    &format!("settings folder not opened: {e}"),
+                );
+            }
+        }
+    }
+
+    /// The panel's pin control (LK2).
+    pub fn pin(&mut self) {
+        self.overlay.pin();
+    }
+
+    /// The panel's return-to-game control.
+    pub fn focus_game(&mut self) {
+        let e = self.focus.focus_game(self.platform.as_mut());
+        self.apply_focus_effect(e);
+    }
+
+    /// The panel's header was dragged (LK4): clamped, remembered per mode.
+    pub fn drag_to(&mut self, x: f64, y: f64) -> Option<appraiser_shell::platform::Rect> {
+        let r = self.overlay.drag_to(x, y, self.platform.as_ref())?;
+        let mode = match self.mode_at_start {
+            PanelMode::Overlay => "overlay",
+            PanelMode::Window => "window",
+        };
+        let _ = self
+            .hub
+            .apply(&serde_json::json!({"panel_pos": {mode: [r.left, r.top]}}));
+        self.sync_settings();
+        Some(r)
+    }
+
+    /// Opens the floating menu (FM1); it sends nothing (FM3).
+    pub fn open_menu(&mut self) -> serde_json::Value {
+        if !self.menu_open {
+            self.menu_open = true;
+            self.requests.push(WindowRequest::OpenMenu);
+        }
+        bridge::get_view(self)
+    }
+
+    /// The divine-to-exalted rate and its 7-day change from the poe.ninja cache file only.
+    pub fn cached_divine_rate(&self) -> Option<String> {
+        let league = self.settings.leagues.get(&self.realm_at_start)?;
+        let p = self
+            .cfg
+            .cache_dir
+            .as_ref()?
+            .join("ninja")
+            .join("poe2")
+            .join(appraiser_core::link::percent_encode(league))
+            .join("Currency.json");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        let ov = ninja::parse_exchange_overview(&v["response"].to_string()).ok()?;
+        let q = ninja::currency_quote(&ov, "divine", None)?;
+        let ex = q.rate_exalted?.0;
+        let mut line = format!("1 divine = {} exalted", fmt(ex));
+        if let Some(c) = q.change_pct {
+            line.push_str(&format!(
+                " ({:+}% over 7 days)",
+                fmt(c.0).parse::<f64>().unwrap_or(c.0)
+            ));
+        }
+        Some(line)
+    }
+
+    /// Log lines in the ring, filtered (LG3).
+    pub fn log_lines(&self, cat: Option<LogCategory>, text: &str) -> Vec<String> {
+        self.log.lines(cat, text)
+    }
+
+    /// Starts the localhost settings page and opens it in the browser (LH, C4-1). Returns
+    /// whether it runs; never the token or the URL.
+    pub fn localhost_start(&mut self) -> Result<bool, String> {
+        if !self.localhost_allowed {
+            return Err("the localhost page is off; turn it on in the settings and restart".into());
+        }
+        if self.server.as_ref().is_some_and(|s| s.is_running()) {
+            return Ok(true);
+        }
+        let server = LocalServer::start(
+            Arc::new(hub::HubApi(self.hub.clone())),
+            Arc::new(ShellClock(self.cfg.clock.clone())),
+            hub::local_page_files(),
+        )
+        .map_err(|e| format!("the localhost page could not start: {e}"))?;
+        appraiser_shell::opener::set_local_page(Some(server.page()));
+        let url = server.url();
+        let port = server.local_addr().port();
+        self.server = Some(server);
+        self.log(
+            LogCategory::Settings,
+            &format!("localhost page started on port {port}"),
+        );
+        if appraiser_shell::opener::url_openable(&url) && self.platform.open_url(&url).is_ok() {
+            self.opened.push(url);
+        }
+        Ok(true)
+    }
+
+    pub fn localhost_stop(&mut self) {
+        if let Some(s) = self.server.take() {
+            s.stop();
+            appraiser_shell::opener::set_local_page(None);
+            self.log(LogCategory::Settings, "localhost page stopped");
+        }
+    }
+
+    pub fn localhost_running(&self) -> bool {
+        self.server.as_ref().is_some_and(|s| s.is_running())
     }
 
     fn now(&self) -> u64 {
@@ -119,7 +513,7 @@ impl AppState {
     }
 
     fn realm(&self) -> Realm {
-        appraiser_core::query::parse_realm(&self.settings.realm).unwrap_or(Realm::Intl)
+        appraiser_core::query::parse_realm(&self.realm_at_start).unwrap_or(Realm::Intl)
     }
 
     fn trade_base(&self) -> String {
@@ -164,14 +558,26 @@ impl AppState {
         if now.saturating_sub(self.last_foreground_check) >= FOREGROUND_CHECK_MS {
             self.last_foreground_check = now;
             self.hotkeys.tick(self.platform.as_mut());
+            self.focus.note_foreground(self.platform.as_ref());
         }
-        if self.overlay.is_open() && now.saturating_sub(self.last_overlay_check) >= OPEN_CHECK_MS {
+        // OV3; LK3 and LK5: no key-state read for a locked panel or in window mode
+        if self.overlay.needs_checks()
+            && self.focus.state() != FocusState::Panel
+            && now.saturating_sub(self.last_overlay_check) >= OPEN_CHECK_MS
+        {
             self.last_overlay_check = now;
-            let ctrl = self.platform.modifiers().ctrl;
-            let cursor = self.platform.cursor();
-            if self.overlay.tick(ctrl, cursor).is_some() {
+            if self.overlay.watch(self.platform.as_ref()).is_some() {
                 self.close_session();
             }
+        }
+        self.sync_settings();
+        if self.server.as_ref().is_some_and(|s| !s.is_running()) {
+            self.server = None;
+            appraiser_shell::opener::set_local_page(None);
+            self.log(
+                LogCategory::Settings,
+                "localhost page stopped after 10 idle minutes",
+            );
         }
         while let Some(ev) = self.worker.as_ref().and_then(|w| w.poll()) {
             self.on_event(ev);
@@ -182,7 +588,18 @@ impl AppState {
         let current = self.session_id;
         match ev {
             Event::Done { .. } => self.pending = self.pending.saturating_sub(1),
-            Event::Leagues(l) => self.leagues = l,
+            Event::Leagues(l) => {
+                self.log(LogCategory::Net, &format!("{} leagues fetched", l.len()));
+                let realm = self.realm_at_start.clone();
+                self.hub.store_leagues(&realm, l.clone());
+                self.leagues = l;
+            }
+            Event::Request { line, headers } => {
+                self.log(LogCategory::Net, &line);
+                let now = self.cfg.clock.now_ms();
+                self.log
+                    .verbose(now, LogCategory::Net, &format!("{line} {headers}"));
+            }
             Event::Waiting {
                 session,
                 until_ms,
@@ -228,6 +645,13 @@ impl AppState {
                 if summary.unpriced > 0 {
                     lines.push(format!("without price: {}", summary.unpriced));
                 }
+                self.log(
+                    LogCategory::Price,
+                    &format!(
+                        "search done: {} listings fetched of {total} found",
+                        listings.len()
+                    ),
+                );
                 let converted = self
                     .currency
                     .as_ref()
@@ -440,15 +864,67 @@ impl AppState {
 
     /// The price-check hotkey fired.
     pub fn hotkey_pressed(&mut self) -> CaptureOutcome {
+        self.hotkey_slot_pressed(HotkeySlot::Price)
+    }
+
+    /// One of the three hotkeys fired (SH3, LK1, FT1).
+    pub fn hotkey_slot_pressed(&mut self, slot: HotkeySlot) -> CaptureOutcome {
+        if slot == HotkeySlot::Focus {
+            self.focus_toggle();
+            return CaptureOutcome::NotInGame;
+        }
         let clock = ShellClock(self.cfg.clock.clone());
         let out = self
             .capture
             .press(self.platform.as_mut(), &clock, self.settings.copy_mode);
-        if let CaptureOutcome::Item(text) = &out {
-            let text = text.clone();
-            if let Err(e) = self.open_text(&text) {
-                self.notes.push(e.text());
+        let what = match &out {
+            CaptureOutcome::Item(_) => "item copied",
+            CaptureOutcome::NotInGame => "not in game",
+            CaptureOutcome::Busy => "dropped (busy)",
+            CaptureOutcome::NoItem => "no item under the cursor",
+            CaptureOutcome::NotAnItem => "not an item",
+        };
+        self.log(LogCategory::Hotkey, &format!("{slot:?} hotkey: {what}"));
+        match &out {
+            CaptureOutcome::Item(text) => {
+                let text = text.clone();
+                if self.menu_open {
+                    self.menu_closed();
+                }
+                let was_locked = self.overlay.is_locked();
+                let rect = self.overlay.rect();
+                match self.open_text(&text) {
+                    Ok(()) => {
+                        if slot == HotkeySlot::Locked || was_locked {
+                            // a locked panel stays where it is; its content changes (LK1); a new
+                            // one opens at the remembered position, re-clamped (LK4)
+                            let remembered = self.settings.panel_pos.get("overlay").map(|p| {
+                                let (w, h) = self
+                                    .overlay
+                                    .rect()
+                                    .map(|r| (r.width(), r.height()))
+                                    .unwrap_or((self.settings.panel_width as i32, PANEL_HEIGHT));
+                                Overlay::restore(*p, w, h, self.platform.as_ref())
+                            });
+                            let r = rect
+                                .filter(|_| was_locked)
+                                .or(remembered)
+                                .or(self.overlay.rect())
+                                .unwrap_or_default();
+                            self.overlay.open_locked(r);
+                        }
+                    }
+                    Err(e) => {
+                        self.log(LogCategory::Error, &e.text());
+                        self.notes.push(e.text());
+                    }
+                }
             }
+            o if slot == HotkeySlot::Locked && self.overlay.locked_hotkey_outcome(o).is_some() => {
+                self.focus.panel_closed(self.platform.as_mut());
+                self.close_session();
+            }
+            _ => {}
         }
         out
     }
@@ -499,10 +975,33 @@ impl AppState {
         let plan = open_plan(session.item(), realm, group.as_ref().map(|g| g.1.as_str()));
         self.close_session();
         self.session_id += 1;
-        let cursor = self.platform.cursor();
-        let work = self.platform.work_area_at(cursor);
         let width = self.settings.panel_width as i32;
-        self.overlay.open(place(cursor, width, PANEL_HEIGHT, work));
+        let rect = match (self.mode_at_start, self.overlay.rect()) {
+            // window mode and a locked panel keep their place (LK1, LK5)
+            (_, Some(r)) if self.overlay.is_locked() => r,
+            (PanelMode::Window, None) => {
+                let pos = self
+                    .settings
+                    .panel_pos
+                    .get("window")
+                    .copied()
+                    .unwrap_or((100, 100));
+                Overlay::restore(pos, width, PANEL_HEIGHT, self.platform.as_ref())
+            }
+            _ => {
+                let cursor = self.platform.cursor();
+                let work = self.platform.work_area_at(cursor);
+                place(cursor, width, PANEL_HEIGHT, work)
+            }
+        };
+        self.overlay.open(rect);
+        self.log(
+            LogCategory::Price,
+            &format!(
+                "panel opened (plan: search {}, exchange {})",
+                plan.search, plan.exchange
+            ),
+        );
         let base = self.trade_base();
         let ninja_ok = self.ninja_ok();
         let id = self.session_id;
@@ -540,8 +1039,10 @@ impl AppState {
             if let Some((want, _)) = &group {
                 let have = exchange::default_have(want);
                 self.exchange_pair = Some((want.clone(), have.to_string()));
-                let body = exchange::build_exchange(want, have, exchange::DEFAULT_EXCHANGE_STATUS)
-                    .to_string();
+                // E2: the exchange status setting (default `any`)
+                let status = exchange::parse_exchange_status(&self.settings.exchange_status)
+                    .unwrap_or_else(|_| exchange::DEFAULT_EXCHANGE_STATUS.to_string());
+                let body = exchange::build_exchange(want, have, &status).to_string();
                 self.submit(Job::Exchange {
                     session: id,
                     base,
@@ -571,6 +1072,7 @@ impl AppState {
                 }
                 s.set_error(None);
                 let (id, base) = (self.session_id, self.trade_base());
+                self.log(LogCategory::Price, "search sent");
                 if self.ninja_ok() && self.currency.is_none() {
                     self.submit(Job::Ninja {
                         session: id,
@@ -612,6 +1114,11 @@ impl AppState {
             PanelEffect::Close => {
                 self.overlay.close();
                 self.close_session();
+                let was_panel = self.focus.state() == FocusState::Panel;
+                self.focus.panel_closed(self.platform.as_mut());
+                if was_panel {
+                    self.requests.push(WindowRequest::RestoreNoActivate);
+                }
             }
         }
     }
@@ -658,6 +1165,7 @@ impl AppState {
 
     /// Tray menu: Refresh leagues.
     pub fn refresh_leagues(&mut self) {
+        self.log(LogCategory::Net, "refresh leagues");
         let base = self.trade_base();
         self.submit(Job::Leagues { base });
     }
@@ -697,6 +1205,39 @@ fn fmt(v: f64) -> String {
 
 /// The synthetic item the self-test prices offline.
 pub const SELF_TEST_ITEM: &str = "Item Class: Rings\nRarity: Rare\nSelf Test Loop\nSapphire Ring\n--------\nItem Level: 79\n--------\n+24% to Cold Resistance (implicit)\n--------\n+52 to maximum Life\n+31% to Fire Resistance\n";
+
+/// UI4x-3: the localhost server on loopback, one valid GET and one refused request with a wrong
+/// token through a plain TCP client, then a stop and a closed port.
+fn self_test_localhost(app: &AppState) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let server = LocalServer::start(
+        Arc::new(hub::HubApi(app.hub.clone())),
+        Arc::new(appraiser_shell::platform::SystemClock),
+        hub::local_page_files(),
+    )
+    .map_err(|e| format!("localhost: {e}"))?;
+    let port = server.local_addr().port();
+    let (_, token) = server.page();
+    let get = |path: &str| -> Result<String, String> {
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+        let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        c.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes())
+            .map_err(|e| e.to_string())?;
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        Ok(out.lines().next().unwrap_or("").to_string())
+    };
+    let ok = get(&format!("/{token}/api/settings"))?;
+    let refused = get(&format!("/{}/api/settings", "0".repeat(32)))?;
+    server.stop();
+    let closed = std::net::TcpStream::connect(("127.0.0.1", port)).is_err();
+    if !ok.contains(" 200 ") || !refused.contains(" 404 ") || !closed {
+        return Err(format!(
+            "localhost round trip failed: {ok} / {refused} / closed {closed}"
+        ));
+    }
+    Ok("localhost round trip (200, wrong token 404, port closed)".to_string())
+}
 
 /// `appraiser-tray --self-test` (UI13): state with settings in a temporary folder, the
 /// view-model of an embedded synthetic item serialised, the commands `get_view` and one `act`
@@ -748,8 +1289,9 @@ pub fn self_test() -> Result<String, String> {
         {
             return Err("the commands did not answer as expected".to_string());
         }
+        let local = self_test_localhost(&app)?;
         Ok(format!(
-            "self-test ok: view of {} bytes, {rows} filters, get_view and act answered, no window, no request",
+            "self-test ok: view of {} bytes, {rows} filters, get_view and act answered, {local}, no window, no request",
             text.len()
         ))
     })();

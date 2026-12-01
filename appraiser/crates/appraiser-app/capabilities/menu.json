@@ -1,0 +1,14 @@
+{
+  "identifier": "menu",
+  "description": "The menu window: its own commands only (C4-3).",
+  "local": true,
+  "windows": [
+    "menu"
+  ],
+  "permissions": [
+    "allow-get-view",
+    "allow-menu-action",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

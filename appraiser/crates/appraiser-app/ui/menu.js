@@ -1,0 +1,37 @@
+// The floating menu (FM).
+import { renderMenu, menuKey, MENU_ENTRIES } from "./render.js";
+import { mount, applyAppearance } from "./mount.js";
+import { getView, menuAction, onView } from "./bridge.js";
+
+const root = document.getElementById("root");
+const status = document.getElementById("status");
+let selected = 0;
+let view = null;
+
+function show(v) {
+  view = v;
+  applyAppearance(document.documentElement, v.appearance);
+  mount(document, root, renderMenu(v.menu, selected), onAction);
+}
+
+function send(a) {
+  menuAction(a).then(show, (e) => (status.textContent = String(e)));
+}
+
+function onAction(a) {
+  if (a.action === "field" && a.name === "league") send({ action: "set_league", league: a.value });
+  else if (a.action !== "field") send(a);
+}
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.target && ev.target.tagName === "SELECT" && ev.key !== "Escape") return;
+  const r = menuKey(selected, MENU_ENTRIES.length, ev.key);
+  selected = r.index;
+  if (r.close) send({ action: "close" });
+  else if (r.activate) send({ action: MENU_ENTRIES[selected][1] });
+  else if (view) show(view);
+});
+window.addEventListener("blur", () => send({ action: "close" }));
+
+getView().then(show, (e) => (status.textContent = String(e)));
+onView(show);

@@ -886,10 +886,17 @@ fn bx_exchange_from_the_cli() {
     let r = t.requests();
     assert_eq!(r.len(), 1, "one exchange request");
     let body: Value = serde_json::from_str(&r[0].body).unwrap();
-    assert_eq!(body["query"]["status"]["option"], "online");
+    // E2 (deliberate update): the exchange status defaults to `any`, named in the output
+    assert_eq!(body["query"]["status"]["option"], "any");
     assert_eq!(body["query"]["have"][0], "chaos");
     assert_eq!(body["engine"], "new");
     assert!(o.out.contains("3 offers"), "{}", o.out);
+    assert!(o.out.contains("status any"), "{}", o.out);
+    assert!(
+        o.out.contains("%22option%22%3A%22any%22"),
+        "link carries the status: {}",
+        o.out
+    );
     assert!(
         o.out.contains("/trade2/exchange/poe2/Test%20League?q="),
         "{}",
@@ -1326,4 +1333,39 @@ fn s3_exchange_offers_detail_has_amounts_and_no_ids() {
     for bad in ["tester_", "aaa1", "whisper", "account", "indexed"] {
         assert!(!o.out.contains(bad), "{bad} in {}", o.out);
     }
+}
+
+/// E3 at the CLI: a book with fewer than three usable offers says it is too thin to price.
+#[test]
+fn e3_thin_book_line() {
+    let cache = tmp("bx-thin");
+    refreshed(&cache, "intl", SystemClock.now_ms());
+    let mut offers = String::new();
+    for i in 0..1 {
+        offers.push_str(&format!(
+            "\"j{i}\":{{\"id\":\"j{i}\",\"item\":null,\"listing\":{{\"offers\":[{{\"exchange\":{{\"currency\":\"divine\",\"amount\":1}},\"item\":{{\"currency\":\"exalted\",\"amount\":1,\"stock\":5}}}}]}}}},"
+        ));
+    }
+    offers.push_str("\"k\":{\"id\":\"k\",\"item\":null,\"listing\":{\"offers\":[{\"exchange\":{\"currency\":\"divine\",\"amount\":400},\"item\":{\"currency\":\"exalted\",\"amount\":1,\"stock\":5}}]}}");
+    let body = format!("{{\"id\":\"T\",\"result\":{{{offers}}}}}");
+    let t = MockServer::start(move |_, _| MockResponse::json(200, &body));
+    let dd = data_dir();
+    let o = run_net(
+        &[
+            "price",
+            &item("currency_stack"),
+            "--league",
+            L,
+            "--data-dir",
+            &dd,
+            "--source",
+            "trade",
+            "--base-url",
+            &t.url(),
+        ],
+        &cache,
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("too thin to price"), "{}", o.out);
+    assert!(!o.out.contains(", median "), "{}", o.out);
 }

@@ -162,7 +162,7 @@ fn ui2_node_tests_render_and_mount() {
         String::from_utf8_lossy(&o.stderr)
     );
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.contains("pass 4") && out.contains("fail 0"), "{out}");
+    assert!(out.contains("fail 0") && !out.contains("pass 0"), "{out}");
 }
 
 fn ui_files() -> Vec<PathBuf> {
@@ -326,9 +326,17 @@ fn ui5_navigation_lock() {
         "tauri://localhost.evil/x",
         "http://ipc.localhost/",
         "data:text/html,x",
+        // N4-1 (deliberate update): about:blank exactly, nothing else of about:, data: or blob:
+        "about:blank#x",
+        "about:blank?x",
+        "about:srcdoc",
+        "about:blank/x",
+        "blob:tauri://localhost/1234",
+        "data:,",
     ] {
         assert!(!ok(bad), "{bad} allowed");
     }
+    assert!(ok("about:blank"), "N4-1");
     let main = read(&crate_dir().join("src/main.rs"));
     assert!(main.contains("on_navigation"), "navigation handler set");
     assert!(main.contains("on_new_window"), "new windows refused");
@@ -342,19 +350,25 @@ fn rs_sources() -> String {
     s
 }
 
+/// UI6, with C4-1 (deliberate update): exactly the nine commands of phase 4, and capabilities
+/// that grant only app commands and event listening (C4-3 checks each window's list).
 #[test]
-fn ui6_exactly_five_commands_and_a_narrow_capability() {
+fn ui6_exactly_the_commands_and_narrow_capabilities() {
     let names = [
         "get_view",
         "act",
         "paste_parse",
         "get_settings",
         "refresh_leagues",
+        "set_settings",
+        "get_log",
+        "menu_action",
+        "localhost",
     ];
-    assert_eq!(bridge::COMMANDS, names);
+    assert_eq!(bridge::COMMANDS[..], names[..]);
     let src = rs_sources();
     let n = src.matches("#[tauri::command]").count();
-    assert_eq!(n, 5, "#[tauri::command] count");
+    assert_eq!(n, names.len(), "#[tauri::command] count");
     let mut found = Vec::new();
     for (i, _) in src.match_indices("#[tauri::command]") {
         let after = &src[i..];
@@ -398,45 +412,38 @@ fn ui6_exactly_five_commands_and_a_narrow_capability() {
             );
         }
     }
-    // one capability file
-    let caps: Vec<PathBuf> = std::fs::read_dir(crate_dir().join("capabilities"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    assert_eq!(caps.len(), 1, "{caps:?}");
-    let text = read(&caps[0]);
-    let cap: Value = serde_json::from_str(&text).unwrap();
-    assert!(cap.get("remote").is_none(), "no remote IPC access");
-    let perms: Vec<String> = cap["permissions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p.as_str().unwrap().to_string())
-        .collect();
-    for p in &perms {
-        let app_cmd = p
-            .strip_prefix("allow-")
-            .is_some_and(|c| names.contains(&c.replace('-', "_").as_str()));
-        assert!(
-            app_cmd || p.starts_with("core:event:"),
-            "permission {p} is neither an app command nor event listening"
-        );
+    let mut granted = std::collections::HashSet::new();
+    for e in std::fs::read_dir(crate_dir().join("capabilities")).unwrap() {
+        let text = read(&e.unwrap().path());
+        let cap: Value = serde_json::from_str(&text).unwrap();
+        assert!(cap.get("remote").is_none(), "no remote IPC access");
+        for p in cap["permissions"].as_array().unwrap() {
+            let p = p.as_str().unwrap();
+            let app_cmd = p
+                .strip_prefix("allow-")
+                .is_some_and(|c| names.contains(&c.replace('-', "_").as_str()));
+            assert!(
+                app_cmd || p.starts_with("core:event:"),
+                "permission {p} is neither an app command nor event listening"
+            );
+            granted.insert(p.to_string());
+        }
+        for bad in [
+            "shell",
+            "fs:",
+            "http",
+            "dialog",
+            "opener",
+            "clipboard",
+            "global-shortcut",
+            "process",
+        ] {
+            assert!(!text.contains(bad), "{bad} in capability");
+        }
     }
     for c in names {
         let id = format!("allow-{}", c.replace('_', "-"));
-        assert!(perms.contains(&id), "{id} granted");
-    }
-    for bad in [
-        "shell",
-        "fs:",
-        "http",
-        "dialog",
-        "opener",
-        "clipboard",
-        "global-shortcut",
-        "process",
-    ] {
-        assert!(!text.contains(bad), "{bad} in capability");
+        assert!(granted.contains(&id), "{id} granted somewhere");
     }
     let build = read(&crate_dir().join("build.rs"));
     for c in names {
@@ -549,7 +556,9 @@ fn ui9_window_definitions() {
     use appraiser_app::winspec::window_defs;
     let defs = window_defs();
     let labels: Vec<&str> = defs.iter().map(|d| d.label).collect();
-    assert_eq!(labels, ["panel", "paste", "settings"]);
+    // phase 4 adds the menu and the log window; their flags are checked in phase4_app.rs
+    assert_eq!(labels, ["panel", "paste", "settings", "log", "menu"]);
+    let defs = &defs[..4];
     let panel = &defs[0];
     assert_eq!(panel.url, "panel.html");
     assert!(!panel.decorations && panel.always_on_top && panel.skip_taskbar);

@@ -1477,7 +1477,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                     };
                     let s = exchange::summarize_exchange(&offers, reference);
                     if !json_mode {
-                        say!(io.out, "{}", exchange_line(&s, want, have));
+                        say!(io.out, "{}", exchange_line(&s, want, have, status));
                     }
                     doc["exchange"] = json!(s);
                     // LS3-1: per offer only the amounts, stock and currency ids (no account,
@@ -1682,18 +1682,19 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
 }
 
 /// The exchange summary line (CF3).
-fn exchange_line(s: &exchange::ExchangeSummary, want: &str, have: &str) -> String {
+fn exchange_line(s: &exchange::ExchangeSummary, want: &str, have: &str, status: &str) -> String {
     let pay = s.pay_currency.clone().unwrap_or_else(|| have.to_string());
     let mut line = format!(
-        "Exchange ({want} for {pay}): {} offers, {} counted, {} outliers set aside",
+        "Exchange ({want} for {pay}, status {status}): {} offers, {} counted, {} outliers set aside",
         s.offers, s.counted, s.outliers
     );
     if let Some(l) = s.lowest_ratio {
         line.push_str(&format!(", lowest {} {pay} each", fmt_num(l.0)));
     }
+    // E3: a thin book gives no median
     match (&s.median_ratio, &s.label) {
         (Some(m), _) => line.push_str(&format!(", median {}", fmt_num(m.0))),
-        (None, Some(l)) => line.push_str(&format!(", {l}")),
+        (None, Some(_)) => line.push_str(", the book is too thin to price"),
         _ => {}
     }
     line.push_str(&format!(", stock {}", fmt_num(s.total_stock.0)));

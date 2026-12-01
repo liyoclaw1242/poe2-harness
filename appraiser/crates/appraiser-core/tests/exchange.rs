@@ -157,3 +157,36 @@ fn cf3_offers_counted_only_with_positive_amounts_and_enough_stock() {
     );
     assert_eq!((s.offers, s.counted), (5, 3));
 }
+
+/// E2: exchange requests default to `any`; `online` and `onlineleague` stay selectable.
+#[test]
+fn e2_default_exchange_status_is_any() {
+    assert_eq!(DEFAULT_EXCHANGE_STATUS, "any");
+    for ok in ["any", "online", "onlineleague"] {
+        assert_eq!(parse_exchange_status(ok), Ok(ok.into()));
+    }
+    for bad in ["securable", "available"] {
+        assert!(parse_exchange_status(bad).is_err());
+    }
+}
+
+/// E3: a thin book is not priced: fewer than 3 left, or more than 80% outliers.
+#[test]
+fn e3_thin_books_give_no_median() {
+    let two: Vec<Offer> = vec![o(500.0, 1.0, None), o(505.0, 1.0, None)];
+    let s = summarize_exchange(&two, Some(500.0));
+    assert_eq!(s.median_ratio, None);
+    assert!(s.label.is_some());
+    // 17 junk offers, 3 near the reference: 85% outliers
+    let mut book: Vec<Offer> = (0..17).map(|_| o(1.0, 1.0, Some(50.0))).collect();
+    book.extend((0..3).map(|i| o(500.0 + i as f64, 1.0, Some(2.0))));
+    let s = summarize_exchange(&book, Some(500.0));
+    assert_eq!((s.counted, s.outliers), (20, 17));
+    assert_eq!(s.median_ratio, None, "too thin to price");
+    assert_eq!(s.label.as_deref(), Some("thin"));
+    // 16 of 20 (80%) is not more than 80%: priced
+    let mut book: Vec<Offer> = (0..16).map(|_| o(1.0, 1.0, Some(50.0))).collect();
+    book.extend((0..4).map(|i| o(500.0 + i as f64, 1.0, Some(2.0))));
+    let s = summarize_exchange(&book, Some(500.0));
+    assert!(s.median_ratio.is_some());
+}

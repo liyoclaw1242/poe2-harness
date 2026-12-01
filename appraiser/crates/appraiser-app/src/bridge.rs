@@ -1,21 +1,32 @@
 //! The command bridge (UI6, UI7): the only functions the page can call, as plain functions over
 //! the application state. The binary's command wrappers only lock the state and forward here.
 //! The page is untrusted: actions are one closed set of tags, indices are range-checked, numbers
-//! must be finite, and no command takes a URL, path, host, header or league.
+//! must be finite, and no command takes a URL, path, host, header, or a league outside the
+//! stored list (UI7, C4-4).
 
-use crate::AppState;
+use crate::{AppState, WindowRequest};
+use appraiser_shell::focus::FocusState;
+use appraiser_shell::log::LogCategory;
 use appraiser_shell::model::{PanelAction, PanelModel, PriceKind, RateState};
+use appraiser_shell::overlay::PanelMode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// The five commands, and nothing else.
-pub const COMMANDS: [&str; 5] = [
+pub const COMMANDS: [&str; 9] = [
     "get_view",
     "act",
     "paste_parse",
     "get_settings",
     "refresh_leagues",
+    "set_settings",
+    "get_log",
+    "menu_action",
+    "localhost",
 ];
+
+/// Longest log text filter (C4-4).
+pub const MAX_FILTER: usize = 200;
 
 /// Largest text `paste_parse` accepts.
 pub const MAX_PASTE: usize = 64 * 1024;
@@ -36,6 +47,35 @@ pub enum UiAction {
     Trade,
     Report,
     Close,
+    /// LK2.
+    Pin,
+    /// FT2: give focus back to the game.
+    FocusGame,
+    /// LK4: drag by the header; Rust clamps to a visible work area.
+    DragTo {
+        x: f64,
+        y: f64,
+    },
+}
+
+/// Checks that an object has an allowed tag and only that tag's fields.
+fn closed_set(v: &Value, tag: &str, fields: &[(&str, &[&str])]) -> Result<(), String> {
+    let obj = v.as_object().ok_or("must be an object")?;
+    let name = obj
+        .get(tag)
+        .and_then(Value::as_str)
+        .ok_or("unknown action")?;
+    let (_, allowed) = fields
+        .iter()
+        .find(|(n, _)| *n == name)
+        .ok_or("unknown action")?;
+    if let Some(k) = obj
+        .keys()
+        .find(|k| *k != tag && !allowed.contains(&k.as_str()))
+    {
+        return Err(format!("unexpected field {k}"));
+    }
+    Ok(())
 }
 
 fn fmt(v: f64) -> String {
@@ -72,6 +112,10 @@ pub fn view_json(m: Option<&PanelModel>, notes: &[String], now_ms: u64) -> Value
     let Some(m) = m else {
         return json!({ "open": false, "notes": notes, "rows": [], "pseudo": [], "prices": [] });
     };
+    panel_json(m, now_ms)
+}
+
+fn panel_json(m: &PanelModel, now_ms: u64) -> Value {
     let rows: Vec<Value> = m
         .rows
         .iter()
@@ -132,50 +176,79 @@ pub fn view_json(m: Option<&PanelModel>, notes: &[String], now_ms: u64) -> Value
 }
 
 pub fn get_view(app: &AppState) -> Value {
-    view_json(app.panel(), app.notes(), app.now_ms())
+    let now = app.now_ms();
+    let mut v = view_json(app.panel(), app.notes(), now);
+    let s = app.settings();
+    v["locked"] = json!(app.panel_locked());
+    v["focused"] = json!(app.focus_state() == FocusState::Panel);
+    v["mode"] = json!(match app.panel_mode() {
+        PanelMode::Overlay => "overlay",
+        PanelMode::Window => "window",
+    });
+    // RA2: validated values only; the page applies them through setProperty
+    v["appearance"] = json!({
+        "theme": s.theme,
+        "accent": s.accent,
+        "font_size": s.font_size,
+        "panel_width": s.panel_width,
+        "background_brightness": s.background_brightness,
+        "panel_opacity": s.panel_opacity,
+        "background": app.background(),
+    });
+    let realm = s.realm.clone();
+    let rate = app
+        .panel()
+        .and_then(|m| rate_text(m.rate, now))
+        .unwrap_or_else(|| "Rate limit: idle".to_string());
+    v["menu"] = json!({
+        "open": app.menu_is_open(),
+        "realm": realm,
+        "league": s.leagues.get(&realm).cloned().unwrap_or_default(),
+        "leagues": app.stored_leagues(&realm),
+        "rate_state": rate,
+        "rate": app.cached_divine_rate().unwrap_or_else(|| {
+            "The divine rate appears after the first price check.".to_string()
+        }),
+    });
+    v
 }
 
 /// Parses and checks one action from the page.
-pub fn parse_action(app: &AppState, action: Value) -> Result<PanelAction, String> {
-    // only the fields of the named action; serde's check does not cover unit variants
-    let allowed: &[&str] = match action.get("action").and_then(Value::as_str) {
-        Some("toggle") => &["action", "index"],
-        Some("set_bound") => &["action", "index", "min", "max"],
-        Some("search" | "trade" | "report" | "close") => &["action"],
-        _ => return Err("unknown action".into()),
-    };
-    let obj = action.as_object().ok_or("bad action")?;
-    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(format!("unexpected field {k}"));
-    }
+pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
+    closed_set(
+        &action,
+        "action",
+        &[
+            ("toggle", &["index"]),
+            ("set_bound", &["index", "min", "max"]),
+            ("search", &[]),
+            ("trade", &[]),
+            ("report", &[]),
+            ("close", &[]),
+            ("pin", &[]),
+            ("focus_game", &[]),
+            ("drag_to", &["x", "y"]),
+        ],
+    )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
     let has_row = |i: usize| {
         app.panel()
             .is_some_and(|m| m.rows.iter().any(|r| r.index == i))
     };
-    Ok(match a {
-        UiAction::Toggle { index } => {
-            if !has_row(index) {
-                return Err(format!("no modifier {index}"));
-            }
-            PanelAction::Toggle(index)
+    let bad = |x: f64| !x.is_finite() || x.abs() > 1e9;
+    match &a {
+        UiAction::Toggle { index } | UiAction::SetBound { index, .. } if !has_row(*index) => {
+            return Err(format!("no modifier {index}"));
         }
-        UiAction::SetBound { index, min, max } => {
-            if !has_row(index) {
-                return Err(format!("no modifier {index}"));
-            }
-            if min.is_some_and(|x| !x.is_finite() || x.abs() > 1e9)
-                || max.is_some_and(|x| !x.is_finite() || x.abs() > 1e9)
-            {
-                return Err("bounds must be finite numbers".into());
-            }
-            PanelAction::SetBound { index, min, max }
+        UiAction::SetBound { min, max, .. } if min.is_some_and(bad) || max.is_some_and(bad) => {
+            return Err("bounds must be finite numbers".into());
         }
-        UiAction::Search => PanelAction::Search,
-        UiAction::Trade => PanelAction::Trade,
-        UiAction::Report => PanelAction::Report,
-        UiAction::Close => PanelAction::Close,
-    })
+        UiAction::DragTo { x, y } if bad(*x) || bad(*y) || x.abs() > 1e6 || y.abs() > 1e6 => {
+            return Err("a position must be finite".into());
+        }
+        _ => {}
+    }
+    Ok(a)
 }
 
 pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
@@ -183,7 +256,21 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
     if app.panel().is_none() {
         return Err("no panel is open".into());
     }
-    app.act(a);
+    match a {
+        UiAction::Toggle { index } => app.act(PanelAction::Toggle(index)),
+        UiAction::SetBound { index, min, max } => {
+            app.act(PanelAction::SetBound { index, min, max })
+        }
+        UiAction::Search => app.act(PanelAction::Search),
+        UiAction::Trade => app.act(PanelAction::Trade),
+        UiAction::Report => app.act(PanelAction::Report),
+        UiAction::Close => app.act(PanelAction::Close),
+        UiAction::Pin => app.pin(),
+        UiAction::FocusGame => app.focus_game(),
+        UiAction::DragTo { x, y } => {
+            app.drag_to(x, y);
+        }
+    }
     Ok(get_view(app))
 }
 
@@ -195,17 +282,105 @@ pub fn paste_parse(app: &mut AppState, text: String) -> Result<Value, String> {
     Ok(get_view(app))
 }
 
-/// Current settings, the file's path, the fetched leagues and notes; read only (UI12).
+/// Current settings, the file's path, the stored leagues, restart notes (UI12, RB).
 pub fn get_settings(app: &AppState) -> Value {
-    json!({
-        "path": app.settings_dir().join("settings.json").display().to_string(),
-        "values": serde_json::to_value(app.settings()).unwrap_or(Value::Null),
-        "leagues": app.leagues(),
-        "notes": app.notes(),
-    })
+    app.settings_view()
 }
 
 pub fn refresh_leagues(app: &mut AppState) -> Result<(), String> {
     app.refresh_leagues();
     Ok(())
+}
+
+/// A patch for `apply_patch` (C4-1): the new settings view and the fields that wait for a
+/// restart, or the field errors.
+pub fn set_settings(app: &mut AppState, patch: Value) -> Result<Value, Value> {
+    if patch.to_string().len() > crate::hub::MAX_PATCH {
+        return Err(json!({"errors": [{"field": "patch", "message": "larger than 16 KB"}]}));
+    }
+    match app.set_settings(&patch) {
+        Ok(restart) => {
+            let mut v = app.settings_view();
+            v["restart"] = json!(restart);
+            Ok(v)
+        }
+        Err(e) => Err(json!({ "errors": e })),
+    }
+}
+
+/// Log lines by category and text (LG3).
+pub fn get_log(app: &AppState, filter: Value) -> Result<Value, String> {
+    let obj = filter.as_object().ok_or("must be an object")?;
+    if let Some(k) = obj.keys().find(|k| *k != "category" && *k != "text") {
+        return Err(format!("unexpected field {k}"));
+    }
+    let cat = match obj.get("category") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(c)) => {
+            Some(LogCategory::parse(c).ok_or_else(|| format!("unknown category {c}"))?)
+        }
+        _ => return Err("category must be text".into()),
+    };
+    let text = match obj.get("text") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(t)) if t.chars().count() <= MAX_FILTER => t.as_str(),
+        Some(Value::String(_)) => return Err("the filter is longer than 200 characters".into()),
+        _ => return Err("text must be text".into()),
+    };
+    Ok(json!({ "lines": app.log_lines(cat, text) }))
+}
+
+/// The floating menu's entries (FM, C4-1).
+pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
+    closed_set(
+        &action,
+        "action",
+        &[
+            ("open_paste", &[]),
+            ("open_settings", &[]),
+            ("open_log", &[]),
+            ("set_league", &["league"]),
+            ("refresh_leagues", &[]),
+            ("close", &[]),
+        ],
+    )?;
+    match action["action"].as_str().unwrap_or("") {
+        "open_paste" => app.request_window(WindowRequest::Show("paste")),
+        "open_settings" => app.request_window(WindowRequest::Show("settings")),
+        "open_log" => app.request_window(WindowRequest::Show("log")),
+        "refresh_leagues" => app.refresh_leagues(),
+        "close" => app.menu_closed(),
+        "set_league" => {
+            let league = action["league"].as_str().ok_or("league must be text")?;
+            let realm = app.settings().realm.clone();
+            // FM4: through apply_patch, so only a stored league is accepted
+            app.set_settings(&json!({"leagues": {realm: league}}))
+                .map_err(|e| {
+                    e.iter()
+                        .map(|f| f.message.clone())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })?;
+        }
+        _ => return Err("unknown action".into()),
+    }
+    Ok(get_view(app))
+}
+
+/// The localhost page (C4-1): start (opens the browser itself), stop, status. The token and the
+/// URL never come back to the page.
+pub fn localhost(app: &mut AppState, action: Value) -> Result<Value, String> {
+    closed_set(
+        &action,
+        "action",
+        &[("start", &[]), ("stop", &[]), ("status", &[])],
+    )?;
+    match action["action"].as_str().unwrap_or("") {
+        "start" => {
+            app.localhost_start()?;
+        }
+        "stop" => app.localhost_stop(),
+        _ => {}
+    }
+    Ok(json!({ "running": app.localhost_running() }))
 }
