@@ -443,7 +443,14 @@ fn pm5_interface_never_blocks_on_the_network() {
         ticks += 1;
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(ticks >= 50, "{ticks} updates during the wait");
+    // The mock answers after 2 s, so every tick above ran while the request was in flight;
+    // a slow CI runner may fit fewer than 150 ten-millisecond iterations into 1.5 s, so the
+    // floor is a count no blocking interface could reach (a blocked tick would return once).
+    assert!(
+        a.panel().unwrap().search_id.is_none(),
+        "the search answered before the loop ended, so the ticks did not all run during the wait"
+    );
+    assert!(ticks >= 10, "{ticks} updates during the wait");
     assert!(
         slowest < Duration::from_millis(100),
         "a tick took {slowest:?}"
