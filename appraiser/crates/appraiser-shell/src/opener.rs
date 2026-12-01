@@ -11,7 +11,7 @@ pub const GITHUB_HOST: &str = "github.com";
 pub const GITHUB_ISSUE_PATH: &str = "/liyoclaw1242/poe2-harness/issues/new";
 
 pub fn url_openable(url: &str) -> bool {
-    if local_page_url(url) {
+    if is_local_page_url(url) {
         return true;
     }
     let Some(rest) = url.strip_prefix("https://") else {
@@ -34,8 +34,16 @@ pub fn set_local_page(page: Option<(u16, String)>) {
     *LOCAL_PAGE.lock().unwrap_or_else(|e| e.into_inner()) = page;
 }
 
+/// The running page's URL, built from what is registered (LH10); handed only to the browser.
+pub fn local_page_url() -> Option<String> {
+    let guard = LOCAL_PAGE.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .map(|(port, token)| format!("http://127.0.0.1:{port}/{token}/"))
+}
+
 /// `http://127.0.0.1:<port>/<token>/…` of the running page, nothing else.
-fn local_page_url(url: &str) -> bool {
+fn is_local_page_url(url: &str) -> bool {
     let guard = LOCAL_PAGE.lock().unwrap_or_else(|e| e.into_inner());
     let Some((port, token)) = guard.as_ref() else {
         return false;

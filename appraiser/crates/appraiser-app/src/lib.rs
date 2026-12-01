@@ -63,8 +63,41 @@ impl appraiser_shell::platform::Clock for ShellClock {
     }
 }
 
+/// B6-3: what the panel says when the copy key could not be sent.
+pub const INPUT_BLOCKED_TEXT: &str = "The copy key could not be sent. Security software or a game running as administrator can block it.";
+/// SH4: what the panel says when no item was under the cursor.
+pub const NO_ITEM_TEXT: &str = "No item was under the cursor.";
+
 /// Default panel height used to place it before the first frame.
 pub const PANEL_HEIGHT: i32 = 560;
+
+/// The result of starting the tray (B7).
+pub enum Startup {
+    Running(Box<AppState>, std::fs::File),
+    AlreadyRunning,
+}
+
+/// The instance lock in the settings folder (B7-1).
+pub const INSTANCE_LOCK: &str = "tray.lock";
+
+/// Starts the tray (B7): takes an exclusive, non-blocking lock on `tray.lock` in the settings
+/// folder and holds it in the returned file; a second start gets `AlreadyRunning` before any
+/// platform is created, any hotkey registered, any window opened or any log written.
+pub fn startup(cfg: AppConfig, make_platform: impl FnOnce() -> Box<dyn Platform>) -> Startup {
+    let _ = std::fs::create_dir_all(&cfg.settings_dir);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cfg.settings_dir.join(INSTANCE_LOCK));
+    let Ok(lock) = lock else {
+        return Startup::AlreadyRunning;
+    };
+    if lock.try_lock().is_err() {
+        return Startup::AlreadyRunning;
+    }
+    Startup::Running(Box::new(AppState::new(cfg, make_platform())), lock)
+}
 
 /// What the binary does with its windows after a state change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +128,11 @@ pub struct AppState {
     server: Option<LocalServer>,
     log: Log,
     background: Option<String>,
+    /// The last capture's message when no panel shows it (B6-3, SH4).
+    message: Option<String>,
+    first_launch: bool,
+    /// A panel that could not be parsed yet (B2-2): its model and the item text.
+    placeholder: Option<(PanelModel, String)>,
     platform: Box<dyn Platform>,
     capture: Capture,
     overlay: Overlay,
@@ -118,6 +156,7 @@ pub struct AppState {
 impl AppState {
     /// Builds the state. Sends nothing (PM8).
     pub fn new(cfg: AppConfig, platform: Box<dyn Platform>) -> AppState {
+        let first_launch = !cfg.settings_dir.join(settings::SETTINGS_FILE).exists();
         let loaded = settings::load(&cfg.settings_dir);
         let mode = if loaded.settings.panel_mode == "window" {
             PanelMode::Window
@@ -154,6 +193,9 @@ impl AppState {
             server: None,
             log,
             background: None,
+            message: None,
+            first_launch: false,
+            placeholder: None,
             settings: loaded.settings,
             notes: loaded.warnings,
             cfg,
@@ -184,6 +226,11 @@ impl AppState {
             .unwrap_or_default();
         app.load_background();
         app.log(LogCategory::Settings, "started");
+        app.first_launch = first_launch;
+        if first_launch {
+            // B1-4: the settings window opens once; nothing is requested
+            app.requests.push(WindowRequest::Show("settings"));
+        }
         app
     }
 
@@ -290,7 +337,9 @@ impl AppState {
 
     /// The settings view (UI12, RB).
     pub fn settings_view(&self) -> serde_json::Value {
-        self.hub.view(&self.notes)
+        let mut v = self.hub.view(&self.notes);
+        v["first_launch"] = serde_json::json!(self.first_launch);
+        v
     }
 
     /// Stored league lists per realm.
@@ -389,6 +438,97 @@ impl AppState {
         self.log(cat, text);
     }
 
+    /// Tray menu: Reload data (B3-3): the catalog is rebuilt and an open panel's item parsed
+    /// again. No request.
+    pub fn reload_data(&mut self) {
+        self.catalogs.clear();
+        self.log(LogCategory::Settings, "data reloaded");
+        self.reparse_open_item();
+    }
+
+    fn reparse_open_item(&mut self) {
+        let text = self
+            .session
+            .as_ref()
+            .map(|s| s.item_text().to_string())
+            .or_else(|| self.placeholder.as_ref().map(|p| p.1.clone()));
+        if let Some(t) = text {
+            let locked = self.overlay.is_locked();
+            let rect = self.overlay.rect();
+            let _ = self.open_text(&t);
+            if locked {
+                if let Some(r) = rect {
+                    self.overlay.open_locked(r);
+                }
+            }
+        }
+    }
+
+    /// The league in force for the current realm, when it can be used (B1-2): not empty, and in
+    /// the realm's stored list when one is stored.
+    fn usable_league(&self) -> Option<String> {
+        let realm = &self.realm_at_start;
+        let l = self.settings.leagues.get(realm)?.trim().to_string();
+        if l.is_empty() {
+            return None;
+        }
+        let stored = self.stored_leagues(realm);
+        (stored.is_empty() || stored.contains(&l)).then_some(l)
+    }
+
+    pub fn first_launch(&self) -> bool {
+        self.first_launch
+    }
+
+    /// The last capture's message (B6-3).
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    /// B1-3: a league chosen in the panel, from the stored list of the current realm; the item
+    /// is then priced by the PM2 rules as if just opened.
+    pub fn choose_league(&mut self, league: &str) -> Result<(), String> {
+        let realm = self.realm_at_start.clone();
+        if !self.stored_leagues(&realm).iter().any(|l| l == league) {
+            return Err(format!("'{league}' is not in the stored league list"));
+        }
+        self.set_settings(&serde_json::json!({"leagues": {realm: league}}))
+            .map(|_| ())
+            .map_err(|e| {
+                e.iter()
+                    .map(|f| f.message.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })?;
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.model().error == Some(ErrorState::NeedLeague))
+        {
+            self.reparse_open_item();
+        }
+        Ok(())
+    }
+
+    /// B2-3: the three data GETs of DR1 for a realm through the worker; only when asked.
+    pub fn refresh_data(&mut self, realm: &str) -> Result<(), String> {
+        if realm != "intl" && realm != "tw" {
+            return Err(format!("unknown realm {realm}"));
+        }
+        let r = appraiser_core::query::parse_realm(realm).map_err(|e| e.to_string())?;
+        let base = self
+            .cfg
+            .trade_base
+            .clone()
+            .unwrap_or_else(|| site_for(r).to_string());
+        self.log(LogCategory::Net, &format!("refresh data for {realm}"));
+        self.submit(Job::RefreshData {
+            base,
+            realm: realm.to_string(),
+        });
+        Ok(())
+    }
+
     /// Opens the settings folder (W4-2, RA3): only that folder, checked by the opener.
     pub fn open_settings_folder(&mut self) {
         let dir = self.cfg.settings_dir.clone();
@@ -483,15 +623,17 @@ impl AppState {
         )
         .map_err(|e| format!("the localhost page could not start: {e}"))?;
         appraiser_shell::opener::set_local_page(Some(server.page()));
-        let url = server.url();
         let port = server.local_addr().port();
         self.server = Some(server);
         self.log(
             LogCategory::Settings,
             &format!("localhost page started on port {port}"),
         );
-        if appraiser_shell::opener::url_openable(&url) && self.platform.open_url(&url).is_ok() {
-            self.opened.push(url);
+        if let Some(url) = appraiser_shell::opener::local_page_url() {
+            if appraiser_shell::opener::url_openable(&url) && self.platform.open_url(&url).is_ok() {
+                // N3: the app keeps only the scheme and host of the local page
+                self.opened.push("http://127.0.0.1".to_string());
+            }
         }
         Ok(true)
     }
@@ -588,6 +730,25 @@ impl AppState {
         let current = self.session_id;
         match ev {
             Event::Done { .. } => self.pending = self.pending.saturating_sub(1),
+            Event::DataRefreshed { realm, error } => match error {
+                None => {
+                    self.log(LogCategory::Net, &format!("data for {realm} refreshed"));
+                    // B3-1: the catalog is rebuilt before the next parse
+                    self.catalogs.clear();
+                    self.reparse_open_item();
+                }
+                Some(e) => {
+                    self.log(
+                        LogCategory::Error,
+                        &format!("data refresh for {realm} failed: {e}"),
+                    );
+                    if let Some(p) = self.placeholder.as_mut() {
+                        p.0.notes.push(format!("Download failed: {e}"));
+                    } else {
+                        self.message = Some(format!("Download failed: {e}"));
+                    }
+                }
+            },
             Event::Leagues(l) => {
                 self.log(LogCategory::Net, &format!("{} leagues fetched", l.len()));
                 let realm = self.realm_at_start.clone();
@@ -857,6 +1018,7 @@ impl AppState {
             w.cancel(self.session_id);
         }
         self.session = None;
+        self.placeholder = None;
         self.ninja_request = None;
         self.exchange_body = None;
         self.exchange_pair = None;
@@ -883,8 +1045,21 @@ impl AppState {
             CaptureOutcome::Busy => "dropped (busy)",
             CaptureOutcome::NoItem => "no item under the cursor",
             CaptureOutcome::NotAnItem => "not an item",
+            CaptureOutcome::InputBlocked(_) => "input blocked",
         };
         self.log(LogCategory::Hotkey, &format!("{slot:?} hotkey: {what}"));
+        match &out {
+            CaptureOutcome::InputBlocked(reason) => {
+                // B6-3: its own message, and one hotkey error line with the reason
+                self.message = Some(INPUT_BLOCKED_TEXT.to_string());
+                self.log(
+                    LogCategory::Hotkey,
+                    &format!("error: the copy key was not sent: {reason}"),
+                );
+            }
+            CaptureOutcome::NoItem => self.message = Some(NO_ITEM_TEXT.to_string()),
+            _ => {}
+        }
         match &out {
             CaptureOutcome::Item(text) => {
                 let text = text.clone();
@@ -932,12 +1107,52 @@ impl AppState {
     /// The paste window's Parse button (OV5), or a successful capture.
     pub fn open_text(&mut self, text: &str) -> Result<(), ErrorState> {
         let realm = self.realm();
-        let league = self
-            .settings
-            .leagues
+        self.message = None;
+        // B2-2: Traditional Chinese text needs the TW lists, on either realm; nothing is tried
+        let zh = appraiser_core::lang::detect(text) == Some(appraiser_core::lang::Language::ZhTw);
+        let has_tw = self
+            .cfg
+            .cache_dir
+            .as_deref()
+            .and_then(|c| appraiser_data::refresh::fetched_at(c, "tw", "stats"))
+            .is_some();
+        if zh && !has_tw {
+            let model = PanelModel {
+                header: "Traditional Chinese item".into(),
+                realm: realm.name().into(),
+                language: Some("zh-TW".into()),
+                error: Some(ErrorState::NeedZhData(
+                    "appraiser data refresh --realm tw".into(),
+                )),
+                ..PanelModel::default()
+            };
+            self.close_session();
+            self.session_id += 1;
+            let cursor = self.platform.cursor();
+            let work = self.platform.work_area_at(cursor);
+            let width = self.settings.panel_width as i32;
+            if !self.overlay.is_locked() {
+                self.overlay.open(place(cursor, width, PANEL_HEIGHT, work));
+            }
+            self.placeholder = Some((model, text.to_string()));
+            self.log(
+                LogCategory::Price,
+                "panel opened: the Traditional Chinese lists are missing",
+            );
+            return Ok(());
+        }
+        // B3-2: a list rewritten since the catalog was built is picked up now
+        if self
+            .catalogs
             .get(realm.name())
-            .cloned()
-            .unwrap_or_default();
+            .is_some_and(|c| c.is_stale(self.cfg.cache_dir.as_deref()))
+        {
+            self.catalogs.remove(realm.name());
+            self.log(LogCategory::Settings, "refreshed lists picked up");
+        }
+        // B1-2: no request is planned without a usable league
+        let usable = self.usable_league();
+        let league = usable.clone().unwrap_or_default();
         let (status, tolerance, pseudo) = (
             self.settings.status.clone(),
             self.settings.tolerance,
@@ -966,9 +1181,6 @@ impl AppState {
             })
             .map(|e| (e.id.clone(), e.group.clone()));
         let mut session = PanelSession::new(text.to_string(), item, tiers, opts, league.clone())?;
-        if league.is_empty() {
-            session.add_note("Choose a league in the settings file before searching.".into());
-        }
         for n in self.notes.clone() {
             session.add_note(n);
         }
@@ -1002,6 +1214,12 @@ impl AppState {
                 plan.search, plan.exchange
             ),
         );
+        self.placeholder = None;
+        if usable.is_none() {
+            session.set_error(Some(ErrorState::NeedLeague));
+            self.session = Some(session);
+            return Ok(());
+        }
         let base = self.trade_base();
         let ninja_ok = self.ninja_ok();
         let id = self.session_id;
@@ -1059,11 +1277,21 @@ impl AppState {
     }
 
     pub fn act(&mut self, a: PanelAction) {
+        let usable = self.usable_league();
         let Some(s) = self.session.as_mut() else {
+            // a placeholder panel (B2-2) can only be closed
+            if a == PanelAction::Close && self.placeholder.is_some() {
+                self.overlay.close();
+                self.close_session();
+            }
             return;
         };
         match s.apply(&a) {
             PanelEffect::Nothing => {}
+            PanelEffect::Search { .. } if usable.is_none() => {
+                // B1-2: Search without a usable league asks for one; the worker is not asked
+                s.set_error(Some(ErrorState::NeedLeague));
+            }
             PanelEffect::Search { league, body } => {
                 if let RateState::Blocked { until_ms } = s.model().rate {
                     if self.cfg.clock.now_ms() < until_ms {
@@ -1124,7 +1352,10 @@ impl AppState {
     }
 
     pub fn panel(&self) -> Option<&PanelModel> {
-        self.session.as_ref().map(|s| s.model())
+        self.session
+            .as_ref()
+            .map(|s| s.model())
+            .or(self.placeholder.as_ref().map(|p| &p.0))
     }
 
     /// URLs this state had the platform open (Trade, Report), in order.
@@ -1138,7 +1369,7 @@ impl AppState {
     }
 
     pub fn panel_open(&self) -> bool {
-        self.session.is_some()
+        self.session.is_some() || self.placeholder.is_some()
     }
 
     /// Where the panel goes on screen.
@@ -1217,7 +1448,16 @@ fn self_test_localhost(app: &AppState) -> Result<String, String> {
     )
     .map_err(|e| format!("localhost: {e}"))?;
     let port = server.local_addr().port();
-    let (_, token) = server.page();
+    appraiser_shell::opener::set_local_page(Some(server.page()));
+    let token = appraiser_shell::opener::local_page_url()
+        .and_then(|u| {
+            u.trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    appraiser_shell::opener::set_local_page(None);
     let get = |path: &str| -> Result<String, String> {
         let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
         let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));

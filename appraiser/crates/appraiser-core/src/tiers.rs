@@ -7,8 +7,9 @@ use crate::text::{lookup_key, tokenize};
 use serde::Serialize;
 use std::collections::HashMap;
 
-/// Which rank is called "Tier N" (TI4): `true` means tier 1 is the lowest tier of a group.
-pub const TIER_ONE_IS_LOWEST: bool = true;
+/// Which rank is called "Tier N" (TI4, B4-1): `false`, tier 1 is the best tier of a group, as
+/// the game's own client counts (owner's report, 2026-12-02).
+pub const TIER_ONE_IS_LOWEST: bool = false;
 
 /// PoB base `type` → the game's item class (TI1).
 pub const BASE_TYPE_CLASSES: &[(&str, &str)] = &[
@@ -103,6 +104,29 @@ pub struct TierInference {
     pub base_unknown: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// The note for a stated tier (TI5, B4-2, B4-3): compared with each candidate's rank from the
+/// highest; a stated tier beyond our tier count means the counts differ, not the tier.
+pub fn stated_tier_note(stated: u32, cands: &[TierCandidate]) -> Option<String> {
+    let stated = stated as usize;
+    if cands.is_empty() || cands.iter().any(|c| c.rank_from_highest == stated) {
+        return None;
+    }
+    let max_count = cands.iter().map(|c| c.tier_count).max().unwrap_or(0);
+    if stated > max_count {
+        return Some(format!(
+            "stated tier {stated}: the game counts more tiers than our table ({max_count} that can spawn on this base), so the tier counts differ"
+        ));
+    }
+    let inferred: Vec<String> = cands
+        .iter()
+        .map(|c| c.rank_from_highest.to_string())
+        .collect();
+    Some(format!(
+        "stated tier {stated} differs from the inferred tier {}",
+        inferred.join(" or ")
+    ))
 }
 
 /// Infers tiers for the item's matched explicit, fractured and desecrated modifiers.
@@ -252,15 +276,7 @@ pub fn infer_tiers(item: &Item, pack: &Pack) -> Vec<TierInference> {
         }
         cands.sort_by(|a, b| a.level.cmp(&b.level).then_with(|| a.key.cmp(&b.key)));
         let stated = md.affix.as_ref().and_then(|a| a.tier);
-        let note = stated.and_then(|t| {
-            (!cands.is_empty() && !cands.iter().any(|c| c.tier == t as usize)).then(|| {
-                let inferred: Vec<String> = cands.iter().map(|c| c.tier.to_string()).collect();
-                format!(
-                    "stated tier {t} differs from the inferred tier {}",
-                    inferred.join(" or ")
-                )
-            })
-        });
+        let note = stated.and_then(|t| stated_tier_note(t, &cands));
         out.push((
             TierInference {
                 index: i + 1,

@@ -62,6 +62,10 @@ pub struct FakePlatform {
     /// Every `focus_window` call.
     pub focused: Vec<u64>,
     pub folders: Vec<std::path::PathBuf>,
+    /// When set, `send_keys` fails with this reason (B6).
+    pub send_error: Option<String>,
+    /// Every URL opened, shared with the test that keeps a clone (N3).
+    pub opened_log: std::sync::Arc<Mutex<Vec<String>>>,
 }
 
 impl FakePlatform {
@@ -108,6 +112,9 @@ impl Platform for FakePlatform {
     }
     fn send_keys(&mut self, plan: &[KeyEvent]) -> Result<(), String> {
         self.sent.push(plan.to_vec());
+        if let Some(e) = &self.send_error {
+            return Err(e.clone());
+        }
         if let Some(n) = self.copy_after_checks {
             self.pending_copy.set(Some(self.sequence_checks.get() + n));
         }
@@ -155,6 +162,10 @@ impl Platform for FakePlatform {
     }
     fn open_url(&mut self, url: &str) -> Result<(), String> {
         self.opened.push(url.to_string());
+        self.opened_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(url.to_string());
         Ok(())
     }
     fn register_hotkey_slot(&mut self, slot: HotkeySlot, hotkey: &Hotkey) -> Result<(), String> {

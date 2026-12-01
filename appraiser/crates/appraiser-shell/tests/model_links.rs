@@ -247,7 +247,8 @@ fn st1_st2_st3_settings_file() {
             s.pseudo,
             s.hotkey.as_str()
         ),
-        ("intl", "securable", 10, true, "Ctrl+D")
+        // B5-1 (deliberate update): the default price-check hotkey is Ctrl+F2
+        ("intl", "securable", 10, true, "Ctrl+F2")
     );
     assert!(s.leagues.is_empty());
     let mut s2 = Settings::default();
@@ -336,7 +337,8 @@ fn st4_hotkey_rules() {
     };
     save(&d, &s).unwrap();
     let l = load(&d);
-    assert_eq!(l.hotkey.to_string(), "Ctrl+D", "falls back to the default");
+    // B5-1 (deliberate update)
+    assert_eq!(l.hotkey.to_string(), "Ctrl+F2", "falls back to the default");
     assert!(
         l.warnings.iter().any(|w| w.contains("Ctrl+C")),
         "{:?}",

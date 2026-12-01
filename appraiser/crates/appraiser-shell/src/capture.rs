@@ -17,6 +17,8 @@ pub enum CaptureOutcome {
     NotInGame,
     /// A capture was already running: the press was dropped.
     Busy,
+    /// The platform refused the key send (B6-1); nothing was read.
+    InputBlocked(String),
     /// The clipboard did not change in time: no item under the cursor (SH4).
     NoItem,
     /// The clipboard changed but holds no item text; it was discarded (SH5).
@@ -66,8 +68,9 @@ impl Capture {
         let before = p.remember_clipboard();
         let sequence = p.clipboard_sequence();
         let plan = key_plan(p.modifiers(), mode);
-        if p.send_keys(&plan).is_err() {
-            return CaptureOutcome::NoItem;
+        // B6-1: a refused key send is not "no item"; nothing is read, the clipboard stays
+        if let Err(reason) = p.send_keys(&plan) {
+            return CaptureOutcome::InputBlocked(reason);
         }
         let start = clock.now_ms();
         let mut changed = false;

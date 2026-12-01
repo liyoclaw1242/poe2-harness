@@ -15,6 +15,31 @@ pub struct Catalog {
     pub realm_ids: Option<Arc<HashSet<String>>>,
     pub static_entries: Option<Vec<StaticEntry>>,
     pub notes: Vec<String>,
+    /// (realm, kind, fetch time) of every list file this catalog read, for B3-2.
+    pub fetched: Vec<(String, String, Option<u64>)>,
+}
+
+impl Catalog {
+    /// Whether a list file it read was rewritten since (a later fetch time, or one appeared or
+    /// went away), checked at a user action (B3-2).
+    pub fn is_stale(&self, cache: Option<&Path>) -> bool {
+        let Some(c) = cache else {
+            return false;
+        };
+        self.fetched
+            .iter()
+            .any(|(r, k, t)| refresh::fetched_at(c, r, k) != *t)
+    }
+}
+
+/// The list files a catalog for this realm reads.
+fn files_for(realm: Realm) -> Vec<(String, String)> {
+    let mut v = vec![("tw".to_string(), "stats".to_string())];
+    if realm == Realm::Intl {
+        v.push(("intl".into(), "stats".into()));
+    }
+    v.push((realm.name().to_string(), "static".to_string()));
+    v
 }
 
 /// Loads the pack and the refreshed lists for a realm.
@@ -68,11 +93,19 @@ pub fn load(
             .0
             .map(|l| l.value)
     });
+    let fetched = files_for(realm)
+        .into_iter()
+        .map(|(r, k)| {
+            let t = cache.and_then(|c| refresh::fetched_at(c, &r, &k));
+            (r, k, t)
+        })
+        .collect();
     Ok(Catalog {
         pack,
         realm,
         realm_ids: Some(Arc::new(realm_ids)),
         static_entries,
         notes,
+        fetched,
     })
 }

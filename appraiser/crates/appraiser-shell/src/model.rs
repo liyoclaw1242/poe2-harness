@@ -72,9 +72,16 @@ impl RateState {
 /// Error states with their text (PM7). Never a panic.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ErrorState {
+    /// B1-2: no league, or one not in the stored list; nothing is requested.
+    NeedLeague,
+    /// B2-2: Traditional Chinese text without the TW lists; the command to fetch them.
+    NeedZhData(String),
     NoDataPack(String),
     Unsupported(String),
-    Challenge { message: String, link: String },
+    Challenge {
+        message: String,
+        link: String,
+    },
     InvalidLimit(String),
     Network(String),
 }
@@ -82,6 +89,10 @@ pub enum ErrorState {
 impl ErrorState {
     pub fn text(&self) -> String {
         match self {
+            ErrorState::NeedLeague => "Choose a league first".to_string(),
+            ErrorState::NeedZhData(cmd) => format!(
+                "The Traditional Chinese lists are missing; download them now or run: {cmd}"
+            ),
             ErrorState::NoDataPack(cmd) => {
                 format!("No data pack was found. Generate one with: {cmd}")
             }
@@ -336,7 +347,9 @@ impl PanelSession {
                 };
                 let tier = self.tiers.iter().find(|t| t.index == index).map(|t| {
                     match t.candidates.first() {
-                        Some(c) => format!("tier {} of {} ({})", c.tier, c.tier_count, c.key),
+                        Some(c) => {
+                            format!("tier {} of {}, 1 = best ({})", c.tier, c.tier_count, c.key)
+                        }
                         None => "tier unknown".to_string(),
                     }
                 });

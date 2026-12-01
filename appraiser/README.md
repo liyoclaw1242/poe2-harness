@@ -52,8 +52,9 @@ There is no GUI, no hotkey and no screen reading.
   offers; offers below half or above twice the reference are set aside as outliers. The line shows
   offers counted, outliers set aside, the lowest and median ratio of the rest, their total stock,
   the reference used, and `few` when fewer than 3 remain. Stock never weights the median.
-- **Tiers** inferred from PoB's mod tables, labelled `inferred` (tier 1 = lowest; a stated tier
-  from advanced copy is shown as stated and a disagreement is noted).
+- **Tiers** inferred from PoB's mod tables, labelled `inferred` (tier 1 = best, as the game
+  counts since phase 4.1; a stated tier from advanced copy is shown as stated and a disagreement
+  is noted; when the game counts more tiers than our table, the note says the counts differ).
 - **Unidentified uniques**: `appraiser candidates <item>` lists every unique on the base;
   `price --name <unique>` searches one of them by name.
 - **Related items**: pricing a Calamity Fragment lists the other fragments of the set and the
@@ -65,7 +66,7 @@ There is no GUI, no hotkey and no screen reading.
 Tauri 2 with a hand-written HTML, CSS and JavaScript front end embedded in the binary (no npm, no
 bundler, no dev server):
 
-- **Ctrl+D over an item** (only while the game is in front; the hotkey is released for every other
+- **Ctrl+F2 over an item** (`Ctrl+D` before phase 4.1; only while the game is in front; the hotkey is released for every other
   program) sends the game's own copy keys, waits for the clipboard to change (up to 300 ms), reads
   the item once, and puts your previous clipboard text back. A second press during a capture is
   dropped. Plain copy is the default; `copy_mode: "advanced"` in the settings file uses
@@ -123,11 +124,11 @@ Owner's checks on Windows, with the game (build with `cargo build --release -p a
 put a data pack beside the executable; PoE2 windowed or borderless):
 
 1. The tray icon appears; no window opens; no network traffic at start.
-2. Ctrl+D over an item opens the panel next to the cursor within about 150 ms (the line
+2. The price-check hotkey (Ctrl+F2) over an item opens the panel next to the cursor within about 150 ms (the line
    `hotkey to panel shown: N ms` in `tray.log` in the settings folder is the measurement), and
    the game keeps keyboard focus.
 3. The panel closes when Ctrl is released and the cursor has left it, and stays while either holds.
-4. Ctrl+D in another program (a browser) does what that program does.
+4. The hotkey in another program (a browser) does what that program does.
 5. The clipboard holds its previous text after a price check.
 6. A rare waits for Search; a unique and a currency stack price at once; Trade and Report open the
    browser with the right page; the countdown shows when requests are made quickly.
@@ -140,7 +141,7 @@ put a data pack beside the executable; PoE2 windowed or borderless):
 
 ## Phase 4: overlay parity
 
-- **Locked panel.** `Ctrl+Alt+D` makes the same single capture and opens the panel locked: it
+- **Locked panel.** `Ctrl+F3` (`Ctrl+Alt+D` before phase 4.1) makes the same single capture and opens the panel locked: it
   stays when Ctrl is released or the cursor leaves, and closes on Close, on Esc while it has
   focus, or on the locked hotkey pressed again with no item under the cursor. A new capture
   replaces its content in place. The Pin control locks a transient panel. A locked panel can be
@@ -148,7 +149,7 @@ put a data pack beside the executable; PoE2 windowed or borderless):
   at start. While a panel is locked, the Ctrl and cursor checks do not run.
 - **Window mode** (`panel_mode: "window"`, after a restart): the panel is an ordinary window that
   stays open and can be focused; captures replace its content.
-- **Focus toggle.** `Shift+Space` (rebindable, or empty to disable; registered only while the
+- **Focus toggle.** `Ctrl+F1` (`Shift+Space` before phase 4.1; rebindable, or empty to disable; registered only while the
   game or one of the app's windows is in front): with a panel open it gives the panel keyboard
   focus, so bounds can be typed (Enter searches, Tab moves, Esc returns to the game); pressed
   again it gives focus back to the game window. With no panel open it opens the floating menu.
@@ -195,14 +196,67 @@ Owner's checks on Windows for phase 4 (after phase 3's ten):
     allowed, any other refused URL at start is a finding to report.
 12. The locked hotkey opens a panel that stays; Pin locks a transient one; dragging works and the
     position is remembered.
-13. `Shift+Space` gives the panel keyboard focus, typing a bound and pressing Enter searches, and
-    `Shift+Space` or Esc returns input to the game with no stuck modifier.
-14. `Shift+Space` with no panel opens the menu; it closes on Esc and the game has focus again.
+13. The focus hotkey (Ctrl+F1) gives the panel keyboard focus, typing a bound and pressing Enter
+    searches, and the hotkey or Esc returns input to the game with no stuck modifier.
+14. The focus hotkey with no panel opens the menu; it closes on Esc and the game has focus again.
 15. A rebound hotkey works immediately; a reserved chord is refused in the settings window.
 16. Each theme, an accent, a font size and a background file look right in WebView2.
 17. The localhost page opens in the browser, changes a setting, shows restart notes, and stops;
     the same URL from another device on the network does not connect.
 18. Window mode after a restart: an ordinary window that stays open and can be focused normally.
+
+## Phase 4.1: fixes from the first run on Windows
+
+The owner ran phase 4 (5792e59) on Windows 11 with a Traditional Chinese client on the
+international realm. **What worked there:** the data generator (after an antivirus exclusion,
+below), `--self-test`, the command-line price check of a zh-TW item, and game detection with the
+hotkey. **What this round fixes:**
+
+- **No request without a league.** The tool never sends a search, exchange or poe.ninja request
+  with an empty league (the command line exits 2 for `--league ""`). In the tray, a panel without
+  a usable league shows "Choose a league first", a "Get the league list" button (one request,
+  only when pressed) and then the stored leagues to choose from; the choice is saved and the item
+  priced as if just opened.
+- **Traditional Chinese text on either realm** is matched against the TW lists, which are needed
+  once: press "Download them now" in the panel (three requests to the TW site), or run
+  `.\target\release\appraiser.exe data refresh --realm tw`. Without them the panel says so and
+  tries nothing.
+- **Refreshed lists are picked up** at the next capture or paste (a refresh from the command line
+  while the tray runs included), and the tray menu has "Reload data".
+- **Tier 1 is the best tier**, as the game counts.
+- **New default hotkeys**: price check `Ctrl+F2`, locked panel `Ctrl+F3`, focus toggle and menu
+  `Ctrl+F1` (they keep Ctrl because the panel closes on Ctrl release). An existing settings file
+  keeps what it holds; rebind in Settings… ("Press keys") or in `settings.json`. A chord on a key
+  the game often binds (W, A, S, D, Q, E, R, F, T, Space, digits) is accepted with a warning.
+- **A blocked copy key** says so: "The copy key could not be sent. Security software or a game
+  running as administrator can block it." It is no longer reported as "no item".
+- **One instance**: a second start exits quietly (a lock file, `tray.lock` in the settings folder).
+- The localhost page drops a request that takes longer than 10 seconds in total.
+
+**First use, in order:** start `appraiser-tray`; the settings window opens on the first start and
+names the three hotkeys; press Refresh leagues; choose your league; press Save; price check an
+item. From the settings file instead: set `"leagues": {"intl": "<league id>"}` (ids from
+`appraiser leagues`) in `settings.json` in the settings folder and restart.
+
+**Building on Windows:** run `rustup update stable` first; the workspace needs Rust 1.89 or later.
+An older compiler stops with an error such as
+`package ... cannot be built because it requires rustc 1.89 or newer`.
+
+**Antivirus:** one antivirus product's heuristic flagged a freshly built, unsigned
+`appraiser-datagen.exe` and removed it, which stops the data step. That program loads Path of
+Building's Lua data files with an embedded Lua interpreter limited to its table, string and maths
+functions, reads PoB's `.git/HEAD` (following the submodule's `gitdir` pointer) to record the
+commit, and writes four JSON files; it makes no network request and reads nothing else. The
+remedy is to exclude the `appraiser\target\` folder from scanning, not to turn protection off.
+
+**Reading `--self-test` on Windows:** `appraiser-tray.exe` is a windowed program and prints
+nothing in a terminal. Its result line and exit status are also written to `self-test.txt` in the
+settings folder (overwritten each run), or capture the output with
+`Start-Process -Wait -PassThru -RedirectStandardOutput out.txt .\target\release\appraiser-tray.exe -ArgumentList --self-test`.
+
+**Still unseen on Windows:** the overlay's timing and focus items of the owner's list (2, 3, 5,
+6, 9, 10 to 18), which the report does not cover, and everything this round changes; CI compiles
+the Windows crate on every push.
 
 ## Commands
 

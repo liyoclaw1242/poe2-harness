@@ -180,6 +180,16 @@ fn looks_like_html(resp: &HttpResponse) -> bool {
         || resp.body.trim_start().starts_with('<')
 }
 
+/// B1-1: nothing is sent for an empty or blank league.
+fn need_league(league: &str) -> Result<(), ApiError> {
+    if league.trim().is_empty() {
+        return Err(ApiError::Refused(
+            "a league is needed; choose one (see `appraiser leagues`)".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl<G: Gate> TradeClient<G> {
     /// `base_url` is `INTL_BASE` in production; tests pass a loopback URL (C9).
     pub fn new(
@@ -481,6 +491,7 @@ impl<G: Gate> TradeClient<G> {
 
     /// `POST /api/trade2/search/poe2/{league}`.
     pub fn search(&mut self, league: &str, body: &str) -> Result<SearchResult, ApiError> {
+        need_league(league)?;
         let cache_key = format!("{}|{league}|{body}", self.base);
         let now = self.clock.now_ms();
         if let Some((t, r)) = self.cache.get(&cache_key) {
@@ -542,6 +553,7 @@ impl<G: Gate> TradeClient<G> {
         body: &str,
         n: usize,
     ) -> Result<(SearchResult, Vec<Listing>), ApiError> {
+        need_league(league)?;
         let s = self.search(league, body)?;
         let take = n.clamp(1, MAX_LISTINGS).min(s.result.len());
         let listings = if take == 0 {
@@ -565,6 +577,7 @@ impl<G: Gate> TradeClient<G> {
 
     /// `POST /api/trade2/exchange/poe2/{league}`, policy `exchange` (BX1). Returns the raw body.
     pub fn exchange(&mut self, league: &str, body: &str) -> Result<String, ApiError> {
+        need_league(league)?;
         let url = format!(
             "{}/api/trade2/exchange/poe2/{}",
             self.base,
@@ -587,6 +600,7 @@ impl<G: Gate> TradeClient<G> {
 
     /// `GET /poe2/api/economy/exchange/current/overview?league=&type=` (N). Raw body.
     pub fn ninja_exchange(&mut self, league: &str, kind: &str) -> Result<String, ApiError> {
+        need_league(league)?;
         let url = format!(
             "{}/poe2/api/economy/exchange/current/overview?league={}&type={}",
             self.base,
@@ -599,6 +613,7 @@ impl<G: Gate> TradeClient<G> {
 
     /// `GET /poe2/api/economy/stash/current/item/overview?league=&type=` (N). Raw body.
     pub fn ninja_items(&mut self, league: &str, kind: &str) -> Result<String, ApiError> {
+        need_league(league)?;
         let url = format!(
             "{}/poe2/api/economy/stash/current/item/overview?league={}&type={}",
             self.base,

@@ -174,3 +174,49 @@ fn ti7_unknown_base_uses_candidates_common_to_the_class() {
         vec!["Strength2"]
     );
 }
+
+/// B4-1: tier 1 is the best tier.
+#[test]
+fn b4_1_tier_one_is_the_best() {
+    let one_is_lowest = TIER_ONE_IS_LOWEST;
+    assert!(!one_is_lowest, "tier 1 is the best");
+    let pack = testpack::mini_pack();
+    let item = fixture("rare_ring", &pack);
+    for t in infer_tiers(&item, &pack) {
+        for c in &t.candidates {
+            assert_eq!(c.tier, c.rank_from_highest, "{c:?}");
+        }
+    }
+}
+
+fn cand(low: usize, n: usize) -> appraiser_core::tiers::TierCandidate {
+    appraiser_core::tiers::TierCandidate {
+        key: "X".into(),
+        affix_type: "Prefix".into(),
+        affix_name: "x".into(),
+        level: 1,
+        range: vec![[1.0, 2.0]],
+        rank_from_lowest: low,
+        rank_from_highest: n - low + 1,
+        tier_count: n,
+        tier: n - low + 1,
+    }
+}
+
+/// B4-2, B4-3: a stated tier is compared with the rank from the highest; a stated tier above
+/// our count says the counts differ.
+#[test]
+fn b4_2_b4_3_stated_tier_notes() {
+    use appraiser_core::tiers::stated_tier_note;
+    let c = [cand(2, 11)];
+    assert_eq!(
+        stated_tier_note(10, &c),
+        None,
+        "the owner's report: no disagreement"
+    );
+    let n = stated_tier_note(3, &c).expect("a real disagreement");
+    assert!(n.contains("stated tier 3") && n.contains("10"), "{n}");
+    let n = stated_tier_note(14, &c).expect("count note");
+    assert!(n.contains("count"), "{n}");
+    assert!(!n.contains("differs from the inferred"), "{n}");
+}

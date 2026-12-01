@@ -342,3 +342,90 @@ fn ps2_pf2_readme_notes() {
     assert!(r.contains("quality is not normalised"), "PF2");
     assert!(r.contains("poe.ninja"));
 }
+
+/// D4: the datagen program has no build script, no network dependency, and builds paths only
+/// from its `--pob` and `--out` arguments.
+#[test]
+fn d4_datagen_has_no_build_script_network_or_outside_paths() {
+    let dir = root().join("crates/appraiser-datagen");
+    assert!(!dir.join("build.rs").exists(), "datagen has a build script");
+    let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    for bad in [
+        "reqwest",
+        "ureq",
+        "hyper",
+        "appraiser-net",
+        "tokio",
+        "build =",
+    ] {
+        assert!(!manifest.contains(bad), "datagen manifest mentions {bad}");
+    }
+    let main = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+    let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+    for (name, src) in [("main.rs", &main), ("lib.rs", &lib)] {
+        for bad in [
+            "env::var",
+            "home_dir",
+            "temp_dir",
+            "current_dir",
+            "Command::new",
+            "TcpStream",
+            "UdpSocket",
+        ] {
+            assert!(!src.contains(bad), "{bad} in datagen {name}");
+        }
+    }
+    // paths are made from the two arguments only
+    assert_eq!(
+        lib.matches("Path::new(").count() + lib.matches("PathBuf::from(").count(),
+        0
+    );
+    let roots: Vec<&str> = main
+        .lines()
+        .filter(|l| l.contains("PathBuf::from") || l.contains("Path::new("))
+        .collect();
+    assert_eq!(roots.len(), 2, "{roots:?}");
+    assert!(
+        roots.iter().any(|l| l.contains("\"--pob\""))
+            && roots.iter().any(|l| l.contains("\"--out\""))
+    );
+}
+
+/// D6: LF on every checkout except the CRLF fixture; no tracked text file has a carriage return.
+#[test]
+fn d6_gitattributes_and_no_carriage_returns() {
+    let attrs = std::fs::read_to_string(root().join(".gitattributes")).unwrap();
+    let rules: Vec<&str> = attrs
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            "* text=auto eol=lf",
+            "tests/fixtures/items/crlf_and_note.txt -text"
+        ]
+    );
+    let o = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    for f in String::from_utf8_lossy(&o.stdout)
+        .split('\0')
+        .filter(|f| !f.is_empty())
+    {
+        if f == "tests/fixtures/items/crlf_and_note.txt" {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(root().join(f)) else {
+            continue;
+        };
+        if bytes.contains(&0) {
+            continue; // binary
+        }
+        assert!(!bytes.contains(&b'\r'), "carriage return in {f}");
+    }
+}

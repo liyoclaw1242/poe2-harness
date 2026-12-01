@@ -37,6 +37,14 @@ pub fn save(
     Ok(path)
 }
 
+/// The stored fetch time of a list file, if it exists and is readable (B3-2).
+pub fn fetched_at(cache: &Path, realm: &str, kind: &str) -> Option<u64> {
+    read_stored(cache, realm, kind)
+        .ok()
+        .flatten()
+        .map(|(_, t)| t)
+}
+
 /// Reads a stored response: (body, fetched_at); `Err` with a warning when unreadable.
 fn read_stored(
     cache: &Path,

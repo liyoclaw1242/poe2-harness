@@ -40,6 +40,7 @@ function button(label, action, extra = {}) {
 export function render(view) {
   const out = [];
   if (!view || !view.open) {
+    if (view && view.message) out.push(el("p", "error", [t(view.message)]));
     out.push(el("p", "idle", [t("No item. Press the hotkey over an item, or use Paste an item… in the tray menu.")]));
     for (const n of (view && view.notes) || []) out.push(el("p", "note", [t(n)]));
     return el("div", "panel", out);
@@ -50,6 +51,21 @@ export function render(view) {
   out.push(el("div", "top", top));
   out.push(el("p", "meta", [t(view.realm + (view.language ? " · " + view.language : ""))]));
   if (view.error) out.push(el("p", "error", [t(view.error)]));
+  if (view.message) out.push(el("p", "error", [t(view.message)]));
+  // B1-3: the league step from the panel itself
+  if (view.need_league) {
+    const leagues = view.need_league.leagues || [];
+    if (leagues.length === 0) {
+      out.push(el("div", "buttons", [button("Get the league list", "refresh_leagues")]));
+    } else {
+      out.push(el("h2", "section", [t("League")]));
+      out.push(el("div", "buttons", leagues.map((l) => el("button", "btn league", [t(l)], { action: { action: "set_league", league: l } }))));
+    }
+  }
+  // B2-2, B2-3: the Traditional Chinese lists
+  if (view.need_zh_data) {
+    out.push(el("div", "buttons", [button("Download them now", "refresh_data", { realm: "tw" })]));
+  }
   if (view.rate) out.push(el("p", "rate", [t(view.rate)]));
   out.push(...list("Totals", (view.pseudo || []).map((p) => p.text)));
   if (view.rows.length > 0) {
@@ -62,9 +78,10 @@ export function render(view) {
     out.push(el("div", `price ${p.kind}`, [el("h2", "section", [t(p.title)]), ...p.lines.map((l) => el("p", "", [t(l)]))]));
   }
   out.push(...list("Notes", view.notes));
-  out.push(
-    el("div", "buttons", [button("Search", "search"), button("Trade", "trade"), button("Report", "report"), button("Close", "close")]),
-  );
+  const controls = [button("Search", "search")];
+  if (!view.need_league) controls.push(button("Trade", "trade"));
+  controls.push(button("Report", "report"), button("Close", "close"));
+  out.push(el("div", "buttons", controls));
   return el("div", "panel", out);
 }
 
@@ -181,19 +198,28 @@ export function renderSettings(s, edited, status) {
   for (const name of BOOLS) {
     rows.push(fieldRow(name, name, el("input", "check", [], { type: "checkbox", checked: !!v[name], field: name }), restart(name)));
   }
+  const warnings = (s && s.warnings) || {};
   for (const name of HOTKEYS) {
-    rows.push(
-      fieldRow(
-        name.replace("_", " "),
-        name,
-        el("span", "chord", [t(v[name] || "(off)"), button("Press keys", "capture", { field: name })]),
-        false,
-      ),
-    );
+    const kids = [t(v[name] || "(off)"), button("Press keys", "capture", { field: name })];
+    // B5-3: a word next to a chord on a key the game often binds
+    if (warnings[name]) kids.push(el("span", "warning", [t(warnings[name])]));
+    rows.push(fieldRow(name.replace("_", " "), name, el("span", "chord", kids), false));
   }
   const pending = (s && s.restart_pending) || [];
+  // B1-4, B5-4: the first start names the hotkeys and the league step
+  const welcome = s && s.first_launch
+    ? [
+        el("p", "welcome", [
+          t(
+            `First start: the price-check hotkey is ${v.hotkey}, the locked panel ${v.locked_hotkey}, the focus toggle and menu ${v.focus_hotkey || "(off)"}. ` +
+              "Press Refresh leagues, choose a league below, press Save, then price check an item.",
+          ),
+        ]),
+      ]
+    : [];
   return el("div", "settings", [
     el("h1", "header", [t("Settings")]),
+    ...welcome,
     el("p", "path", [t((s && s.path) || "")]),
     el("p", "", [t("Background: put background.png, .jpg or .webp (at most 2 MB) into this folder; open it from the tray menu.")]),
     ...rows,

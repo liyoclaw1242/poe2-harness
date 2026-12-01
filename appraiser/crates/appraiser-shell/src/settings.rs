@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 
 pub const APP_DIR: &str = "poe2-harness-appraiser";
 pub const SETTINGS_FILE: &str = "settings.json";
-pub const DEFAULT_HOTKEY: &str = "Ctrl+D";
-pub const DEFAULT_LOCKED_HOTKEY: &str = "Ctrl+Alt+D";
-pub const DEFAULT_FOCUS_HOTKEY: &str = "Shift+Space";
+/// Defaults that keep Ctrl (the transient panel closes on Ctrl release) on keys that are
+/// neither movement nor skill keys (B5-1).
+pub const DEFAULT_HOTKEY: &str = "Ctrl+F2";
+pub const DEFAULT_LOCKED_HOTKEY: &str = "Ctrl+F3";
+pub const DEFAULT_FOCUS_HOTKEY: &str = "Ctrl+F1";
 /// Chords a hotkey may not be (ST4, RB2); a chord of modifiers only is refused too. The
 /// `Ctrl+Scroll` names are kept for later phases.
 pub const RESERVED: [&str; 11] = [
@@ -94,8 +96,8 @@ impl Default for Settings {
             font_size: 14.0,
             exchange_status: "any".into(),
             panel_mode: "overlay".into(),
-            locked_hotkey: "Ctrl+Alt+D".into(),
-            focus_hotkey: "Shift+Space".into(),
+            locked_hotkey: DEFAULT_LOCKED_HOTKEY.into(),
+            focus_hotkey: DEFAULT_FOCUS_HOTKEY.into(),
             theme: "dark".into(),
             accent: "#d6aa46".into(),
             background: false,
@@ -174,12 +176,7 @@ pub fn parse_hotkey(s: &str) -> Result<Hotkey, String> {
 }
 
 fn default_hotkey() -> Hotkey {
-    Hotkey {
-        ctrl: true,
-        alt: false,
-        shift: false,
-        key: "D".into(),
-    }
+    parse_hotkey(DEFAULT_HOTKEY).expect("valid default")
 }
 
 pub fn load(dir: &Path) -> Loaded {
@@ -271,6 +268,18 @@ pub fn save(dir: &Path, s: &Settings) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, dir.join(SETTINGS_FILE))
+}
+
+/// Keys the game often binds (movement, skills, flasks); a chord on them is allowed with a
+/// warning (B5-3).
+pub const GAME_KEYS: [&str; 11] = ["W", "A", "S", "D", "Q", "E", "R", "F", "T", "Space", "0"];
+
+/// B5-3: a warning for a chord whose key is often bound in the game.
+pub fn hotkey_warning(chord: &str) -> Option<String> {
+    let key = chord.rsplit('+').next()?.trim();
+    let game = GAME_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key))
+        || (key.len() == 1 && key.chars().all(|c| c.is_ascii_digit()));
+    game.then(|| format!("{key}: this key is often bound in the game"))
 }
 
 /// Key names a chord may use (RB2), shared with the page's key table: A–Z, 0–9, F1–F24 and

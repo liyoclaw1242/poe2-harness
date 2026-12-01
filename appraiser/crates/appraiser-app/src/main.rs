@@ -8,7 +8,7 @@
 
 use appraiser_app::nav::navigation_allowed;
 use appraiser_app::winspec::{window_defs, window_defs_for, WindowDef};
-use appraiser_app::{bridge, AppConfig, AppState, TransportFactory, WindowRequest};
+use appraiser_app::{bridge, AppConfig, AppState, Startup, TransportFactory, WindowRequest};
 use appraiser_net::{ReqwestTransport, SystemClock, Transport};
 use appraiser_shell::hotkeys::HotkeySlot;
 use appraiser_shell::log::LogCategory;
@@ -262,16 +262,23 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--self-test") {
-        match appraiser_app::self_test() {
-            Ok(s) => {
-                println!("{s}");
-                return;
-            }
-            Err(e) => {
-                eprintln!("self-test failed: {e}");
-                std::process::exit(1);
-            }
+        // D5: the windowed program prints nothing in a terminal, so the result also goes to
+        // self-test.txt in the settings folder (overwritten each run). No instance lock (B7-3).
+        let (line, code) = match appraiser_app::self_test() {
+            Ok(s) => (s, 0),
+            Err(e) => (format!("self-test failed: {e}"), 1),
+        };
+        if code == 0 {
+            println!("{line}");
+        } else {
+            eprintln!("{line}");
         }
+        let vars: HashMap<String, String> = std::env::vars().collect();
+        if let Some(dir) = appraiser_shell::settings::config_dir(&vars) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("self-test.txt"), format!("{line}\nexit {code}\n"));
+        }
+        std::process::exit(code);
     }
     let vars: HashMap<String, String> = std::env::vars().collect();
     let Some(settings_dir) = appraiser_shell::settings::config_dir(&vars) else {
@@ -309,8 +316,9 @@ fn main() {
             .map(|t| Box::new(t) as Box<dyn Transport>)
             .map_err(|e| e.to_string())
     });
-    let (platform, hotkeys) = make_platform();
-    let state = Arc::new(Mutex::new(AppState::new(
+    let mut hotkeys = None;
+    // B7: one instance; a second start exits quietly before creating anything
+    let started = appraiser_app::startup(
         AppConfig {
             settings_dir,
             cache_dir,
@@ -320,8 +328,19 @@ fn main() {
             trade_base: None,
             ninja_base: None,
         },
-        platform,
-    )));
+        || {
+            let (p, h) = make_platform();
+            hotkeys = h;
+            p
+        },
+    );
+    let (state, _instance_lock) = match started {
+        Startup::Running(state, lock) => (Arc::new(Mutex::new(*state)), lock),
+        Startup::AlreadyRunning => {
+            eprintln!("appraiser-tray is already running");
+            return;
+        }
+    };
     let mode = state.lock().unwrap_or_else(|e| e.into_inner()).panel_mode();
     let timer_state = state.clone();
     let tray_state = state.clone();
@@ -374,6 +393,7 @@ fn main() {
             let folder =
                 MenuItem::with_id(app, "folder", "Open settings folder", true, None::<&str>)?;
             let refresh = MenuItem::with_id(app, "refresh", "Refresh leagues", true, None::<&str>)?;
+            let reload = MenuItem::with_id(app, "reload", "Reload data", true, None::<&str>)?;
             let version = MenuItem::with_id(
                 app,
                 "version",
@@ -386,7 +406,7 @@ fn main() {
             let menu = Menu::with_items(
                 app,
                 &[
-                    &paste, &settings, &log, &folder, &refresh, &sep, &version, &quit,
+                    &paste, &settings, &log, &folder, &refresh, &reload, &sep, &version, &quit,
                 ],
             )?;
             let n = 32;
@@ -405,6 +425,12 @@ fn main() {
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .open_settings_folder();
+                    }
+                    "reload" => {
+                        tray_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .reload_data();
                     }
                     "refresh" => {
                         tray_state

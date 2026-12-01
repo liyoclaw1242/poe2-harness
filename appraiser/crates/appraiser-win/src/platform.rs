@@ -347,11 +347,7 @@ impl Platform for WinPlatform {
         let inputs = inputs_for(plan);
         // SAFETY: `inputs` is a slice of initialised keyboard INPUTs and the size is that of INPUT.
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-        if sent as usize == inputs.len() {
-            Ok(())
-        } else {
-            Err("SendInput was blocked".into())
-        }
+        crate::keys::check_inserted(sent, inputs.len())
     }
 
     fn clipboard_sequence(&self) -> u32 {

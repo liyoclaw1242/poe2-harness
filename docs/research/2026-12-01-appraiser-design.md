@@ -1862,3 +1862,181 @@ user asks (tray, menu or settings window) and the setting allows it.
 6. PoE1 windows are still only recognised with a message; automatic game switching arrives with PoE1 in phase 7.
 7. Panel mode, realm and the localhost switch take effect after a restart.
 8. No live request is made in this phase.
+
+---
+
+## (j) Phase 4.1 gates: fixes from the first run on Windows (registered 2026-12-02, before implementation; base 5792e59)
+
+The owner ran 5792e59 on Windows 11 with a Traditional Chinese client on the international realm. The data
+generator, the self-test, the command-line price check of a zh-TW item and game detection with the hotkey all
+worked. This round fixes what did not: seven bugs (B1–B7), six documentation gaps (D1–D6) and three review nits
+from phase 4 (N1–N3). No new feature, no new dependency, no plugin, and **no new Windows API**: where a fix had a
+choice, the default taken is the one that stays in platform-neutral code.
+
+**Red and green** as before: each B and N gate has at least one test that fails on 5792e59 and passes after;
+existing tests stay green and unedited except the deliberate updates named (B4, B5). macOS commands as before. The
+Windows job of CI is now a working check: after the commit is pushed, both CI jobs must be green, and a red one
+comes back as a fix. Compile and CI fixes may be pushed under the owner's standing permission; whether this
+round's commit itself is pushed is the coordinator's call under the owner's rules. No live request is made by the
+implementer in this round.
+
+### B1 — no request without a league (high)
+
+- B1-1. The client refuses an empty or whitespace-only league before anything is sent, for search, exchange and
+  both poe.ninja calls, with a typed `Refused` error that says a league is needed. Tests against the mocks: zero
+  requests recorded.
+- B1-2. The tray never plans a request while the current realm has no league, or has one that is not in that
+  realm's stored league list: the open-time pricing of PM2 and the Search action both end in a state `NeedLeague`
+  and the worker is not asked. The panel shows "Choose a league first" in place of the price blocks; filters,
+  tiers and the Trade button's absence are otherwise as usual (no link can be built without a league either).
+  Test with a transport that fails if touched: a unique, a currency stack and a rare with Search pressed, all on
+  fresh settings.
+- B1-3. The `NeedLeague` state carries what the user can do from the panel itself: "Get the league list" (the
+  existing `refresh_leagues`, one request, only when pressed) and, once a list is stored, a chooser. Choosing goes
+  through `apply_patch`, as in the menu, by a new `act` tag `set_league{league}` that accepts only a league of
+  the stored list for the current realm. After a choice the item is priced by the PM2 rules as if just opened.
+- B1-4. First launch (no settings file): the settings window opens once, showing the hotkeys and the league
+  step. Nothing is requested until the user presses a button (PM8 still holds; its test runs on fresh settings).
+- B1-5. Command line: `--league ""` (or only spaces) is a usage error, exit code 2, no request.
+- B1-6. The 302 that revealed this stays a typed redirect error; nothing about redirects changes.
+
+### B2 — Traditional Chinese text on any realm needs the zh stat list (high)
+
+- B2-1. The catalog chooses the matching list by the **language of the text**, not by the realm: zh-TW text is
+  matched against the refreshed TW list on both realms, and the ids are then filtered to the ones the target
+  realm lists (DR3, unchanged). Test: the zh ring fixture on `intl` with a zh list present gives the same ids as on
+  `tw`.
+- B2-2. zh-TW text without a zh list is a state of its own, `NeedZhData`, on both realms: the panel says the
+  Traditional Chinese lists are missing, gives the command
+  `appraiser data refresh --realm tw`, and offers "Download them now". No modifier is shown as "not matched" in
+  this state, because none was tried. Red on old: on `intl` today every line is unmatched with no reason.
+- B2-3. "Download them now" performs exactly the three GETs of DR1 for `tw` through the tray's own worker and
+  limiter (new closed-set tag `refresh_data{realm}` on `act` and on `menu_action`; realm must be `intl` or `tw`).
+  It runs only when pressed. On success the item is parsed again; on failure the state shows the error and stays.
+  Request-count test on the mock: three GETs, none before the press.
+- B2-4. The command line gives the same message and exit code 2 for zh-TW text without the list on either realm
+  (it already warns; this makes the wording and the code the same on both realms).
+
+### B3 — refreshed lists are picked up without a restart (medium)
+
+- B3-1. After an in-app refresh (B2-3) the catalog is rebuilt before the next parse.
+- B3-2. A refresh done by the command line while the tray runs is picked up at the next capture or paste: before
+  parsing, the catalog compares the stored fetch time of each list file it uses with the one it loaded, and
+  rebuilds when one changed. This is a check at a user action, not a timer. Test: load, rewrite a list file with a
+  later fetch time and one changed text, parse again, and the new text matches.
+- B3-3. The tray menu gains "Reload data", which rebuilds the catalog and re-parses an open panel's item. No
+  request.
+
+### B4 — tier 1 is the best tier (medium)
+
+The owner's client shows tier numbers counted from the top. That settles the open question of TI4.
+
+- B4-1. `TIER_ONE_IS_LOWEST` becomes `false`: the inferred "Tier N" is `rank_from_highest`. Both ranks stay in the
+  JSON. Deliberate update of the TI3–TI5 tests, of the text "tier 1 = lowest" (now "tier 1 = best") in the CLI,
+  the tray and the README, and of design-doc default 6 of phase 2, which this gate supersedes.
+- B4-2. A stated tier is compared with `rank_from_highest` of each candidate. Test from the report: a group of 11
+  tiers, stated tier 10, candidate at `rank_from_lowest` 2 → no disagreement note. And a real disagreement
+  (stated 3 against the same candidate) still gives the note.
+- B4-3. The count may differ between the game and our table (we count the tiers that can spawn on the base). When
+  the stated tier is larger than our tier count, the note says the counts differ rather than claiming a
+  disagreement.
+- B4-4. `parse --check-dir` keeps printing the agreement count under both conventions, so later copies can still
+  contradict this.
+
+### B5 — default hotkeys that do not collide with movement (medium)
+
+- B5-1. New defaults: price check `Ctrl+F2`, locked panel `Ctrl+F3`, focus toggle and menu `Ctrl+F1`. They keep
+  Ctrl, because the transient panel closes on Ctrl release (OV3), and they use keys that are neither movement nor
+  skill keys. Deliberate update of the tests that name the old defaults. KP's table already covers Ctrl held.
+- B5-2. An existing settings file keeps whatever it holds; nothing is migrated. The README says the defaults
+  changed and how to rebind.
+- B5-3. The settings validation gains a **warning**, not a refusal, for a chord whose key is W, A, S, D, Q, E, R,
+  F, T, Space or a digit: "this key is often bound in the game". The settings window and the localhost page show
+  it next to the field. Test: `Ctrl+D` is accepted with the warning; `Ctrl+F2` has none.
+- B5-4. The first-launch settings window (B1-4) names the three hotkeys.
+
+### B6 — a blocked key send is not "no item" (low)
+
+- B6-1. `CaptureOutcome` gains `InputBlocked(reason)`: returned when the platform's key send fails. The clipboard
+  is not read and is left as it was. Test with a fake platform whose send fails: outcome `InputBlocked`, zero
+  clipboard text reads.
+- B6-2. The Windows key send reports failure when `SendInput` inserts fewer events than it was given (it returns
+  the number inserted; this is how a block by another program or by privilege shows). Same API as before, no new
+  one. The pure check "inserted == planned" has a unit test.
+- B6-3. The panel shows: "The copy key could not be sent. Security software or a game running as administrator
+  can block it." The log gets one `hotkey` error line with the reason. `NoItem` keeps its own text.
+
+### B7 — one instance (low)
+
+- B7-1. Chosen: a lock file, not the single-instance plugin and not a named mutex. At start the tray takes an
+  exclusive, non-blocking lock on `tray.lock` in the settings folder with the standard library's file locking
+  (already used for the limiter) and holds it until exit. Reasons: no plugin crate (TC1 stands), no new Windows
+  API (W4 stands), the same code runs and is tested on macOS, and the system releases the lock if the app dies.
+- B7-2. A second start that cannot take the lock creates no tray icon, registers no hotkey, opens no window,
+  appends "already running" to nothing but its own exit path (it does not write the first instance's log), and
+  exits with code 0. Test: with the lock held by one handle, the start-up function returns `AlreadyRunning`
+  before any platform call (the fake platform records none).
+- B7-3. `--self-test` does not take the lock, so it can run beside the app.
+
+### N — review nits from phase 4
+
+- N1. The localhost server enforces a total deadline of 10 seconds per request, from accept to the end of the
+  body, in addition to the per-read timeout. Test: a client that sends one byte every second is dropped by the
+  deadline and a normal request served meanwhile succeeds.
+- N2. `token_for_test` is no longer public API: the token is reachable in tests only through a `cfg(test)` or
+  test-feature path, and a test of the public surface (a grep of `pub fn` in the module) shows no function
+  returning the token except `page()`, whose only caller is the opener allow-list.
+- N3. The app's record of opened URLs keeps the scheme and host only (`http://127.0.0.1` for the local page, with
+  no port, token or path). Tests that needed the full URL read it from the fake platform's own record instead.
+
+### D — documentation and repository
+
+- D1. README, Windows build steps: `rustup update stable` first; the workspace needs Rust 1.89 or later; the error
+  text an older compiler prints is quoted so it can be recognised.
+- D2. README: with a Traditional Chinese client, on either realm, the Chinese lists are needed once, either from
+  the panel's "Download them now" or with `.\\target\\release\\appraiser.exe data refresh --realm tw`.
+- D3. README: first use, in order: start the tray, the settings window opens, get the league list, choose a
+  league, then price check. The same from the settings file for those who prefer it.
+- D4. README, antivirus: a freshly built, unsigned `appraiser-datagen` executable was flagged by one product's
+  heuristic and removed, which stops the data step. The README says so plainly, explains what that program does
+  (it loads PoB's Lua data files with an embedded Lua interpreter restricted to table, string and maths
+  functions, reads PoB's `.git/HEAD` to record the commit, and writes four JSON files; it makes no network
+  request and reads nothing else), and gives the remedy of excluding the `appraiser\\target\\` folder, not
+  disabling protection. Reviewed for this gate: the datagen crate has no build script and nothing in it is
+  unusual beyond embedding an interpreter and being unsigned; no code change is made to chase a heuristic. A
+  hygiene test asserts the datagen crate still has no `build.rs`, no network dependency, and no file access outside
+  its `--pob` and `--out` arguments' trees (by reading its sources for path construction).
+- D5. `appraiser-tray.exe` is a windowed program and prints nothing in a terminal. `--self-test` therefore also
+  writes its result line and exit status to `self-test.txt` in the settings folder (overwritten each run), and
+  the README shows both ways to read it: that file, and `Start-Process -Wait -PassThru
+  -RedirectStandardOutput`. No console-attaching API is added. Test: after `--self-test` with a temporary settings
+  folder the file exists and holds the result line.
+- D6. `appraiser/.gitattributes` gains `* text=auto eol=lf` ahead of the existing rule for the CRLF fixture (which
+  stays `-text`), so generated permission files and everything else keep LF on every checkout. A test asserts
+  the two rules and their order, and that no tracked text file under `appraiser/` other than that fixture
+  contains a carriage return.
+- D7. The README's statement of what has been verified on Windows is updated from the owner's report: what
+  worked, what this round fixes, and what is still unseen (the overlay's timing and focus items of the OW list
+  that the report does not mention).
+
+### Z — review checks
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate's diff is B6-2 alone.
+- Z2. No new dependency, no plugin, no new entry in the WN2 list.
+- Z3. The command list is unchanged (nine); the new tags are exactly `set_league` on `act`, and `refresh_data` on
+  `act` and `menu_action`, each validated as C4-4 requires, with the per-window capability files unchanged.
+- Z4. After the push, both CI jobs are green on the commit.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. Without a league the tool asks; it never guesses one and never fetches the list on its own.
+2. Missing Chinese lists can be downloaded from the panel with one press (three requests to the TW site), as well
+   as from the command line.
+3. Refreshed lists are noticed at the next capture or paste, plus a "Reload data" menu entry; there is no file
+   watcher.
+4. Tier 1 is the best tier.
+5. Hotkeys default to `Ctrl+F2`, `Ctrl+F3`, `Ctrl+F1`; game-bound keys are warned about, not forbidden; existing
+   settings files are left alone.
+6. Single instance by a lock file; a second start exits quietly and does not bring the first to the front.
+7. The self-test writes `self-test.txt`; no console attachment.
+8. The antivirus finding is documented with a folder exclusion; the code is not changed for it.

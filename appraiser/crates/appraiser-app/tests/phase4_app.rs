@@ -96,6 +96,30 @@ fn setup(name: &str) -> Setup {
     }
 }
 
+/// N3 (deliberate update): the app records only scheme and host of the local page, so tests
+/// that need the full URL read the fake platform's own record.
+fn app_logged(
+    s: &Setup,
+    transport: TransportFactory,
+    trade: Option<String>,
+) -> (AppState, Arc<std::sync::Mutex<Vec<String>>>) {
+    let p = FakePlatform::default();
+    let log = p.opened_log.clone();
+    let a = AppState::new(
+        AppConfig {
+            settings_dir: s.settings_dir.clone(),
+            cache_dir: Some(s.cache.clone()),
+            data_dir: Some(data_dir()),
+            transport,
+            clock: Arc::new(SystemClock),
+            trade_base: trade,
+            ninja_base: None,
+        },
+        Box::new(p),
+    );
+    (a, log)
+}
+
 fn app(s: &Setup, transport: TransportFactory, trade: Option<String>) -> AppState {
     AppState::new(
         AppConfig {
@@ -390,10 +414,11 @@ fn lh_app_start_opens_the_browser_and_returns_no_token() {
     st.localhost = true;
     settings::save(&s.settings_dir, &st).unwrap();
     let (t, _) = tripwire();
-    let mut a = app(&s, t, None);
+    let (mut a, platform_log) = app_logged(&s, t, None);
     let r = bridge::localhost(&mut a, json!({"action": "start"})).unwrap();
     let text = r.to_string();
-    let opened = a.opened_urls();
+    assert_eq!(a.opened_urls(), vec!["http://127.0.0.1".to_string()]);
+    let opened = platform_log.lock().unwrap().clone();
     assert_eq!(opened.len(), 1, "{opened:?}");
     let url = &opened[0];
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
@@ -545,14 +570,14 @@ fn lg2_the_log_holds_nothing_private() {
             MockResponse::json(200, &http("fetch_ring.json"))
         }
     });
-    let mut a = app(&s, real_transport(), Some(m.url()));
+    let (mut a, platform_log) = app_logged(&s, real_transport(), Some(m.url()));
     let text = item_text("rare_ring");
     bridge::paste_parse(&mut a, text.clone()).unwrap();
     bridge::act(&mut a, json!({"action": "search"})).unwrap();
     settle(&mut a);
     bridge::set_settings(&mut a, json!({"tolerance": 20})).unwrap();
     bridge::localhost(&mut a, json!({"action": "start"})).unwrap();
-    let url = a.opened_urls().last().unwrap().clone();
+    let url = platform_log.lock().unwrap().last().unwrap().clone();
     let token = url
         .trim_end_matches('/')
         .rsplit('/')

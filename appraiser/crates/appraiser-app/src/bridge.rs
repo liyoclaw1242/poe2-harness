@@ -7,7 +7,7 @@
 use crate::{AppState, WindowRequest};
 use appraiser_shell::focus::FocusState;
 use appraiser_shell::log::LogCategory;
-use appraiser_shell::model::{PanelAction, PanelModel, PriceKind, RateState};
+use appraiser_shell::model::{ErrorState, PanelAction, PanelModel, PriceKind, RateState};
 use appraiser_shell::overlay::PanelMode;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -55,6 +55,16 @@ pub enum UiAction {
     DragTo {
         x: f64,
         y: f64,
+    },
+    /// B1-3: a league from the stored list of the current realm.
+    SetLeague {
+        league: String,
+    },
+    /// B1-3: "Get the league list" from the panel (one request, only when pressed).
+    RefreshLeagues,
+    /// B2-3: "Download them now": the three data lists of a realm.
+    RefreshData {
+        realm: String,
     },
 }
 
@@ -180,6 +190,19 @@ pub fn get_view(app: &AppState) -> Value {
     let mut v = view_json(app.panel(), app.notes(), now);
     let s = app.settings();
     v["locked"] = json!(app.panel_locked());
+    v["message"] = json!(app.message());
+    // B1-2, B1-3: the league step, with the stored list for the chooser
+    if app.panel().and_then(|m| m.error.as_ref()) == Some(&ErrorState::NeedLeague) {
+        v["need_league"] = json!({ "leagues": app.stored_leagues(&app.settings().realm) });
+        v["trade_link"] = json!("");
+    }
+    // B2-2: the Traditional Chinese lists are missing
+    if matches!(
+        app.panel().and_then(|m| m.error.as_ref()),
+        Some(ErrorState::NeedZhData(_))
+    ) {
+        v["need_zh_data"] = json!(true);
+    }
     v["focused"] = json!(app.focus_state() == FocusState::Panel);
     v["mode"] = json!(match app.panel_mode() {
         PanelMode::Overlay => "overlay",
@@ -228,6 +251,9 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("pin", &[]),
             ("focus_game", &[]),
             ("drag_to", &["x", "y"]),
+            ("set_league", &["league"]),
+            ("refresh_leagues", &[]),
+            ("refresh_data", &["realm"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -270,6 +296,9 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::DragTo { x, y } => {
             app.drag_to(x, y);
         }
+        UiAction::SetLeague { league } => app.choose_league(&league)?,
+        UiAction::RefreshLeagues => app.refresh_leagues(),
+        UiAction::RefreshData { realm } => app.refresh_data(&realm)?,
     }
     Ok(get_view(app))
 }
@@ -341,6 +370,7 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
             ("open_log", &[]),
             ("set_league", &["league"]),
             ("refresh_leagues", &[]),
+            ("refresh_data", &["realm"]),
             ("close", &[]),
         ],
     )?;
@@ -349,6 +379,10 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
         "open_settings" => app.request_window(WindowRequest::Show("settings")),
         "open_log" => app.request_window(WindowRequest::Show("log")),
         "refresh_leagues" => app.refresh_leagues(),
+        "refresh_data" => {
+            let realm = action["realm"].as_str().ok_or("realm must be text")?;
+            app.refresh_data(realm)?;
+        }
         "close" => app.menu_closed(),
         "set_league" => {
             let league = action["league"].as_str().ok_or("league must be text")?;

@@ -1369,3 +1369,101 @@ fn e3_thin_book_line() {
     assert!(o.out.contains("too thin to price"), "{}", o.out);
     assert!(!o.out.contains(", median "), "{}", o.out);
 }
+
+/// B1-5: an empty or blank league is a usage error; nothing is sent.
+#[test]
+fn b1_5_empty_league_is_a_usage_error() {
+    let cache = tmp("b15");
+    refreshed(&cache, "intl", SystemClock.now_ms());
+    let t = trade_mock();
+    let dd = data_dir();
+    for league in ["", "   "] {
+        for args in [
+            vec![
+                "price",
+                &item("rare_ring"),
+                "--league",
+                league,
+                "--data-dir",
+                &dd,
+                "--base-url",
+                &t.url(),
+            ],
+            vec![
+                "price",
+                &item("currency_stack"),
+                "--league",
+                league,
+                "--data-dir",
+                &dd,
+                "--source",
+                "trade",
+                "--base-url",
+                &t.url(),
+            ],
+        ] {
+            let args: Vec<&str> = args.iter().map(|s| &**s).collect();
+            let o = run_net(&args, &cache);
+            assert_eq!(o.code, 2, "{league:?}: {}", o.err);
+            assert!(o.err.contains("league"), "{}", o.err);
+        }
+    }
+    assert_eq!(t.requests().len(), 0);
+}
+
+/// B2-4: zh-TW text without the TW list: the same message and exit code 2 on both realms.
+#[test]
+fn b2_4_zh_text_without_the_list_is_a_usage_error_on_both_realms() {
+    let cache = tmp("b24");
+    let dd = data_dir();
+    let mut errs = Vec::new();
+    for realm in ["intl", "tw"] {
+        let o = run_net(
+            &[
+                "price",
+                &zh_item("rare_ring"),
+                "--league",
+                L,
+                "--realm",
+                realm,
+                "--data-dir",
+                &dd,
+                "--dry-run",
+            ],
+            &cache,
+        );
+        assert_eq!(o.code, 2, "{realm}: {}", o.err);
+        let line = o
+            .err
+            .lines()
+            .find(|l| l.contains("data refresh --realm tw"))
+            .unwrap_or("")
+            .to_string();
+        assert!(!line.is_empty(), "{realm}: {}", o.err);
+        errs.push(line);
+    }
+    assert_eq!(errs[0], errs[1], "same wording");
+}
+
+/// B4-1 at the CLI: the convention printed is tier 1 = best.
+#[test]
+fn b4_1_cli_says_tier_one_is_best() {
+    let cache = tmp("b41");
+    let o = run_net(
+        &[
+            "price",
+            &item("rare_ring"),
+            "--league",
+            L,
+            "--data-dir",
+            &data_dir(),
+            "--dry-run",
+        ],
+        &cache,
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(!o.out.contains("tier 1 = lowest"), "{}", o.out);
+    if o.out.contains("Tiers") {
+        assert!(o.out.contains("tier 1 = best"), "{}", o.out);
+    }
+}

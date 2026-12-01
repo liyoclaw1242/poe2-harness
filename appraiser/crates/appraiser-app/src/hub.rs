@@ -97,7 +97,19 @@ impl SharedHub {
     /// The settings view for the settings window and the localhost page.
     pub fn view(&self, notes: &[String]) -> Value {
         let h = self.lock();
+        // B5-3: a word next to a hotkey on a key the game often binds
+        let mut warnings = serde_json::Map::new();
+        for (f, v) in [
+            ("hotkey", &h.settings.hotkey),
+            ("locked_hotkey", &h.settings.locked_hotkey),
+            ("focus_hotkey", &h.settings.focus_hotkey),
+        ] {
+            if let Some(w) = appraiser_shell::settings::hotkey_warning(v) {
+                warnings.insert(f.to_string(), json!(w));
+            }
+        }
         json!({
+            "warnings": warnings,
             "path": h.dir.join("settings.json").display().to_string(),
             "values": serde_json::to_value(&h.settings).unwrap_or(Value::Null),
             "leagues": h.leagues.get(&h.settings.realm).cloned().unwrap_or_default(),

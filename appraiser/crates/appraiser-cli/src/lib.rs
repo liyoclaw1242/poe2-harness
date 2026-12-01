@@ -118,7 +118,7 @@ struct QueryArgs {
     /// League id as the trade site lists it (see `appraiser leagues`)
     #[arg(long)]
     league: String,
-    /// Listing status: securable (Instant Buyout, default), available, onlineleague, online, any; for the bulk exchange: online (default), onlineleague, any
+    /// Listing status: securable (Instant Buyout, default), available, onlineleague, online, any; for the bulk exchange: any (default), online, onlineleague
     #[arg(long)]
     status: Option<String>,
     /// Tolerance below each rolled value, in percent (0..100)
@@ -409,7 +409,12 @@ fn load_catalog(
         None
     };
     if need_tw && tw.is_none() {
-        let msg = "the TW stat list is missing; fetch it with: appraiser data refresh --realm tw";
+        // B2-4: the same wording and exit code for zh-TW text on either realm
+        let msg = if lang == Language::ZhTw {
+            "Traditional Chinese item text needs the TW stat list; fetch it once with: appraiser data refresh --realm tw"
+        } else {
+            "the TW stat list is missing; fetch it with: appraiser data refresh --realm tw"
+        };
         if strict {
             say!(io.err, "error: {msg}");
             return Err(exit::USAGE);
@@ -670,7 +675,20 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
     })
 }
 
+/// B1-5: an empty or blank league is a usage error; nothing is sent.
+fn need_league(league: &str, io: &mut Io) -> Result<(), i32> {
+    if league.trim().is_empty() {
+        say!(
+            io.err,
+            "error: a league is needed: --league <id> (see `appraiser leagues`)"
+        );
+        return Err(exit::USAGE);
+    }
+    Ok(())
+}
+
 fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Result<Prepared, i32> {
+    need_league(&q.league, io)?;
     let realm = realm_of(&q.realm, io)?;
     if let Some(s) = &q.status {
         // validated per use: search statuses here, exchange statuses at the exchange
@@ -875,7 +893,7 @@ fn print_tiers(tiers: &[TierInference], item: &Item, io: &mut Io) {
     let convention = if TIER_ONE_IS_LOWEST {
         "tier 1 = lowest"
     } else {
-        "tier 1 = highest"
+        "tier 1 = best"
     };
     say!(io.out, "Tiers (inferred from PoB data; {convention}):");
     for t in shown {

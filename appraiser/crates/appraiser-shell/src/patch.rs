@@ -21,6 +21,8 @@ pub struct Applied {
     pub changed: Vec<String>,
     /// Changed fields that take effect after a restart.
     pub restart: Vec<String>,
+    /// Accepted values worth a word (B5-3).
+    pub warnings: Vec<FieldError>,
 }
 
 pub const REALMS: [&str; 2] = ["intl", "tw"];
@@ -226,6 +228,18 @@ pub fn apply_patch(
     if !errors.is_empty() {
         return Err(errors);
     }
+    let warnings = ["hotkey", "locked_hotkey", "focus_hotkey"]
+        .iter()
+        .filter(|f| changed.iter().any(|c| c == *f))
+        .filter_map(|f| {
+            let v = match *f {
+                "hotkey" => &s.hotkey,
+                "locked_hotkey" => &s.locked_hotkey,
+                _ => &s.focus_hotkey,
+            };
+            settings::hotkey_warning(v).map(|m| err(f, m))
+        })
+        .collect();
     let restart = changed
         .iter()
         .filter(|c| RESTART_FIELDS.contains(&c.as_str()))
@@ -235,6 +249,7 @@ pub fn apply_patch(
         settings: s,
         changed,
         restart,
+        warnings,
     })
 }
 

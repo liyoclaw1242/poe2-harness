@@ -51,6 +51,11 @@ pub enum Job {
     Leagues {
         base: String,
     },
+    /// B2-3: the three data lists of a realm (DR1), saved into the cache.
+    RefreshData {
+        base: String,
+        realm: String,
+    },
 }
 
 impl Job {
@@ -59,7 +64,7 @@ impl Job {
             Job::Search { session, .. }
             | Job::Exchange { session, .. }
             | Job::Ninja { session, .. } => *session,
-            Job::Leagues { .. } => 0,
+            Job::Leagues { .. } | Job::RefreshData { .. } => 0,
         }
     }
 }
@@ -89,6 +94,11 @@ pub enum Event {
         exchange: bool,
     },
     Leagues(Vec<String>),
+    /// B2-3: the lists of a realm were fetched and saved, or the error.
+    DataRefreshed {
+        realm: String,
+        error: Option<String>,
+    },
     Failed {
         session: u64,
         error: String,
@@ -436,6 +446,28 @@ impl State {
                         let _ = self.events.send(fail(&e, true));
                     }
                 }
+            }
+            Job::RefreshData { base, realm } => {
+                let mut error = None;
+                for kind in appraiser_data::refresh::KINDS {
+                    let r = self.client(&base, false).and_then(|c| c.data(kind));
+                    match r {
+                        Ok(body) => {
+                            let saved = self.cache_dir.as_ref().map(|c| {
+                                appraiser_data::refresh::save(c, &realm, kind, &body, now)
+                            });
+                            if let Some(Err(e)) = saved {
+                                error = Some(format!("{kind} not saved: {e}"));
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            error = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                let _ = self.events.send(Event::DataRefreshed { realm, error });
             }
             Job::Leagues { base } => match self.client(&base, false).and_then(|c| c.leagues()) {
                 Ok(l) => {

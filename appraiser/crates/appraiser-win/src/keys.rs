@@ -72,6 +72,16 @@ pub fn vk_for_key_name(name: &str) -> Option<u32> {
     }
 }
 
+/// B6-2: `SendInput` returns how many events it inserted; fewer than planned means another
+/// program or a privilege boundary blocked the input.
+pub fn check_inserted(inserted: u32, planned: usize) -> Result<(), String> {
+    if inserted as usize == planned {
+        Ok(())
+    } else {
+        Err(format!("SendInput inserted {inserted} of {planned} events"))
+    }
+}
+
 pub fn modifiers_for(h: &Hotkey) -> HOT_KEY_MODIFIERS {
     let mut m = MOD_NOREPEAT;
     if h.ctrl {
@@ -112,6 +122,11 @@ mod tests {
         assert_eq!(vk_for_key_name("F5"), Some(0x74));
         assert_eq!(vk_for_key_name("F25"), None);
         assert_eq!(vk_for_key_name("Space"), Some(0x20));
+        assert_eq!(check_inserted(4, 4), Ok(()));
+        assert_eq!(
+            check_inserted(0, 4),
+            Err("SendInput inserted 0 of 4 events".to_string())
+        );
         for k in appraiser_shell::settings::key_names() {
             assert!(vk_for_key_name(&k).is_some(), "{k}");
         }

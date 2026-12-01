@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Content-Security-Policy of every response (LH5).
 pub const LOCAL_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -22,6 +22,8 @@ pub const MAX_HEAD: usize = 8 * 1024;
 /// A `POST` body (LH4).
 pub const MAX_BODY: usize = 16 * 1024;
 pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// Total time for one request, from accept to the end of its body (N1).
+pub const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 pub const MAX_CONNECTIONS: usize = 8;
 /// The server stops after this long without a valid request (LH9).
 pub const IDLE_STOP_MS: u64 = 10 * 60 * 1000;
@@ -96,11 +98,23 @@ fn respond(s: &mut TcpStream, status: u16, ctype: Option<&str>, body: &[u8]) {
     let _ = s.flush();
 }
 
+/// Sets the read timeout to what is left of the request's deadline; `false` once it passed.
+fn within_deadline(s: &TcpStream, deadline: Instant) -> bool {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return false;
+    }
+    s.set_read_timeout(Some(left.min(READ_TIMEOUT))).is_ok()
+}
+
 /// Reads the request line and headers; `Err(true)` when they are too large.
-fn read_head(s: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), bool> {
+fn read_head(s: &mut TcpStream, deadline: Instant) -> Result<(Vec<u8>, Vec<u8>), bool> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     loop {
+        if !within_deadline(s, deadline) {
+            return Err(false);
+        }
         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let rest = buf.split_off(i + 4);
             buf.truncate(i);
@@ -117,9 +131,10 @@ fn read_head(s: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), bool> {
 }
 
 fn handle(mut s: TcpStream, ctx: &Ctx) {
+    let deadline = Instant::now() + REQUEST_DEADLINE;
     let _ = s.set_read_timeout(Some(READ_TIMEOUT));
     let _ = s.set_write_timeout(Some(READ_TIMEOUT));
-    let (head, mut body) = match read_head(&mut s) {
+    let (head, mut body) = match read_head(&mut s, deadline) {
         Ok(x) => x,
         Err(true) => return respond(&mut s, 431, None, b""),
         Err(false) => return,
@@ -189,6 +204,9 @@ fn handle(mut s: TcpStream, ctx: &Ctx) {
         }
         let mut chunk = [0u8; 1024];
         while body.len() < len {
+            if !within_deadline(&s, deadline) {
+                return;
+            }
             match s.read(&mut chunk) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => body.extend_from_slice(&chunk[..n]),
@@ -281,18 +299,14 @@ impl LocalServer {
         self.addr
     }
 
-    /// The page's URL. The app passes it only to the system browser; it is never logged and
-    /// never returned to a page (LH2, C4-1).
-    pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/{}/", self.addr.port(), self.token)
-    }
-
-    /// The port and token, for the opener's allow-list (LH10).
+    /// The port and token, for the opener's allow-list (LH10); the only public way to the
+    /// token (N2). The page's URL is built by `opener::local_page_url` from what is registered.
     pub fn page(&self) -> (u16, String) {
         (self.addr.port(), self.token.clone())
     }
 
-    #[doc(hidden)]
+    /// Tests only (N2).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn token_for_test(&self) -> String {
         self.token.clone()
     }

@@ -1,2 +1,4 @@
+# LF on every checkout (D6), so generated files such as the permission TOMLs keep LF.
+* text=auto eol=lf
 # Keep the CRLF fixture byte-exact.
 tests/fixtures/items/crlf_and_note.txt -text

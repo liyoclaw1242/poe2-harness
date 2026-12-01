@@ -96,7 +96,8 @@ fn rb1_patch_fields_and_validation() {
         (json!({"log_level": "debug"}), "log_level"),
         (json!({"hotkey": "Ctrl+C"}), "hotkey"),
         (json!({"hotkey": ""}), "hotkey"),
-        (json!({"locked_hotkey": "Ctrl+D"}), "locked_hotkey"),
+        // B5-1 (deliberate update): the price-check default is now Ctrl+F2
+        (json!({"locked_hotkey": "Ctrl+F2"}), "locked_hotkey"),
         (json!({"surprise": 1}), "surprise"),
     ] {
         let e = apply_patch(&s, &bad, &leagues()).expect_err(&bad.to_string());
@@ -153,7 +154,8 @@ fn rb2_chords_round_trip_and_reserved() {
     // the three must differ
     let e = apply_patch(
         &Settings::default(),
-        &json!({"focus_hotkey": "Ctrl+D"}),
+        // B5-1 (deliberate update): the price-check default is now Ctrl+F2
+        &json!({"focus_hotkey": "Ctrl+F2"}),
         &leagues(),
     )
     .unwrap_err();
