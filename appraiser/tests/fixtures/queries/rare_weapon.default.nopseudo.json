@@ -1,7 +1,7 @@
 { "query": { "status": { "option": "securable" },
   "stats": [{ "type": "and", "filters": [
     { "id": "fractured.stat_691932474", "value": { "min": 108 } },
-    { "id": "explicit.stat_1509134228", "value": { "min": 108 } },
+    { "id": "explicit.stat_1509134228", "value": { "min": 109 } },
     { "id": "explicit.stat_1940865751", "value": { "min": 11.25 } },
     { "id": "explicit.stat_709508406", "value": { "min": 26.55 } },
     { "id": "explicit.stat_210067635", "value": { "min": 9 } },

@@ -10,13 +10,13 @@
      {
       "id": "pseudo.pseudo_total_mana",
       "value": {
-       "min": 16
+       "min": 17
       }
      },
      {
       "id": "explicit.stat_2974417149",
       "value": {
-       "min": 19
+       "min": 20
       }
      }
     ]

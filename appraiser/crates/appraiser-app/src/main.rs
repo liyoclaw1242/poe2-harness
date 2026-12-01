@@ -6,6 +6,9 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(feature = "layout-check")]
+mod layout_check;
+
 use appraiser_app::nav::navigation_allowed;
 use appraiser_app::winspec::{window_defs, window_defs_for, WindowDef};
 use appraiser_app::{bridge, AppConfig, AppState, Startup, TransportFactory, WindowRequest};
@@ -77,6 +80,16 @@ fn get_log(state: tauri::State<'_, Shared>, filter: Value) -> Result<Value, Stri
 #[tauri::command]
 fn menu_action(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, String> {
     bridge::menu_action(&mut state.lock(), action)
+}
+
+#[tauri::command]
+fn get_strings(state: tauri::State<'_, Shared>) -> Value {
+    bridge::get_strings(&state.lock())
+}
+
+#[tauri::command]
+fn set_background(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, String> {
+    bridge::set_background(&mut state.lock(), action)
 }
 
 #[tauri::command]
@@ -182,8 +195,10 @@ fn run_timer(
     state: Arc<Mutex<AppState>>,
     hotkeys: Option<Receiver<HotkeySlot>>,
     mode: PanelMode,
+    tray_items: Vec<MenuItem<tauri::Wry>>,
 ) {
     let mut last_view = Value::Null;
+    let mut last_lang = String::new();
     let mut shown = false;
     let mut placed: Option<appraiser_shell::platform::Rect> = None;
     let mut hotkey_at: Option<Instant> = None;
@@ -211,6 +226,32 @@ fn run_timer(
             )
         };
         do_window_requests(&app, reqs, mode);
+        // F1-2: a language switch relabels the tray menu at once
+        let lang = view["language"].as_str().unwrap_or("en").to_string();
+        if lang != last_lang {
+            let labels = state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .tray_labels();
+            for item in &tray_items {
+                if let Some((_, l)) = labels.iter().find(|(id, _)| id == item.id().as_ref()) {
+                    let _ = item.set_text(l);
+                }
+            }
+            // the windows' own titles follow too
+            for (label, key) in [
+                ("panel", "window.panel"),
+                ("paste", "window.paste"),
+                ("settings", "window.settings"),
+                ("log", "window.log"),
+                ("menu", "window.menu"),
+            ] {
+                if let Some(w) = app.get_webview_window(label) {
+                    let _ = w.set_title(&appraiser_app::i18n::key(&lang, key));
+                }
+            }
+            last_lang = lang;
+        }
         if view != last_view {
             let _ = app.emit("view", &view);
             if open && last_view.get("header") != view.get("header") {
@@ -261,6 +302,13 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // one context per binary: tauri embeds it once
+    let context = tauri::generate_context!();
+    #[cfg(feature = "layout-check")]
+    if let Some(i) = args.iter().position(|a| a == "--layout-check") {
+        let lang = args.get(i + 1).cloned().unwrap_or_else(|| "zh-TW".into());
+        layout_check::run(&lang, context);
+    }
     if args.iter().any(|a| a == "--self-test") {
         // D5: the windowed program prints nothing in a terminal, so the result also goes to
         // self-test.txt in the settings folder (overwritten each run). No instance lock (B7-3).
@@ -340,6 +388,10 @@ fn main() {
             eprintln!("appraiser-tray is already running");
             return;
         }
+        Startup::LockUnavailable(m) => {
+            eprintln!("{m}");
+            std::process::exit(appraiser_app::LOCK_UNAVAILABLE_EXIT);
+        }
     };
     let mode = state.lock().unwrap_or_else(|e| e.into_inner()).panel_mode();
     let timer_state = state.clone();
@@ -355,7 +407,9 @@ fn main() {
             set_settings,
             get_log,
             menu_action,
-            localhost
+            localhost,
+            get_strings,
+            set_background
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -387,21 +441,40 @@ fn main() {
                     });
                 }
             }
-            let paste = MenuItem::with_id(app, "paste", "Paste an item…", true, None::<&str>)?;
-            let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-            let log = MenuItem::with_id(app, "log", "Log", true, None::<&str>)?;
-            let folder =
-                MenuItem::with_id(app, "folder", "Open settings folder", true, None::<&str>)?;
-            let refresh = MenuItem::with_id(app, "refresh", "Refresh leagues", true, None::<&str>)?;
-            let reload = MenuItem::with_id(app, "reload", "Reload data", true, None::<&str>)?;
-            let version = MenuItem::with_id(
-                app,
-                "version",
-                format!("appraiser {}", env!("CARGO_PKG_VERSION")),
-                false,
-                None::<&str>,
-            )?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            // F1-2: the tray menu from the same tables, relabelled when the language changes
+            let labels: std::collections::HashMap<String, String> = timer_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .tray_labels()
+                .into_iter()
+                .collect();
+            let item = |id: &str, enabled: bool| {
+                MenuItem::with_id(
+                    app,
+                    id,
+                    labels.get(id).cloned().unwrap_or_default(),
+                    enabled,
+                    None::<&str>,
+                )
+            };
+            let paste = item("paste", true)?;
+            let settings = item("settings", true)?;
+            let log = item("log", true)?;
+            let folder = item("folder", true)?;
+            let refresh = item("refresh", true)?;
+            let reload = item("reload", true)?;
+            let version = item("version", false)?;
+            let quit = item("quit", true)?;
+            let tray_items: Vec<MenuItem<tauri::Wry>> = vec![
+                paste.clone(),
+                settings.clone(),
+                log.clone(),
+                folder.clone(),
+                refresh.clone(),
+                reload.clone(),
+                version.clone(),
+                quit.clone(),
+            ];
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(
                 app,
@@ -452,10 +525,10 @@ fn main() {
             #[cfg(not(windows))]
             show_window(&handle, "paste");
             let st = timer_state.clone();
-            std::thread::spawn(move || run_timer(handle, st, hotkeys, mode));
+            std::thread::spawn(move || run_timer(handle, st, hotkeys, mode, tray_items));
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context);
     match built {
         Ok(app) => app.run(|_, event| {
             if let RunEvent::ExitRequested { api, code, .. } = event {

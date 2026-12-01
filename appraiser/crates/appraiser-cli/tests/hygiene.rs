@@ -407,25 +407,47 @@ fn d6_gitattributes_and_no_carriage_returns() {
             "tests/fixtures/items/crlf_and_note.txt -text"
         ]
     );
+    // N1-1 (deliberate update): judge what is committed, the index side of `git ls-files --eol`
     let o = std::process::Command::new("git")
-        .args(["ls-files", "-z"])
+        .args(["ls-files", "--eol"])
         .current_dir(root())
-        .output()
-        .unwrap();
-    assert!(o.status.success());
-    for f in String::from_utf8_lossy(&o.stdout)
-        .split('\0')
-        .filter(|f| !f.is_empty())
-    {
-        if f == "tests/fixtures/items/crlf_and_note.txt" {
-            continue;
+        .output();
+    match o {
+        Ok(o) if o.status.success() && !o.stdout.is_empty() => {
+            let text = String::from_utf8_lossy(&o.stdout);
+            for l in text.lines() {
+                // "i/lf    w/lf    attr/text=auto eol=lf \tpath"
+                let (meta, file) = l.split_once('\t').unwrap_or((l, ""));
+                if file == "tests/fixtures/items/crlf_and_note.txt" {
+                    continue;
+                }
+                let index = meta.split_whitespace().next().unwrap_or("");
+                assert!(
+                    index == "i/lf" || index == "i/-text" || index == "i/none" || index == "i/",
+                    "{file} is committed with {index}"
+                );
+            }
         }
-        let Ok(bytes) = std::fs::read(root().join(f)) else {
-            continue;
-        };
-        if bytes.contains(&0) {
-            continue; // binary
+        _ => {
+            eprintln!("git or the repository is unavailable; scanning the files instead");
+            let mut stack = vec![root()];
+            while let Some(d) = stack.pop() {
+                for e in std::fs::read_dir(&d).unwrap() {
+                    let p = e.unwrap().path();
+                    let r = rel(&p);
+                    if r == "target" || r.starts_with(".git") || r == "data/generated" {
+                        continue;
+                    }
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else if r != "tests/fixtures/items/crlf_and_note.txt" {
+                        let bytes = std::fs::read(&p).unwrap_or_default();
+                        if !bytes.contains(&0) {
+                            assert!(!bytes.contains(&b'\r'), "carriage return in {r}");
+                        }
+                    }
+                }
+            }
         }
-        assert!(!bytes.contains(&b'\r'), "carriage return in {f}");
     }
 }

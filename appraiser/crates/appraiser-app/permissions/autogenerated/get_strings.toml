@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-strings"
+description = "Enables the get_strings command without any pre-configured scope."
+commands.allow = ["get_strings"]
+
+[[permission]]
+identifier = "deny-get-strings"
+description = "Denies the get_strings command without any pre-configured scope."
+commands.deny = ["get_strings"]

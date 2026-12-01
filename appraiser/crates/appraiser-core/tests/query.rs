@@ -285,13 +285,14 @@ fn b(v: f64, t: u32) -> (Option<f64>, Option<f64>) {
 
 #[test]
 fn q6_bounds_required_cases() {
+    // B11 (deliberate update): the allowance rounds down; see phase42.rs for the full table
     assert_eq!(b(80.0, 10), (Some(72.0), None));
     assert_eq!(b(1.0, 10), (Some(1.0), None));
-    assert_eq!(b(3.0, 50), (Some(1.0), None));
+    assert_eq!(b(3.0, 50), (Some(2.0), None));
     assert_eq!(b(10.0, 10), (Some(9.0), None));
     assert_eq!(b(1.5, 10), (Some(1.35), None));
     assert_eq!(b(0.05, 90), (Some(0.01), None));
-    assert_eq!(b(-12.0, 10), (None, Some(-10.0)));
+    assert_eq!(b(-12.0, 10), (None, Some(-11.0)));
     assert_eq!(b(-1.0, 50), (None, Some(-1.0)));
     assert_eq!(b(-1.5, 10), (None, Some(-1.35)));
     assert_eq!(b(80.0, 0), (Some(80.0), None));

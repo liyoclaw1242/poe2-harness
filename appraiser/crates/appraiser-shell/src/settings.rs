@@ -2,6 +2,7 @@
 
 use crate::keyplan::CopyMode;
 use crate::platform::Hotkey;
+use appraiser_core::msg::Msg;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -75,6 +76,12 @@ pub struct Settings {
     pub panel_opacity: u32,
     pub localhost: bool,
     pub log_level: String,
+    /// F1-1: `zh-TW` (the default, owner's decision), `en` or `auto`.
+    pub ui_language: String,
+    /// F1-1: the language of the most recently parsed item text, for `auto`.
+    pub detected_language: String,
+    /// The unit converted prices are shown in: `chaos`, `exalted` (default) or `divine`.
+    pub display_currency: String,
     /// Remembered panel position per mode (LK4).
     pub panel_pos: BTreeMap<String, (i32, i32)>,
     /// Keys this version does not know, kept on rewrite.
@@ -105,6 +112,9 @@ impl Default for Settings {
             panel_opacity: 100,
             localhost: false,
             log_level: "normal".into(),
+            ui_language: "zh-TW".into(),
+            detected_language: "en".into(),
+            display_currency: "exalted".into(),
             panel_pos: BTreeMap::new(),
             extra: Map::new(),
         }
@@ -121,6 +131,8 @@ pub struct Loaded {
     /// `None`: the focus toggle is disabled.
     pub focus_hotkey: Option<Hotkey>,
     pub warnings: Vec<String>,
+    /// The same warnings as messages for the tray (F1-4).
+    pub messages: Vec<appraiser_core::msg::Msg>,
 }
 
 /// `%APPDATA%\poe2-harness-appraiser` (Windows); the platform equivalent elsewhere.
@@ -182,12 +194,14 @@ fn default_hotkey() -> Hotkey {
 pub fn load(dir: &Path) -> Loaded {
     let path = dir.join(SETTINGS_FILE);
     let mut warnings = Vec::new();
+    let mut messages: Vec<Msg> = Vec::new();
     let settings = match std::fs::read_to_string(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
         Err(e) => {
             warnings.push(format!(
                 "settings could not be read ({e}); defaults are used"
             ));
+            messages.push(Msg::new("warn.settings_unreadable").p("path", path.display()));
             Settings::default()
         }
         Ok(text) => match serde_json::from_str::<Settings>(&text) {
@@ -204,6 +218,7 @@ pub fn load(dir: &Path) -> Loaded {
                     "settings were unreadable ({e}); defaults are used and the file was kept as {}",
                     aside.display()
                 ));
+                messages.push(Msg::new("warn.settings_kept").p("path", aside.display()));
                 Settings::default()
             }
         },
@@ -215,6 +230,11 @@ pub fn load(dir: &Path) -> Loaded {
                 "hotkey {}: {e}; using {DEFAULT_HOTKEY}",
                 settings.hotkey
             ));
+            messages.push(
+                Msg::new("warn.hotkey_fallback")
+                    .p("chord", &settings.hotkey)
+                    .p("fallback", DEFAULT_HOTKEY),
+            );
             default_hotkey()
         }
     };
@@ -225,11 +245,17 @@ pub fn load(dir: &Path) -> Loaded {
                 "locked hotkey {}: {e}; using {DEFAULT_LOCKED_HOTKEY}",
                 settings.locked_hotkey
             ));
+            messages.push(
+                Msg::new("warn.hotkey_fallback")
+                    .p("chord", &settings.locked_hotkey)
+                    .p("fallback", DEFAULT_LOCKED_HOTKEY),
+            );
             parse_hotkey(DEFAULT_LOCKED_HOTKEY).expect("valid default")
         }
     };
     let locked_hotkey = if locked == hotkey {
         warnings.push("the locked hotkey equals the price-check hotkey; it is disabled".into());
+        messages.push(Msg::new("warn.hotkey_same").p("chord", &settings.locked_hotkey));
         None
     } else {
         Some(locked)
@@ -241,6 +267,7 @@ pub fn load(dir: &Path) -> Loaded {
             Ok(h) if h != hotkey && Some(&h) != locked_hotkey.as_ref() => Some(h),
             Ok(_) => {
                 warnings.push("the focus hotkey equals another hotkey; it is disabled".into());
+                messages.push(Msg::new("warn.hotkey_same").p("chord", &settings.focus_hotkey));
                 None
             }
             Err(e) => {
@@ -248,6 +275,7 @@ pub fn load(dir: &Path) -> Loaded {
                     "focus hotkey {}: {e}; it is disabled",
                     settings.focus_hotkey
                 ));
+                messages.push(Msg::new("warn.hotkey_off").p("chord", &settings.focus_hotkey));
                 None
             }
         }
@@ -258,6 +286,7 @@ pub fn load(dir: &Path) -> Loaded {
         locked_hotkey,
         focus_hotkey,
         warnings,
+        messages,
     }
 }
 
@@ -273,6 +302,13 @@ pub fn save(dir: &Path, s: &Settings) -> std::io::Result<()> {
 /// Keys the game often binds (movement, skills, flasks); a chord on them is allowed with a
 /// warning (B5-3).
 pub const GAME_KEYS: [&str; 11] = ["W", "A", "S", "D", "Q", "E", "R", "F", "T", "Space", "0"];
+
+/// B5-3 as a message for the tray's tables.
+pub fn hotkey_warning_msg(chord: &str) -> Option<appraiser_core::msg::Msg> {
+    hotkey_warning(chord)?;
+    let key = chord.rsplit('+').next()?.trim();
+    Some(appraiser_core::msg::Msg::new("warn.game_key").p("key", key))
+}
 
 /// B5-3: a warning for a chord whose key is often bound in the game.
 pub fn hotkey_warning(chord: &str) -> Option<String> {

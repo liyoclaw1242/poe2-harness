@@ -106,6 +106,20 @@ pub struct TierInference {
     pub note: Option<String>,
 }
 
+/// B11-3: modifiers whose every tier candidate has a single value on its line.
+pub fn fixed_value_indices(tiers: &[TierInference]) -> Vec<usize> {
+    tiers
+        .iter()
+        .filter(|t| {
+            !t.candidates.is_empty()
+                && t.candidates
+                    .iter()
+                    .all(|c| !c.range.is_empty() && c.range.iter().all(|r| r[0] == r[1]))
+        })
+        .map(|t| t.index)
+        .collect()
+}
+
 /// The note for a stated tier (TI5, B4-2, B4-3): compared with each candidate's rank from the
 /// highest; a stated tier beyond our tier count means the counts differ, not the tier.
 pub fn stated_tier_note(stated: u32, cands: &[TierCandidate]) -> Option<String> {

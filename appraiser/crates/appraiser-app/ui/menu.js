@@ -1,15 +1,23 @@
 // The floating menu (FM).
 import { renderMenu, menuKey, MENU_ENTRIES } from "./render.js";
 import { mount, applyAppearance } from "./mount.js";
-import { getView, menuAction, onView } from "./bridge.js";
+import { setStrings, applyLabels, language } from "./strings.js";
+import { getView, menuAction, onView, getStrings } from "./bridge.js";
 
 const root = document.getElementById("root");
 const status = document.getElementById("status");
 let selected = 0;
 let view = null;
 
-function show(v) {
+async function loadStrings() {
+  const s = await getStrings();
+  setStrings(s.language, s.strings);
+  applyLabels(document);
+}
+
+async function show(v) {
   view = v;
+  if (v.language && v.language !== language()) await loadStrings();
   applyAppearance(document.documentElement, v.appearance);
   mount(document, root, renderMenu(v.menu, selected), onAction);
 }
@@ -20,6 +28,7 @@ function send(a) {
 
 function onAction(a) {
   if (a.action === "field" && a.name === "league") send({ action: "set_league", league: a.value });
+  else if (a.action === "field" && a.name === "ui_language") send({ action: "set_ui_language", language: a.value });
   else if (a.action !== "field") send(a);
 }
 
@@ -33,5 +42,7 @@ document.addEventListener("keydown", (ev) => {
 });
 window.addEventListener("blur", () => send({ action: "close" }));
 
-getView().then(show, (e) => (status.textContent = String(e)));
+loadStrings()
+  .then(getView)
+  .then(show, (e) => (status.textContent = String(e)));
 onView(show);

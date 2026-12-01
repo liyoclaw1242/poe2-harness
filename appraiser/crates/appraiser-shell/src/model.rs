@@ -3,6 +3,7 @@
 
 use appraiser_core::item::Item;
 use appraiser_core::link::{query_link_realm, search_link_realm};
+use appraiser_core::msg::Msg;
 use appraiser_core::query::{
     build_query, filter_bounds, BuiltQuery, ModSelection, QueryOptions, Realm,
 };
@@ -21,7 +22,10 @@ pub struct ModRow {
     pub value: Option<f64>,
     pub min: Option<f64>,
     pub max: Option<f64>,
-    pub tier: Option<String>,
+    /// B10-2: the short tier line (`T4 / 4 (9–12)`), a message for the active language.
+    pub tier_label: Option<Msg>,
+    /// B10-2: the PoB mod key and affix name, shown only as a hover title.
+    pub tier_title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,7 +47,7 @@ pub enum PriceKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PriceBlock {
     pub kind: PriceKind,
-    pub lines: Vec<String>,
+    pub lines: Vec<Msg>,
 }
 
 /// Rate-limit state shown in the panel (PM6).
@@ -117,7 +121,11 @@ pub struct PanelModel {
     pub absorbed: Vec<String>,
     pub unmatched: Vec<String>,
     pub prices: Vec<PriceBlock>,
-    pub notes: Vec<String>,
+    /// The item's rarity (canonical English word), its name and base, and its copied class.
+    pub rarity: Option<String>,
+    pub name_line: String,
+    pub class_text: Option<String>,
+    pub notes: Vec<Msg>,
     pub rate: RateState,
     pub error: Option<ErrorState>,
     pub request_preview: String,
@@ -345,14 +353,31 @@ impl PanelSession {
                         }
                     },
                 };
-                let tier = self.tiers.iter().find(|t| t.index == index).map(|t| {
-                    match t.candidates.first() {
-                        Some(c) => {
-                            format!("tier {} of {}, 1 = best ({})", c.tier, c.tier_count, c.key)
-                        }
-                        None => "tier unknown".to_string(),
+                let tier = self.tiers.iter().find(|t| t.index == index);
+                let tier_label = tier.map(|t| match t.candidates.first() {
+                    Some(c) => {
+                        let range = c
+                            .range
+                            .iter()
+                            .map(|r| {
+                                if r[0] == r[1] {
+                                    fmt_num(r[0])
+                                } else {
+                                    format!("{}–{}", fmt_num(r[0]), fmt_num(r[1]))
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        Msg::new("tier.label")
+                            .p("tier", c.tier)
+                            .p("count", c.tier_count)
+                            .p("range", range)
                     }
+                    None => Msg::new("tier.unknown"),
                 });
+                let tier_title = tier
+                    .and_then(|t| t.candidates.first())
+                    .map(|c| format!("{} ({}, {})", c.key, c.affix_name, c.affix_type));
                 ModRow {
                     index,
                     checked: row.is_some(),
@@ -361,7 +386,8 @@ impl PanelSession {
                     value,
                     min,
                     max,
-                    tier,
+                    tier_label,
+                    tier_title,
                 }
             })
             .collect();
@@ -376,7 +402,15 @@ impl PanelSession {
             })
             .collect();
         m.unmatched = item.unmatched.iter().map(|u| u.text.clone()).collect();
-        m.notes = self.built.notes.clone();
+        m.notes = self.built.messages.clone();
+        m.rarity = item.rarity.clone();
+        m.name_line = match (&item.name, &item.base_type) {
+            (Some(n), Some(b)) => format!("{n}, {b}"),
+            (None, Some(b)) => b.clone(),
+            (Some(n), None) => n.clone(),
+            (None, None) => String::new(),
+        };
+        m.class_text = item.item_class_text.clone().or(item.item_class.clone());
         m.request_preview = self.body.to_string();
         m.trade_link = match &m.search_id {
             Some(id) => search_link_realm(self.opts.realm, &self.league, id),
@@ -473,9 +507,17 @@ impl PanelSession {
         self.model.prices.push(b);
     }
 
-    pub fn add_note(&mut self, n: String) {
+    pub fn add_note(&mut self, n: Msg) {
         if !self.model.notes.contains(&n) {
             self.model.notes.push(n);
         }
+    }
+}
+
+fn fmt_num(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
     }
 }

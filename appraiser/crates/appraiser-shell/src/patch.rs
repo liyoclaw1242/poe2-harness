@@ -3,6 +3,7 @@
 //! applied.
 
 use crate::settings::{self, parse_hotkey, Settings};
+use appraiser_core::msg::Msg;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -12,6 +13,7 @@ use std::path::Path;
 pub struct FieldError {
     pub field: String,
     pub message: String,
+    pub msg: Msg,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,10 +33,12 @@ pub const EXCHANGE_STATUSES: [&str; 3] = ["any", "online", "onlineleague"];
 pub const THEMES: [&str; 4] = ["dark", "light", "slate", "sand"];
 pub const PANEL_MODES: [&str; 2] = ["overlay", "window"];
 pub const LOG_LEVELS: [&str; 3] = ["errors", "normal", "verbose"];
+pub const UI_LANGUAGES: [&str; 3] = ["zh-TW", "en", "auto"];
+pub const DISPLAY_CURRENCIES: [&str; 3] = ["chaos", "exalted", "divine"];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 22] = [
+pub const FIELDS: [&str; 24] = [
     "realm",
     "leagues",
     "status",
@@ -57,35 +61,69 @@ pub const FIELDS: [&str; 22] = [
     "log_level",
     "panel_pos",
     "menu_pos",
+    "ui_language",
+    "display_currency",
 ];
 
-fn err(field: &str, message: impl Into<String>) -> FieldError {
+/// The English sentence of a field error (the localhost API and the log); the tray renders
+/// `msg` in the interface language.
+fn english(m: &Msg) -> String {
+    let p = |n: &str| {
+        m.params
+            .iter()
+            .find(|(k, _)| k == n)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    match m.key.as_str() {
+        "field.one_of" => format!("must be one of {}", p("choices")),
+        "field.range" => format!("must be a whole number from {} to {}", p("lo"), p("hi")),
+        "field.bool" => "must be true or false".into(),
+        "field.colour" => "must be a colour written #rrggbb".into(),
+        "field.position" => "must be [x, y]".into(),
+        "field.object" => "must be an object".into(),
+        "field.text" => "must be text".into(),
+        "field.unknown_realm" => format!("unknown realm {}", p("realm")),
+        "field.league_not_stored" => format!(
+            "'{}' is not in the stored league list of {}",
+            p("league"),
+            p("realm")
+        ),
+        "field.hotkey" => format!("'{}' is not a usable hotkey", p("chord")),
+        "field.hotkey_differ" => "must differ from the other hotkeys".into(),
+        "field.patch" => "must be an object of fields".into(),
+        "warn.game_key" => format!("{}: this key is often bound in the game", p("key")),
+        _ => "unknown field".into(),
+    }
+}
+
+fn err(field: &str, msg: Msg) -> FieldError {
     FieldError {
         field: field.into(),
-        message: message.into(),
+        message: english(&msg),
+        msg,
     }
 }
 
-fn one_of(v: &Value, list: &[&str]) -> Result<String, String> {
+fn one_of(v: &Value, list: &[&str]) -> Result<String, Msg> {
     match v.as_str() {
         Some(s) if list.contains(&s) => Ok(s.to_string()),
-        _ => Err(format!("must be one of {}", list.join(", "))),
+        _ => Err(Msg::new("field.one_of").p("choices", list.join(", "))),
     }
 }
 
-fn int_in(v: &Value, lo: i64, hi: i64) -> Result<i64, String> {
+fn int_in(v: &Value, lo: i64, hi: i64) -> Result<i64, Msg> {
     match v.as_f64() {
         Some(x) if x.fract() == 0.0 && x >= lo as f64 && x <= hi as f64 => Ok(x as i64),
-        _ => Err(format!("must be a whole number from {lo} to {hi}")),
+        _ => Err(Msg::new("field.range").p("lo", lo).p("hi", hi)),
     }
 }
 
-fn boolean(v: &Value) -> Result<bool, String> {
-    v.as_bool()
-        .ok_or_else(|| "must be true or false".to_string())
+fn boolean(v: &Value) -> Result<bool, Msg> {
+    v.as_bool().ok_or_else(|| Msg::new("field.bool"))
 }
 
-fn accent(v: &Value) -> Result<String, String> {
+fn accent(v: &Value) -> Result<String, Msg> {
     match v.as_str() {
         Some(s)
             if s.len() == 7
@@ -94,15 +132,15 @@ fn accent(v: &Value) -> Result<String, String> {
         {
             Ok(s.to_ascii_lowercase())
         }
-        _ => Err("must be a colour written #rrggbb".into()),
+        _ => Err(Msg::new("field.colour")),
     }
 }
 
-fn position(v: &Value) -> Result<(i32, i32), String> {
+fn position(v: &Value) -> Result<(i32, i32), Msg> {
     let a = v
         .as_array()
         .filter(|a| a.len() == 2)
-        .ok_or("must be [x, y]")?;
+        .ok_or_else(|| Msg::new("field.position"))?;
     let n = |x: &Value| int_in(x, -100_000, 100_000).map(|x| x as i32);
     Ok((n(&a[0])?, n(&a[1])?))
 }
@@ -114,29 +152,32 @@ pub fn apply_patch(
     leagues: &BTreeMap<String, Vec<String>>,
 ) -> Result<Applied, Vec<FieldError>> {
     let Some(obj) = patch.as_object() else {
-        return Err(vec![err("patch", "must be an object of fields")]);
+        return Err(vec![err("patch", Msg::new("field.patch"))]);
     };
     let mut s = current.clone();
     let mut errors = Vec::new();
     let mut changed = Vec::new();
     for (k, v) in obj {
-        let r: Result<(), String> = (|| {
+        let r: Result<(), Msg> = (|| {
             match k.as_str() {
                 "realm" => s.realm = one_of(v, &REALMS)?,
                 "leagues" => {
-                    let m: &Map<String, Value> = v.as_object().ok_or("must be an object")?;
+                    let m: &Map<String, Value> =
+                        v.as_object().ok_or_else(|| Msg::new("field.object"))?;
                     for (realm, l) in m {
                         if !REALMS.contains(&realm.as_str()) {
-                            return Err(format!("unknown realm {realm}"));
+                            return Err(Msg::new("field.unknown_realm").p("realm", realm));
                         }
-                        let l = l.as_str().ok_or("a league is text")?;
+                        let l = l.as_str().ok_or_else(|| Msg::new("field.text"))?;
                         let known = leagues
                             .get(realm)
                             .is_some_and(|ls| ls.iter().any(|x| x == l));
-                        if !l.is_empty() && !known {
-                            return Err(format!(
-                                "'{l}' is not in the stored league list of {realm}"
-                            ));
+                        // B8-3: the league already configured is never an error
+                        let unchanged = current.leagues.get(realm).is_some_and(|x| x == l);
+                        if !l.is_empty() && !known && !unchanged {
+                            return Err(Msg::new("field.league_not_stored")
+                                .p("league", l)
+                                .p("realm", realm));
                         }
                         if l.is_empty() {
                             s.leagues.remove(realm);
@@ -151,15 +192,17 @@ pub fn apply_patch(
                 "pseudo" => s.pseudo = boolean(v)?,
                 "copy_mode" => {
                     s.copy_mode = serde_json::from_value(v.clone())
-                        .map_err(|_| "must be plain or advanced".to_string())?
+                        .map_err(|_| Msg::new("field.one_of").p("choices", "plain, advanced"))?
                 }
                 "panel_mode" => s.panel_mode = one_of(v, &PANEL_MODES)?,
                 "hotkey" | "locked_hotkey" | "focus_hotkey" => {
-                    let t = v.as_str().ok_or("a hotkey is text, such as Ctrl+Alt+D")?;
+                    let t = v.as_str().ok_or_else(|| Msg::new("field.text"))?;
                     let text = if t.trim().is_empty() && k == "focus_hotkey" {
                         String::new()
                     } else {
-                        parse_hotkey(t)?.to_string()
+                        parse_hotkey(t)
+                            .map_err(|_| Msg::new("field.hotkey").p("chord", t))?
+                            .to_string()
                     };
                     match k.as_str() {
                         "hotkey" => s.hotkey = text,
@@ -176,11 +219,15 @@ pub fn apply_patch(
                 "panel_opacity" => s.panel_opacity = int_in(v, 40, 100)? as u32,
                 "localhost" => s.localhost = boolean(v)?,
                 "log_level" => s.log_level = one_of(v, &LOG_LEVELS)?,
+                "ui_language" => s.ui_language = one_of(v, &UI_LANGUAGES)?,
+                "display_currency" => s.display_currency = one_of(v, &DISPLAY_CURRENCIES)?,
                 "panel_pos" => {
-                    let m = v.as_object().ok_or("must be an object")?;
+                    let m = v.as_object().ok_or_else(|| Msg::new("field.object"))?;
                     for (mode, p) in m {
                         if !PANEL_MODES.contains(&mode.as_str()) {
-                            return Err(format!("unknown mode {mode}"));
+                            return Err(
+                                Msg::new("field.one_of").p("choices", PANEL_MODES.join(", "))
+                            );
                         }
                         s.panel_pos.insert(mode.clone(), position(p)?);
                     }
@@ -190,7 +237,7 @@ pub fn apply_patch(
                     s.extra
                         .insert("menu_pos".into(), serde_json::json!([p.0, p.1]));
                 }
-                _ => return Err("unknown field".into()),
+                _ => return Err(Msg::new("field.unknown")),
             }
             Ok(())
         })();
@@ -211,7 +258,7 @@ pub fn apply_patch(
                 } else {
                     "hotkey"
                 },
-                "must differ from the other hotkeys",
+                Msg::new("field.hotkey_differ"),
             ));
         }
         if !focus.is_empty() && (focus == price || focus == locked) {
@@ -221,7 +268,7 @@ pub fn apply_patch(
                 } else {
                     "hotkey"
                 },
-                "must differ from the other hotkeys",
+                Msg::new("field.hotkey_differ"),
             ));
         }
     }
@@ -237,7 +284,7 @@ pub fn apply_patch(
                 "locked_hotkey" => &s.locked_hotkey,
                 _ => &s.focus_hotkey,
             };
-            settings::hotkey_warning(v).map(|m| err(f, m))
+            settings::hotkey_warning_msg(v).map(|m| err(f, m))
         })
         .collect();
     let restart = changed

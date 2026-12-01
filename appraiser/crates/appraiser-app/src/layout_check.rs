@@ -1,0 +1,92 @@
+//! B10-5: `appraiser-tray --layout-check` (feature `layout-check` only). Opens the panel at
+//! 420 px on this machine's system webview with the layout fixture, in both interface
+//! languages, measures in the page that nothing scrolls sideways and that no bound field
+//! overlaps a text box, and prints the numbers. The measuring script is injected from here; it
+//! adds no command, no file under `ui/` and no capability. The page reports back through its
+//! document title.
+
+use appraiser_app::{bridge, AppState};
+use std::sync::{Arc, Mutex};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+const MEASURE: &str = r#"(() => {
+  const d = document.documentElement;
+  const boxes = (q) => [...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect());
+  const fields = boxes("input.bound");
+  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn");
+  let overlaps = 0;
+  for (const a of fields) for (const b of texts)
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlaps++;
+  document.title = "LAYOUT " + JSON.stringify({
+    lang: d.lang, scrollWidth: d.scrollWidth, clientWidth: d.clientWidth,
+    rows: document.querySelectorAll(".row").length, fields: fields.length, overlaps
+  });
+})()"#;
+
+struct Shared(Arc<Mutex<AppState>>);
+
+#[tauri::command]
+fn get_view(state: tauri::State<'_, Shared>) -> serde_json::Value {
+    bridge::get_view(&state.0.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[tauri::command]
+fn get_strings(state: tauri::State<'_, Shared>) -> serde_json::Value {
+    bridge::get_strings(&state.0.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Runs the check for one language and exits with 0 when the page fits.
+pub fn run(lang: &str, context: tauri::Context<tauri::Wry>) -> ! {
+    let state = match appraiser_app::layout_fixture_state(lang) {
+        Ok(s) => Arc::new(Mutex::new(s)),
+        Err(e) => {
+            eprintln!("layout check: {e}");
+            std::process::exit(2);
+        }
+    };
+    let result = tauri::Builder::default()
+        .manage(Shared(state))
+        .invoke_handler(tauri::generate_handler![get_view, get_strings])
+        .setup(|app| {
+            let w = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+                .inner_size(420.0, 600.0)
+                .on_document_title_changed(|w, title| {
+                    eprintln!(
+                        "layout-check: title {}",
+                        title.chars().take(60).collect::<String>()
+                    );
+                    if let Some(json) = title.strip_prefix("LAYOUT ") {
+                        println!("layout-check {json}");
+                        let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                        let fits = v["scrollWidth"].as_i64() <= v["clientWidth"].as_i64()
+                            && v["overlaps"] == 0;
+                        w.app_handle().exit(if fits { 0 } else { 1 });
+                    }
+                })
+                .build()?;
+            let w2 = w.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let r = w2.eval(MEASURE);
+                eprintln!(
+                    "layout-check: measuring script injected ({})",
+                    if r.is_ok() { "ok" } else { "failed" }
+                );
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                // the title hook may not fire on every webview: read the title back as well
+                if let Ok(t) = w2.title() {
+                    eprintln!(
+                        "layout-check: window title {}",
+                        t.chars().take(200).collect::<String>()
+                    );
+                }
+            });
+            Ok(())
+        })
+        .run(context);
+    if let Err(e) = result {
+        eprintln!("layout check: {e}");
+        std::process::exit(2);
+    }
+    std::process::exit(0)
+}

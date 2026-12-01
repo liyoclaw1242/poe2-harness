@@ -29,12 +29,18 @@ pub const MAX_CONNECTIONS: usize = 8;
 pub const IDLE_STOP_MS: u64 = 10 * 60 * 1000;
 /// The settings API path under the token.
 pub const API_PATH: &str = "api/settings";
+/// F1-3: the interface strings for the page.
+pub const STRINGS_PATH: &str = "api/strings";
 
 /// What the page may read and change: the settings, through `apply_patch` (LH8).
 pub trait SettingsApi: Send + Sync + 'static {
     fn get(&self) -> Value;
     /// The new settings view, or the field errors.
     fn post(&self, patch: Value) -> Result<Value, Value>;
+    /// F1-3: the active language and its table (a fixed `GET` path).
+    fn strings(&self) -> Value {
+        Value::Null
+    }
 }
 
 /// One served file: path under the token (`""` for the page itself), content type, bytes.
@@ -185,6 +191,12 @@ fn handle(mut s: TcpStream, ctx: &Ctx) {
         respond(s, 200, Some(ctype), body)
     };
     const JSON: &str = "application/json";
+    if rest == STRINGS_PATH {
+        if method != "GET" {
+            return respond(&mut s, 405, None, b"");
+        }
+        return ok(&mut s, JSON, ctx.api.strings().to_string().as_bytes());
+    }
     if rest == API_PATH {
         if method == "GET" {
             return ok(&mut s, JSON, ctx.api.get().to_string().as_bytes());

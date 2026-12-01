@@ -6,6 +6,10 @@ import path from "node:path";
 import { render } from "../ui/render.js";
 import { mount } from "../ui/mount.js";
 import { FakeDocument } from "./fake_dom.js";
+import { setStrings } from "../ui/strings.js";
+import { readFileSync } from "node:fs";
+// F1 (deliberate update): labels come from the Rust tables; these tests read the English one
+setStrings("en", JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8")));
 
 const dir = process.env.APPRAISER_UI_VIEWS;
 

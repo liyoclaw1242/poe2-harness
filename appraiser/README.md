@@ -109,7 +109,8 @@ bundler, no dev server):
 `appraiser-tray --self-test` builds the application state without a window or webview, builds
 and serialises the view of an embedded synthetic item, runs the `get_view` and `act` commands,
 and exits 0 without any request. The front end's tests run with the installed Node's built-in
-runner (`node --test`, Node 20 or later), started by `cargo test`.
+runner (`node --test`, Node 20 or later), started by `cargo test`, which lists the test files
+itself and passes each one to Node (no glob pattern is needed from Node).
 
 **What has been verified, and what has not.** Phase 3 was built and reviewed on macOS. The
 capture flow, key plan, overlay rules, pricing jobs, links, settings and the command bridge are
@@ -233,7 +234,8 @@ hotkey. **What this round fixes:**
 - **One instance**: a second start exits quietly (a lock file, `tray.lock` in the settings folder).
 - The localhost page drops a request that takes longer than 10 seconds in total.
 
-**First use, in order:** start `appraiser-tray`; the settings window opens on the first start and
+**First use, in order:** start `appraiser-tray`; the settings window opens on the first start
+(that is, while there is no settings file yet: it opens at every start until something is saved) and
 names the three hotkeys; press Refresh leagues; choose your league; press Save; price check an
 item. From the settings file instead: set `"leagues": {"intl": "<league id>"}` (ids from
 `appraiser leagues`) in `settings.json` in the settings folder and restart.
@@ -258,6 +260,53 @@ settings folder (overwritten each run), or capture the output with
 6, 9, 10 to 18), which the report does not cover, and everything this round changes; CI compiles
 the Windows crate on every push.
 
+## Phase 4.2: second Windows retest, and the interface language
+
+The owner confirmed phase 4.1's fixes on Windows. This round:
+
+- **Interface language.** The panel, menu, settings, log window labels and tray menu are in
+  Traditional Chinese by default (the owner's choice), or English, or "auto" (follows the language
+  of the last item you checked). Switch in the settings window or the floating menu; it changes at
+  once. Item text, modifier text, ids, currency ids, the log's lines, the Report body and the
+  command line stay as they are. Chinese terms follow the TW client and trade site (聯盟, 稀有度,
+  階級, 偽屬性, 混沌石, 崇高石, 神聖石).
+- **Every setting has a short help line** under it, saying what it changes, when it takes effect
+  and any caution (for example, a hotkey on a movement or skill key will clash).
+- **Converted prices in chaos, exalted or divine.** A three-way control on the panel (also in the
+  settings) shows the converted estimate, each listing's converted value and the menu's rate in
+  the chosen unit, from the poe.ninja rates already fetched; it changes at once with no request,
+  and the rate's source and age are shown once. Divine shows 2 decimals; exalted and chaos whole
+  numbers from 10 up and 1 decimal below. On the TW realm (no poe.ninja) or without a rate, prices
+  stay in their own currencies with one note; no rate is ever guessed.
+- **Background image from the settings window.** Choose a PNG, JPEG or WebP of at most 2 MB; the
+  app copies it into the settings folder and shows it at once, or removes it. The page sends only
+  the image's bytes, never a path or name. The localhost settings page cannot upload images.
+- **A configured league is kept** in the settings window even when it is not in the stored list
+  (it is marked), and saving without touching it never changes it.
+- **The panel fits 420 px**: each modifier is two lines (the modifier with its bounds, then the
+  tier as `T4 / 4 (range)`; the PoB mod key is a hover title only). Measured on this Mac's system
+  webview with `cargo run -p appraiser-app --features layout-check -- --layout-check zh-TW` (and
+  `en`): no horizontal scroll and no field overlapping text, in both languages. WebView2 on
+  Windows is for the owner's list.
+- **Tolerance** rounds the allowance down (see `--tolerance` below); search bounds are slightly
+  tighter than before (52 at 10% is 47, not 46).
+- **Converted estimate** names its lowest listing's own price and, when that is a stray currency,
+  the lowest among common currencies (the CLI says the same).
+- A start that cannot create `tray.lock` exits with code 3, says why on standard error and writes
+  the same line to `startup-error.txt` in the system temporary folder.
+
+**Line endings on an existing Windows clone** (since phase 4.1's `.gitattributes`): first make
+sure `git status` shows nothing to commit (commit or stash otherwise), then run
+`git rm --cached -r -q .` followed by `git reset --hard`. The second command rewrites the working
+files with LF line endings and **discards uncommitted changes**, which is why the first step
+matters.
+
+Owner's checks added for this round: at width 420 with the Chinese client, no horizontal scrollbar
+and no overlapping fields on an item with a long-key modifier; with the Chinese interface, the
+panel, menu, settings, log and tray menu show no English interface text and nothing is cut off;
+switching language in the menu changes everything at once; the unit control and the background
+upload work in WebView2.
+
 ## Commands
 
 Run from `appraiser/`:
@@ -279,7 +328,9 @@ appraiser candidates item.txt --league L   # uniques an unidentified unique can 
 
 Item text is read from a file or, with `-` or no file, from standard input. Options:
 `--status securable|available|onlineleague|online|any` (default `securable`, Instant Buyout),
-`--tolerance 0..100` (percent below each rolled value, default 10), `--mods all|none|2,3,5`,
+`--tolerance 0..100` (percent of each rolled value allowed below it, default 10; the allowance
+rounds down, so +4 at 10% stays 4 and 52 at 10% becomes 47; a tier with a single value gets no
+allowance), `--mods all|none|2,3,5`,
 `--base`, `--listings 1..20` (default 10), `--json` (one JSON document on standard output),
 `--data-dir DIR` (else `APPRAISER_DATA_DIR`, else `data/generated` of this checkout).
 `appraiser parse --check-dir local/items` parses every `*.txt` in a folder and prints the

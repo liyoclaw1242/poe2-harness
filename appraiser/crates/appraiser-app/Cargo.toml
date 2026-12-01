@@ -11,6 +11,11 @@ publish.workspace = true
 name = "appraiser-tray"
 path = "src/main.rs"
 
+[features]
+# B10-5: `appraiser-tray --layout-check` measures the panel at 420 px on this machine's webview.
+# Off by default, and absent from CI and release commands.
+layout-check = []
+
 [dependencies]
 appraiser-core = { path = "../appraiser-core" }
 appraiser-data = { path = "../appraiser-data" }

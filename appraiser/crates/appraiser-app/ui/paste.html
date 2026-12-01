@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>appraiser: paste an item</title>
+<title>appraiser</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="paste.js"></script>
 </head>
 <body data-page="paste" class="window">
-<p>Copy an item in the game (Ctrl+C), paste it here, then press Parse. The result opens in the panel.</p>
+<p data-i18n="paste.hint"></p>
 <textarea id="text" rows="16" spellcheck="false"></textarea>
-<p><button id="parse" class="btn">Parse</button></p>
+<p><button id="parse" class="btn" data-i18n="paste.parse"></button></p>
 <p id="status" class="status"></p>
 </body>
 </html>

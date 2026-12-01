@@ -18,7 +18,8 @@ function build(doc, d, onAction) {
       if (d.min !== undefined) e.setAttribute("min", String(d.min));
       if (d.max !== undefined) e.setAttribute("max", String(d.max));
     }
-    if (d.type !== "checkbox") e.value = d.value === undefined || d.value === null ? "" : String(d.value);
+    if (d.type === "file") e.setAttribute("accept", d.accept);
+    else if (d.type !== "checkbox") e.value = d.value === undefined || d.value === null ? "" : String(d.value);
   }
   if (d.tag === "option") e.value = String(d.value);
   if (d.action) {
@@ -42,6 +43,19 @@ function build(doc, d, onAction) {
       if (d.type === "checkbox") value = !!e.checked;
       else if (d.type === "number") value = String(e.value).trim() === "" ? null : Number(e.value);
       onAction({ action: "field", name: d.field, value });
+    });
+  }
+  if (d.upload) {
+    // the chosen file's bytes as base64; never its path or name
+    e.addEventListener("change", () => {
+      const f = e.files && e.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.addEventListener("load", () => {
+        const url = String(r.result);
+        onAction({ action: "upload_background", data_b64: url.slice(url.indexOf(",") + 1) });
+      });
+      r.readAsDataURL(f);
     });
   }
   if (d.drag) {

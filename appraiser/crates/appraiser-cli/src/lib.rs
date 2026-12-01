@@ -567,6 +567,8 @@ fn cmd_parse(a: ParseArgs, io: &mut Io, env: &Env) -> i32 {
         say!(io.out, "{}", item.to_json());
     } else {
         print_modifiers(&item, io);
+        // R3: the tier section, tier 1 = best
+        print_tiers(&infer_tiers(&item, &catalog.pack), &item, io);
     }
     exit::OK
 }
@@ -670,6 +672,7 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
         realm_ids: catalog.realm_ids.clone(),
         mechanisms,
         props,
+        fixed_values: Vec::new(),
         ilvl_min: q.ilvl_min,
         corrupted: q.corrupted.map(|c| matches!(c, YesNo::Yes)),
     })
@@ -718,7 +721,10 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
     if !exchange_status || q.status.as_deref().is_some_and(|s| parse_status(s).is_ok()) {
         qa.status = q.status.clone();
     }
-    let opts = query_options(&qa, &catalog, io)?;
+    let mut opts = query_options(&qa, &catalog, io)?;
+    // B11-3: fixed-value tiers get no allowance
+    opts.fixed_values =
+        appraiser_core::tiers::fixed_value_indices(&infer_tiers(&item, &catalog.pack));
     let built = build_query(&item, &opts).map_err(|e| {
         say!(io.err, "error: {e}");
         exit::USAGE
@@ -1568,12 +1574,24 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             .and_then(|ov| ninja::convert(&listings, ov))
         {
             if !json_mode {
+                // N2-1: the lowest names its own price
                 let mut line = format!(
-                    "Converted (poe.ninja rates): {} of {} listings convertible, lowest {} exalted",
+                    "Converted (poe.ninja rates): {} of {} listings convertible, lowest {} exalted ({} {})",
                     c.count,
                     listings.len(),
-                    fmt_num(c.lowest_exalted.0)
+                    fmt_num(c.lowest_exalted.0),
+                    fmt_num(c.lowest_amount.0),
+                    c.lowest_currency
                 );
+                // N2-2: and the lowest among common currencies when the cheapest is a stray
+                if let Some(cl) = &c.common_lowest {
+                    line.push_str(&format!(
+                        ", lowest among common currencies: {} exalted ({} {})",
+                        fmt_num(cl.exalted.0),
+                        fmt_num(cl.amount.0),
+                        cl.currency
+                    ));
+                }
                 if let Some(m) = c.median_exalted {
                     line.push_str(&format!(", median {} exalted", fmt_num(m.0)));
                 }

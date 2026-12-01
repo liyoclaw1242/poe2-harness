@@ -10,13 +10,13 @@
      {
       "id": "pseudo.pseudo_total_elemental_resistance",
       "value": {
-       "min": 40
+       "min": 41
       }
      },
      {
       "id": "pseudo.pseudo_total_chaos_resistance",
       "value": {
-       "min": 16
+       "min": 17
       }
      },
      {

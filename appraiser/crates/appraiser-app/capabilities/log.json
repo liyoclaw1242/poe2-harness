@@ -1,11 +1,12 @@
 {
   "identifier": "log",
-  "description": "The log window: its own commands only (C4-3).",
+  "description": "The log window: its own commands only (C4-3, F1-3).",
   "local": true,
   "windows": [
     "log"
   ],
   "permissions": [
-    "allow-get-log"
+    "allow-get-log",
+    "allow-get-strings"
   ]
 }

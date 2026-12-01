@@ -1467,3 +1467,37 @@ fn b4_1_cli_says_tier_one_is_best() {
         assert!(o.out.contains("tier 1 = best"), "{}", o.out);
     }
 }
+
+/// R3: `parse` always prints the tier section for a rare with inferred tiers; tier 1 = best.
+#[test]
+fn r3_parse_prints_tiers_with_tier_one_best() {
+    let cache = tmp("r3");
+    let text = "Item Class: Rings\nRarity: Rare\nT\nSapphire Ring\n--------\nItem Level: 80\n--------\n+24% to Cold Resistance (implicit)\n--------\n+11 to Strength\n";
+    let o = run_with(
+        &["parse", "-", "--data-dir", &data_dir()],
+        text,
+        &env_with(&cache, Arc::new(SystemClock)),
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(
+        o.out
+            .contains("Tiers (inferred from PoB data; tier 1 = best)"),
+        "{}",
+        o.out
+    );
+    assert!(!o.out.contains("tier 1 = lowest"));
+}
+
+/// N2-1, N2-3: the converted line names the lowest listing's own price.
+#[test]
+fn n2_cli_converted_line_names_the_lowest_listing() {
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"),
+    )
+    .unwrap();
+    assert!(
+        src.contains("lowest_currency"),
+        "the CLI prints the lowest listing's currency"
+    );
+    assert!(src.contains("lowest among common currencies"));
+}

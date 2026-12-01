@@ -81,7 +81,11 @@ struct Setup {
 fn setup(name: &str) -> Setup {
     let settings_dir = tmp(&format!("{name}-settings"));
     let cache = tmp(&format!("{name}-cache"));
-    let mut s = Settings::default();
+    // the owner's zh-TW default (deliberate update): these tests read English texts
+    let mut s = Settings {
+        ui_language: "en".into(),
+        ..Settings::default()
+    };
     s.leagues.insert("intl".into(), L.into());
     settings::save(&settings_dir, &s).unwrap();
     // the stored league list (as Refresh leagues writes it)
@@ -160,7 +164,8 @@ fn settle(a: &mut AppState) {
     a.tick();
 }
 
-const NINE: [&str; 9] = [
+// F1-3 and the owner's background upload (deliberate update): eleven commands
+const NINE: [&str; 11] = [
     "get_view",
     "act",
     "paste_parse",
@@ -170,6 +175,8 @@ const NINE: [&str; 9] = [
     "get_log",
     "menu_action",
     "localhost",
+    "get_strings",
+    "set_background",
 ];
 
 // ---------------------------------------------------------------- C4 / E4
@@ -177,8 +184,10 @@ const NINE: [&str; 9] = [
 #[test]
 fn c4_3_each_window_has_exactly_its_commands() {
     let want: [(&str, &[&str]); 5] = [
-        ("panel", &["get_view", "act"]),
-        ("paste", &["paste_parse"]),
+        // F1-3 (deliberate update): every window gets get_strings; the settings window alone
+        // gets the owner's set_background
+        ("panel", &["get_view", "act", "get_strings"]),
+        ("paste", &["paste_parse", "get_strings"]),
         (
             "settings",
             &[
@@ -186,10 +195,12 @@ fn c4_3_each_window_has_exactly_its_commands() {
                 "set_settings",
                 "refresh_leagues",
                 "localhost",
+                "get_strings",
+                "set_background",
             ],
         ),
-        ("log", &["get_log"]),
-        ("menu", &["get_view", "menu_action"]),
+        ("log", &["get_log", "get_strings"]),
+        ("menu", &["get_view", "menu_action", "get_strings"]),
     ];
     let dir = crate_dir().join("capabilities");
     let mut seen = BTreeSet::new();

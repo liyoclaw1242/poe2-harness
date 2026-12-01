@@ -1,19 +1,33 @@
 // The panel page.
 import { render, panelKey } from "./render.js";
 import { mount, applyAppearance } from "./mount.js";
-import { getView, act, onView } from "./bridge.js";
+import { setStrings, applyLabels, language } from "./strings.js";
+import { getView, act, onView, getStrings } from "./bridge.js";
 
 const root = document.getElementById("root");
 const status = document.getElementById("status");
 let drag = null;
+let last = null;
 
-function show(view) {
+async function loadStrings() {
+  const s = await getStrings();
+  setStrings(s.language, s.strings);
+  applyLabels(document);
+}
+
+async function show(view) {
+  last = view;
+  if (view.language && view.language !== language()) await loadStrings();
   applyAppearance(document.documentElement, view.appearance);
   mount(document, root, render(view), onAction);
 }
 
+function fail(e) {
+  status.textContent = String(e);
+}
+
 function send(a) {
-  act(a).then(show, (e) => (status.textContent = String(e)));
+  act(a).then(show, fail);
 }
 
 function onAction(a) {
@@ -39,5 +53,8 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-getView().then(show, (e) => (status.textContent = String(e)));
-onView(show);
+loadStrings()
+  .then(getView)
+  .then(show, fail);
+onView((v) => show(v));
+void last;

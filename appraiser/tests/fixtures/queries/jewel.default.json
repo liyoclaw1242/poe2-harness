@@ -10,19 +10,19 @@
      {
       "id": "pseudo.pseudo_total_strength",
       "value": {
-       "min": 7
+       "min": 8
       }
      },
      {
       "id": "explicit.stat_2866361420",
       "value": {
-       "min": 10
+       "min": 11
       }
      },
      {
       "id": "explicit.stat_681332047",
       "value": {
-       "min": 3
+       "min": 4
       }
      }
     ]

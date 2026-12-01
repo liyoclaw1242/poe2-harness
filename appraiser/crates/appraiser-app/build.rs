@@ -1,5 +1,5 @@
 //! Writes the icon drawn by `src/icon.rs` into `icons/` (git-ignored, UI11), then runs
-//! `tauri_build` with the app's nine commands as its manifest (UI6).
+//! `tauri_build` with the app's eleven commands as its manifest (UI6).
 
 #[path = "src/icon.rs"]
 mod icon;
@@ -57,6 +57,8 @@ fn main() {
             "get_log",
             "menu_action",
             "localhost",
+            "get_strings",
+            "set_background",
         ]),
     ))
     .expect("tauri build");

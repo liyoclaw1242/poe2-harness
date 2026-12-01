@@ -25,7 +25,8 @@ fn ps7_elemental_total_absorption_and_two_element_lines() {
         .find(|p| p.id == TOTAL_ELEMENTAL)
         .expect("elemental total");
     assert_eq!(el.sum.0, 103.0);
-    assert_eq!(el.min.map(|m| m.0), Some(92.0));
+    // B11-4 (deliberate update): 103 @10% has an allowance of 10
+    assert_eq!(el.min.map(|m| m.0), Some(93.0));
     let absorbed: Vec<usize> = q.absorbed.iter().map(|(i, _)| *i).collect();
     assert_eq!(absorbed, vec![1, 2, 3, 4]);
     assert!(

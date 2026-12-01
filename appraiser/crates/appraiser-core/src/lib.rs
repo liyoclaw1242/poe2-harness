@@ -7,6 +7,7 @@ pub mod exchange;
 pub mod item;
 pub mod lang;
 pub mod link;
+pub mod msg;
 pub mod ninja;
 pub mod num;
 pub mod pack;

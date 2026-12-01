@@ -98,6 +98,8 @@ pub struct QueryOptions {
     pub mechanisms: Vec<(Option<usize>, Mechanism)>,
     /// `--props` names (PF1).
     pub props: Vec<String>,
+    /// B11-3: 1-based modifier indices whose tiers all have a single value (no allowance).
+    pub fixed_values: Vec<usize>,
     /// `--ilvl-min` (PF3).
     pub ilvl_min: Option<u32>,
     /// `--corrupted yes|no` (PF3).
@@ -116,6 +118,7 @@ impl Default for QueryOptions {
             realm_ids: None,
             mechanisms: Vec::new(),
             props: Vec::new(),
+            fixed_values: Vec::new(),
             ilvl_min: None,
             corrupted: None,
         }
@@ -250,55 +253,44 @@ pub struct Bounds {
     pub max: Option<Num>,
 }
 
-/// Q6: value range for a value `v` and a tolerance in percent.
+/// Q6 as revised by B11: the **allowance** rounds down, so a tolerance worth less than one step
+/// allows nothing. Integer stats: `a = floor(|v|·t)`; fractional: `a = floor(|v|·t·100)/100`;
+/// `v > 0` → `min = v − a`, `v < 0` → `max = v + a`; `v = 0` or `t = 100%` → presence only;
+/// `t = 0` → the value itself. Arithmetic in integer hundredths.
 pub fn filter_bounds(v: f64, tolerance_pct: u32) -> Bounds {
-    let none = Bounds {
-        min: None,
-        max: None,
-    };
     let t = tolerance_pct.min(100) as i64;
     if v == 0.0 || t == 100 {
-        return none;
-    }
-    if t == 0 {
-        return if v > 0.0 {
-            Bounds {
-                min: Some(Num(v)),
-                max: None,
-            }
-        } else {
-            Bounds {
-                min: None,
-                max: Some(Num(v)),
-            }
+        return Bounds {
+            min: None,
+            max: None,
         };
     }
-    // integer hundredths so binary floating point cannot move a bound
     let vh = (v * 100.0).round() as i64;
     let integer = vh % 100 == 0;
-    let scaled = vh * (100 - t); // value * (1 - t) in 1/10000
+    // |v|·t in 1/10000 of a unit
+    let scaled = vh.abs() * t;
+    let allowance = if integer {
+        scaled.div_euclid(10_000) * 100
+    } else {
+        scaled.div_euclid(100)
+    };
+    let bound = (vh - vh.signum() * allowance) as f64 / 100.0;
     if v > 0.0 {
-        let b = if integer {
-            (scaled.div_euclid(10_000).max(1) * 100) as f64 / 100.0
-        } else {
-            scaled.div_euclid(100).max(1) as f64 / 100.0
-        };
         Bounds {
-            min: Some(Num(b)),
+            min: Some(Num(bound)),
             max: None,
         }
     } else {
-        let ceil = |a: i64, d: i64| -((-a).div_euclid(d));
-        let b = if integer {
-            (ceil(scaled, 10_000).min(-1) * 100) as f64 / 100.0
-        } else {
-            ceil(scaled, 100).min(-1) as f64 / 100.0
-        };
         Bounds {
             min: None,
-            max: Some(Num(b)),
+            max: Some(Num(bound)),
         }
     }
+}
+
+/// The bound of a value that cannot vary (B11-3): the value itself.
+pub fn exact_bounds(v: f64) -> Bounds {
+    filter_bounds(v, 0)
 }
 
 /// One stat filter as sent, for display.
@@ -323,6 +315,8 @@ pub struct BuiltQuery {
     pub filters: Vec<FilterRow>,
     /// Notes for the user, e.g. a requested modifier that cannot become a filter.
     pub notes: Vec<String>,
+    /// The same notes as messages for the tray (F1-4), in the same order.
+    pub messages: Vec<crate::msg::Msg>,
     /// Pseudo filters, sent first (PS3).
     pub pseudo: Vec<PseudoRow>,
     /// Modifiers absorbed into a pseudo total: (1-based index, pseudo id) (PS4).
@@ -533,6 +527,7 @@ fn filter_json(id: &str, b: &Bounds) -> Value {
 /// Builds the search request body for an item.
 pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, QueryError> {
     use crate::lang::Language;
+    use crate::msg::Msg;
     use crate::pseudo;
     let status = parse_status(&opts.status)?;
     if opts.tolerance_pct > 100 {
@@ -573,11 +568,13 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         }
         _ => {}
     }
+    let mut messages: Vec<Msg> = Vec::new();
     if zh && item.item_class.is_none() {
+        let class = item.item_class_text.as_deref().unwrap_or("?");
         notes.push(format!(
-            "unknown item class '{}'; searching without a category",
-            item.item_class_text.as_deref().unwrap_or("?")
+            "unknown item class '{class}'; searching without a category"
         ));
+        messages.push(Msg::new("note.unknown_class").p("class", class));
     }
     let realm_ok = |id: &str| opts.realm_ids.as_ref().is_none_or(|s| s.contains(id));
 
@@ -698,18 +695,24 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             }
             let Some(stat) = &m.stat else {
                 if matches!(opts.mods, ModSelection::Indices(_)) {
-                    notes.push(if m.candidates.is_empty() {
-                        format!("modifier [{index}] has no trade stat; it is not used as a filter")
+                    if m.candidates.is_empty() {
+                        notes.push(format!(
+                            "modifier [{index}] has no trade stat; it is not used as a filter"
+                        ));
+                        messages.push(Msg::new("note.no_trade_stat").p("index", index));
                     } else {
-                        format!(
-                            "modifier [{index}] is ambiguous ({}); it is not used as a filter",
-                            m.candidates.join(" | ")
-                        )
-                    });
+                        let c = m.candidates.join(" | ");
+                        notes.push(format!(
+                            "modifier [{index}] is ambiguous ({c}); it is not used as a filter"
+                        ));
+                        messages.push(Msg::new("note.ambiguous").p("index", index).p("ids", c));
+                    }
                 }
                 continue;
             };
             let bounds = match stat.value {
+                // B11-3: a modifier whose tiers all have a single value gets no allowance
+                Some(v) if opts.fixed_values.contains(&index) => exact_bounds(v.0),
                 Some(v) => filter_bounds(v.0, opts.tolerance_pct),
                 None => Bounds {
                     min: None,
@@ -731,6 +734,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                     match ids.len() {
                         0 => {
                             notes.push(format!("modifier [{index}] is not searchable under any mechanism on this realm"));
+                            messages.push(Msg::new("note.not_searchable_any").p("index", index));
                             continue;
                         }
                         1 => ids[0].clone(),
@@ -752,6 +756,11 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                         notes.push(format!(
                             "modifier [{index}] is not searchable as {g}; it is not sent"
                         ));
+                        messages.push(
+                            Msg::new("note.not_searchable_as")
+                                .p("index", index)
+                                .k("group", &format!("mech.{g}")),
+                        );
                         continue;
                     }
                     id
@@ -761,6 +770,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                 notes.push(format!(
                     "modifier [{index}] is not searchable on this realm; it is not sent"
                 ));
+                messages.push(Msg::new("note.not_searchable_realm").p("index", index));
                 continue;
             }
             rows.push(FilterRow {
@@ -836,7 +846,10 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                     min: b.min,
                 });
             }
-            None => notes.push(format!("the item has no property for --props {name}")),
+            None => {
+                notes.push(format!("the item has no property for --props {name}"));
+                messages.push(Msg::new("note.no_property").p("name", name));
+            }
         }
     }
     if let Some(l) = opts.ilvl_min {
@@ -869,6 +882,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         basic,
         filters: rows,
         notes,
+        messages,
         pseudo: pseudo_rows,
         absorbed,
         count_groups,

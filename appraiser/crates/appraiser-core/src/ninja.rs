@@ -349,6 +349,19 @@ pub struct Converted {
     pub median_divine: Option<Num>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// N2-1: the lowest listing's own price.
+    pub lowest_amount: Num,
+    pub lowest_currency: String,
+    /// N2-2: the lowest among currencies with at least 3 listings, when the lowest is a stray.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub common_lowest: Option<CommonLowest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CommonLowest {
+    pub exalted: Num,
+    pub amount: Num,
+    pub currency: String,
 }
 
 /// Converts listing prices through the exchange `Currency` overview. `None` when nothing converts.
@@ -364,7 +377,8 @@ fn median(sorted: &[f64]) -> f64 {
 pub fn convert(listings: &[Listing], ov: &ExchangeOverview) -> Option<Converted> {
     let ex = exalted_per_primary(ov)?;
     let primary = ov.primary.as_deref().unwrap_or("divine");
-    let mut values: Vec<f64> = Vec::new();
+    // (value in the primary currency, the listing's own amount and currency)
+    let mut values: Vec<(f64, f64, String)> = Vec::new();
     let mut skipped = 0;
     for l in listings {
         let (Some(a), Some(c)) = (l.amount, l.currency.as_deref()) else {
@@ -377,17 +391,28 @@ pub fn convert(listings: &[Listing], ov: &ExchangeOverview) -> Option<Converted>
             .map(|x| x.value)
             .or((c == primary).then_some(1.0));
         match rate {
-            Some(r) => values.push(a * r),
+            Some(r) => values.push((a * r, a, c.to_string())),
             None => skipped += 1,
         }
     }
     if values.is_empty() {
         return None;
     }
-    values.sort_by(f64::total_cmp);
+    values.sort_by(|a, b| a.0.total_cmp(&b.0));
     let few = values.len() < 3;
-    let lowest = values[0];
-    let med = (!few).then(|| median(&values));
+    let (lowest, lowest_amount, lowest_currency) = values[0].clone();
+    let sorted: Vec<f64> = values.iter().map(|v| v.0).collect();
+    let med = (!few).then(|| median(&sorted));
+    // N2-2: when the cheapest listing's currency is a stray, the lowest among common currencies
+    let count = |c: &str| values.iter().filter(|v| v.2 == c).count();
+    let common_lowest = (count(&lowest_currency) < 3)
+        .then(|| values.iter().find(|v| count(&v.2) >= 3))
+        .flatten()
+        .map(|v| CommonLowest {
+            exalted: Num(round9(v.0 * ex)),
+            amount: Num(round9(v.1)),
+            currency: v.2.clone(),
+        });
     Some(Converted {
         count: values.len(),
         skipped,
@@ -396,5 +421,54 @@ pub fn convert(listings: &[Listing], ov: &ExchangeOverview) -> Option<Converted>
         lowest_divine: (lowest >= 1.0).then(|| Num(round9(lowest))),
         median_divine: med.filter(|m| *m >= 1.0).map(|m| Num(round9(m))),
         label: few.then(|| "few".to_string()),
+        lowest_amount: Num(round9(lowest_amount)),
+        lowest_currency,
+        common_lowest,
     })
+}
+
+/// The three units the tray can show prices in (owner's addition to 4.2).
+pub const DISPLAY_UNITS: [&str; 3] = ["chaos", "exalted", "divine"];
+
+/// How many of one unit one primary-currency unit is worth, from the overview only (no guess):
+/// the primary itself is 1; otherwise the unit's line (its value is in the primary currency),
+/// else the overview's `rates`.
+pub fn units_per_primary(ov: &ExchangeOverview, unit: &str) -> Option<f64> {
+    let primary = ov.primary.as_deref().unwrap_or("divine");
+    if unit == primary {
+        return Some(1.0);
+    }
+    ov.lines
+        .iter()
+        .find(|l| l.id == unit && l.value > 0.0)
+        .map(|l| 1.0 / l.value)
+        .or_else(|| ov.rates.get(unit).copied().filter(|r| *r > 0.0))
+}
+
+/// A price in a currency converted to a unit, through the primary currency; `None` without
+/// a rate for either.
+pub fn convert_to(amount: f64, currency: &str, ov: &ExchangeOverview, unit: &str) -> Option<f64> {
+    let primary = ov.primary.as_deref().unwrap_or("divine");
+    let in_primary = if currency == primary {
+        amount
+    } else {
+        amount
+            * ov.lines
+                .iter()
+                .find(|l| l.id == currency && l.value > 0.0)?
+                .value
+    };
+    Some(in_primary * units_per_primary(ov, unit)?)
+}
+
+/// Display precision per unit: divine to 2 decimals; exalted and chaos to whole numbers from 10
+/// up and to 1 decimal below.
+pub fn round_unit(v: f64, unit: &str) -> f64 {
+    let places = match unit {
+        "divine" => 2,
+        _ if v.abs() >= 10.0 => 0,
+        _ => 1,
+    };
+    let f = 10f64.powi(places);
+    (v * f).round() / f
 }

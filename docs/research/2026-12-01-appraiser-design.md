@@ -2040,3 +2040,211 @@ The owner's client shows tier numbers counted from the top. That settles the ope
 6. Single instance by a lock file; a second start exits quietly and does not bring the first to the front.
 7. The self-test writes `self-test.txt`; no console attachment.
 8. The antivirus finding is documented with a folder exclusion; the code is not changed for it.
+
+---
+
+## (k) Phase 4.2 gates: second Windows retest, and the interface language (registered 2026-12-02, before implementation; base 163b365)
+
+The owner retested 163b365 on Windows: B1–B7 and D6 are confirmed fixed. This round fixes four new bugs
+(B8–B11), two notes (N1, N2), three review nits (R1–R3), and adds one feature: the interface in English or
+Traditional Chinese (F1). No new dependency, no plugin, no new Windows API, no live request.
+
+**Red and green** as before, against 163b365 plus stubs; deliberate test updates are named in the gates (B11 for
+Q6 and every golden it moves, N1 for the D6 test, F1 for texts that become table entries). After the push both CI
+jobs must be green.
+
+### B8 — a configured league must survive the settings window (high)
+
+- B8-1. The league chooser's options are: the empty choice, the stored list of the realm, and the configured
+  league when it is not in that list, shown with a marker ("not in the stored list") and selected. No request is
+  made to build the options.
+- B8-2. Save sends only fields the user changed (the existing patch rule); opening the window and pressing Save
+  without touching the league leaves the file's league as it was. JavaScript tests: settings
+  `{"realm":"intl","leagues":{"intl":"Forbidden Rites"}}` with no stored list → the options contain `Forbidden
+  Rites`, it is selected, and the patch after an untouched Save has no `leagues` key; after changing only the font
+  size the patch has only that.
+- B8-3. `apply_patch` accepts a league equal to the one already configured for that realm even when a stored list
+  exists without it (unchanged is never an error); a different league must still be in the stored list when one is
+  stored. Rust tests for both.
+- B8-4. The same holds for the menu's chooser and the localhost page (they share the code; one test each asserts
+  the option is present).
+
+### B9 — the JavaScript tests run on Node 20 (medium)
+
+- B9-1. The Rust test lists `ui-tests/*.test.js` itself (sorted), fails if it finds none, and passes each file to
+  `node --test` as its own argument; no pattern is handed to Node. It asserts Node's summary reports every listed
+  file's tests and zero failures.
+- B9-2. The README keeps "Node 20 or later".
+
+### B10 — the panel must not break at 420 px (high)
+
+- B10-1. A modifier row is two lines by structure, not by luck: line one holds the checkbox, the modifier text and
+  the two bound fields; line two, full width, holds the tier information. `render.js` produces them as two child
+  blocks of the row.
+- B10-2. The tier line shows a short label (`T4 / 4`, with the affix name and range when known); the PoB mod key
+  is not shown inline: it goes into the element's `title`. The view-model carries these as separate fields
+  (`tier_label`, `tier_title`); Rust builds them.
+- B10-3. Styles, asserted by reading `style.css`: the panel container has `overflow-x: hidden`; the modifier text
+  has a minimum width of at least `8em` and normal wrapping; the bound fields have a fixed width; the tier line,
+  notes, unmatched lines and price lines use `overflow-wrap: anywhere`; no rule sets `white-space: nowrap` on
+  text that can come from data.
+- B10-4. JavaScript test with a hostile row: zh modifier text, a 60-character unbroken mod key, bounds on both
+  sides. Asserts the structure of B10-1/2 and that the key appears only in a `title`.
+- B10-5. A real layout check on this Mac, since nothing above measures pixels. Behind a cargo feature
+  `layout-check` that is off by default and in CI and release builds, `appraiser-tray --layout-check` opens the
+  panel window at 420 px on macOS's system webview with an embedded fixture view (zh text, long key, every block
+  present, both languages of F1), measures in the page that the document's scroll width does not exceed its client
+  width and that no bound field's box intersects a text box, and prints the numbers. The measuring script is
+  injected from Rust in that feature only; it adds no command, no asset in `ui/`, and no capability. The
+  implementer runs it and puts the output in the hand-off. If the measurement cannot be read back on macOS, that
+  is reported and the check moves to the owner's list; it does not block the round. A test asserts the injection
+  call exists only under that feature.
+- B10-6. Owner's list gains: at width 420 with the zh client, no horizontal scrollbar and no overlapping fields
+  on an item with a long-key modifier.
+
+### B11 — tolerance that does not cross a tier on small values (medium); Q6 revised
+
+The old rule rounded the bound down; `+4` at 10% became 3, a different tier. The new rule rounds the
+**allowance** down, so a tolerance worth less than one step allows nothing.
+
+- B11-1. Q6 becomes, for tolerance `t` (a fraction) and value `v`:
+  - integer stats: allowance `a = floor(|v|·t)`; `v > 0` → `min = v − a`; `v < 0` → `max = v + a`;
+  - fractional stats: `a = floor(|v|·t·100)/100`, same formulas;
+  - `v = 0` or `t = 1` → presence only, as before; `t = 0` → the value itself;
+  - arithmetic in integer hundredths, as before.
+- B11-2. Required cases (replacing Q6's table): 4 @10% → min 4; 80 @10% → 72; 52 @10% → 47; 31 @10% → 28;
+  19 @10% → 18; 10 @10% → 9; 1 @10% → 1; 3 @50% → 2; 1.5 @10% → 1.35; 0.05 @90% → 0.01; −12 @10% → max −11;
+  −1 @50% → −1; −1.5 @10% → −1.35; 80 @0% → 80; 80 @100% → no value; 0 → no value.
+- B11-3. Fixed-value tiers: when tier candidates are known for a modifier and every candidate's range for that
+  line is a single value, the bound is the value itself whatever the tolerance.
+- B11-4. Pseudo sums use the same rule (PS7's example becomes 103 → 93).
+- B11-5. Deliberate updates: the Q6 tests, PS7, every golden request whose bound moves (the `nopseudo` set is no
+  longer byte-identical to phase 1; this gate supersedes PS6 on that point), the tray view tests, the README's
+  description of tolerance. The hand-off lists each changed golden with old and new bound.
+- B11-6. A user-edited bound is still sent exactly as typed.
+
+### N1 — line endings on existing Windows clones
+
+- N1-1. The D6 test judges what is committed, not the working copy: it reads `git ls-files --eol` for
+  `appraiser/` and requires the index side to be `lf` (or no text) for every file but the CRLF fixture. When git or
+  the repository is unavailable (a source archive), it falls back to scanning files and says so.
+- N1-2. README, updating an existing Windows clone: first make sure `git status` shows nothing to commit (commit
+  or stash otherwise), then `git rm --cached -r -q .` followed by `git reset --hard`, which rewrites the working
+  files with the new line endings. The README states that the second command discards uncommitted changes, which
+  is why the first step matters.
+
+### N2 — the converted estimate's "lowest"
+
+- N2-1. The converted block names what the lowest is: its converted value **and** the listing's own price
+  (`lowest 0.0115 exalted (1 aug)`).
+- N2-2. When the lowest listing's currency has fewer than 3 listings and another currency has at least 3, the
+  block adds the lowest among currencies with at least 3 listings (`lowest among common currencies: …`). The
+  median is unchanged. Arithmetic test with the report's case (one cheap `aug`, nine `regal`).
+- N2-3. The same wording in the CLI and the tray.
+
+### R — review nits from phase 4.1
+
+- R1. Start-up has three outcomes: running, already running (exit 0), and **lock unavailable** when `tray.lock`
+  cannot be created or opened (exit code 3, a message on standard error, and the same line written to
+  `startup-error.txt` in the system temporary folder since the settings folder is the thing that failed). Test
+  with an unwritable settings folder.
+- R2. README: "first launch" means "no settings file yet"; the settings window opens at every start until
+  something is saved.
+- R3. The CLI test for "tier 1 = best" asserts on a command that always prints the tier section for a rare with
+  inferred tiers (the implementer names it; if no command does, `parse` prints tiers and the test uses it). The
+  assertion is unconditional.
+
+### F1 — interface language: English or Traditional Chinese
+
+**Design.** One set of string tables, owned by Rust: `crates/appraiser-app/i18n/en.json` and `zh-TW.json`, flat
+maps from a key to a text with named placeholders (`{count}`). Rust renders every message that carries data
+(notes, errors, tier lines, price summaries, countdowns) in the active language before it reaches a view, and
+builds the native tray menu from the same tables. Pages get the active table for their fixed labels through one
+new command. So there is one translation set and one renderer; the pages only look labels up. The tables are
+written by us; the Chinese uses the terms of the TW client and trade site where one exists (league, rarity words,
+"tier") and is otherwise plain Traditional Chinese.
+
+- F1-1. Setting `ui_language`: `auto` (default), `en`, `zh-TW`, through `apply_patch`. `auto` means the language
+  of the most recently parsed item text, remembered in the settings file so the next start begins in it; before
+  any item it is English. An explicit choice is never overridden by detection.
+- F1-2. Switching (settings window, localhost page, and a language entry in the floating menu through a new
+  `menu_action` tag `set_ui_language{language}`) takes effect at once: open windows receive a new view and table,
+  and the tray menu is rebuilt. No restart. State-machine test: after the switch the next view and the menu
+  labels are in the new language.
+- F1-3. The bridge gains exactly one command, `get_strings`, returning the active language code and its table;
+  every window's capability gains it and nothing else. The command list is now ten (deliberate update of the C4
+  tests and generated permission files). The localhost page gets the same through a fixed `GET` path under its
+  token. The CSP is unchanged: no file is fetched by the page, no JSON module is imported.
+- F1-4. Messages are values, not sentences: Rust code that produces user-visible tray text builds a message
+  (a key and parameters) and one function renders it with a table. A test greps the tray's Rust sources
+  (`appraiser-app`, and the view-building parts of `appraiser-shell`) for string literals passed to the note,
+  error and price-line constructors and fails on a literal that is not a key of the table.
+- F1-5. Table integrity tests: both files have exactly the same keys; for each key the same placeholder names;
+  no empty text; every key is used by Rust or by a page (no dead keys), and every key used exists. A render with
+  a missing key or parameter is an error in tests and, in the app, falls back to the English text and logs one
+  line.
+- F1-6. Nothing renders raw: for every fixture flow already tested (rare, unique, currency, zh item,
+  `NeedLeague`, `NeedZhData`, blocked input, challenge, rate-limit wait, too-thin exchange, settings, menu, log
+  window, paste window), in each language, the view and the rendered element tree contain no table key and no
+  unreplaced `{…}`.
+- F1-7. No leftover English in Chinese, as a test: in `zh-TW`, every presentation string of those views and every
+  text node of the rendered trees, after removing the allowed material, contains no run of three or more ASCII
+  letters. Allowed material, as an explicit list in the test: the copied item's own lines, stat ids, PoB mod keys
+  (now only in titles), currency ids, league names, hotkey chords, file paths and commands, URLs, and the proper
+  names `poe.ninja`, `PoB`, `Cloudflare`, `GitHub`, `Windows`. The same test over the tray menu's labels.
+- F1-8. Not translated, by decision: modifier text (the game's own), ids and keys, currency ids (no Chinese
+  currency names in this round), the log's lines (they stay English so reports read the same; the log window's own
+  labels are translated), the Report issue body, and the command-line tool, which stays English.
+- F1-9. First-use guide, settings field help, the antivirus-free parts of the panel's hints, and the warnings of
+  B5-3 are table entries like everything else.
+- F1-10. Layout: the B10 checks (B10-3's style rules, B10-4's hostile row, B10-5's measurement) are run in both
+  languages; Chinese labels must not push the buttons row or the settings form past 420 px.
+- F1-11. JavaScript tests use the two JSON files from disk; a page never contains a user-visible literal: a test
+  scans `ui/*.js` and `ui/*.html` for text nodes and `textContent` assignments that are not table lookups
+  (allowing punctuation, numbers and the app's name).
+- F1-12. Owner's list gains: with the Chinese interface, the panel, menu, settings, log and tray menu show no
+  English interface text and nothing is cut off; switching language in the menu changes everything at once.
+
+### Z — review checks
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. No new dependency; the `layout-check` feature is off by default and absent from CI and release commands.
+- Z3. The command list is exactly ten; the new tags are `set_ui_language` on `menu_action` only.
+- Z4. The reviewer reads both string tables in full, the Chinese for sense and tone as well as for keys.
+- Z5. After the push, both CI jobs are green.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. A configured league not in the stored list stays selectable and is marked; nothing is fetched on opening.
+2. The tier line shows a short label; the mod key moves to a hover title.
+3. Tolerance rounds the allowance down, and fixed-value tiers get none. Bounds get slightly tighter in general
+   (52 at 10% is 47, not 46).
+4. Existing clones are renormalised with the two commands above, on a clean working copy.
+5. The converted estimate names the lowest listing's own price and adds a "common currencies" lowest when the
+   cheapest is a stray.
+6. Interface language defaults to `auto`: it follows the language of the items you check, and an explicit choice
+   wins.
+7. Log lines, the Report body and the command line stay English; currency ids stay as they are.
+8. A layout measurement is attempted on the Mac's system webview; WebView2 is still for the owner to see.
+
+### Owner addition to phase 4.2 (2026-12-01)
+- SH1. Every option in the settings window and on the localhost settings page has a short help line under it
+  (what it changes, when it takes effect, any caution such as a hotkey on a game key). The strings come from
+  the i18n tables (en and zh-TW, same keys, covered by the identical-keys and no-leftover-English tests),
+  styled as small muted text that wraps within the page. A test asserts every rendered field has a non-empty
+  help line.
+- SH2. Owner decision: `ui_language` defaults to `zh-TW` (fresh settings or missing field). `en` and `auto` remain
+  selectable; `auto` behaves as F1 describes when chosen. First launch shows the settings window and tray menu in
+  Chinese.
+- SH3. Owner decision: the background image can be set from the settings window. A file input reads the image in the
+  page and sends its bytes (base64) through one new command `set_background` (closed set: data or remove), granted to
+  the settings window only (commands 10 -> 11). Rust enforces the 2 MB limit and PNG/JPEG/WebP signature, chooses the
+  file name, writes `background.<ext>` via temp+rename (removing other `background.*`), and re-applies it at once. No
+  path or file name crosses the bridge; rejected input writes nothing and shows an i18n error. The localhost page does
+  not accept uploads (16 KB POST cap) and says so in its help line.
+- SH4. Owner decision: converted prices in chaos / exalted / divine (混沌石 / 崇高石 / 神聖石) with a toggle. Setting
+  `display_currency` (closed set), switched from the panel (act tag `set_display_currency`), settings window and
+  localhost page; immediate, no request, remembered. Converts the estimate, each listing row (original price kept)
+  and the menu rate line from the cached poe.ninja rates, with source and age shown once. Without a rate (TW, no
+  cache) only original currencies are shown with an i18n note; no guessed rate and no extra trade requests. Defined
+  precision per unit; zh names verified against the TW static list. Panel stays within 420 px with the control.

@@ -4,7 +4,8 @@
 //! must be finite, and no command takes a URL, path, host, header, or a league outside the
 //! stored list (UI7, C4-4).
 
-use crate::{AppState, WindowRequest};
+use crate::{i18n, AppState, WindowRequest};
+use appraiser_core::msg::Msg;
 use appraiser_shell::focus::FocusState;
 use appraiser_shell::log::LogCategory;
 use appraiser_shell::model::{ErrorState, PanelAction, PanelModel, PriceKind, RateState};
@@ -13,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// The five commands, and nothing else.
-pub const COMMANDS: [&str; 9] = [
+pub const COMMANDS: [&str; 11] = [
     "get_view",
     "act",
     "paste_parse",
@@ -23,6 +24,8 @@ pub const COMMANDS: [&str; 9] = [
     "get_log",
     "menu_action",
     "localhost",
+    "get_strings",
+    "set_background",
 ];
 
 /// Longest log text filter (C4-4).
@@ -66,6 +69,10 @@ pub enum UiAction {
     RefreshData {
         realm: String,
     },
+    /// The unit converted prices are shown in (owner's addition to 4.2).
+    SetDisplayCurrency {
+        currency: String,
+    },
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -97,35 +104,76 @@ fn fmt(v: f64) -> String {
     }
 }
 
-fn rate_text(rate: RateState, now_ms: u64) -> Option<String> {
+fn rate_msg(rate: RateState, now_ms: u64) -> Option<Msg> {
     let s = rate.countdown_s(now_ms)?;
     Some(match rate {
-        RateState::Waiting { .. } => format!("Rate limit: waiting {s} s…"),
-        RateState::Blocked { .. } if s > 0 => {
-            format!("Rate limit: blocked for {s} s; press Search after that.")
-        }
+        RateState::Waiting { .. } => Msg::new("rate.waiting").p("seconds", s),
+        RateState::Blocked { .. } if s > 0 => Msg::new("rate.blocked").p("seconds", s),
         _ => return None,
     })
 }
 
 fn price_title(k: PriceKind) -> (&'static str, &'static str) {
     match k {
-        PriceKind::Ninja => ("ninja", "poe.ninja"),
-        PriceKind::Listings => ("listings", "Trade listings"),
-        PriceKind::Converted => ("converted", "Converted estimate"),
-        PriceKind::Exchange => ("exchange", "Bulk exchange"),
+        PriceKind::Ninja => ("ninja", "price.title.ninja"),
+        PriceKind::Listings => ("listings", "price.title.listings"),
+        PriceKind::Converted => ("converted", "price.title.converted"),
+        PriceKind::Exchange => ("exchange", "price.title.exchange"),
     }
 }
 
-/// The view-model as the page sees it: presentation strings computed here, not in the page.
-pub fn view_json(m: Option<&PanelModel>, notes: &[String], now_ms: u64) -> Value {
-    let Some(m) = m else {
-        return json!({ "open": false, "notes": notes, "rows": [], "pseudo": [], "prices": [] });
-    };
-    panel_json(m, now_ms)
+/// The message of an error state (F1-4); details that are English sentences go to the log.
+pub fn error_msg(e: &ErrorState) -> Msg {
+    match e {
+        ErrorState::NeedLeague => Msg::new("err.need_league"),
+        ErrorState::NeedZhData(cmd) => Msg::new("err.need_zh_data").p("command", cmd),
+        ErrorState::NoDataPack(cmd) => Msg::new("err.no_data_pack").p("command", cmd),
+        ErrorState::Unsupported(t) => {
+            if t.starts_with("the item text is empty") || t.starts_with("no 'Rarity:' line") {
+                Msg::new("err.not_an_item")
+            } else if t.starts_with("English item text on the TW realm") {
+                Msg::new("err.english_on_tw")
+            } else if t.contains("needs the English name") {
+                Msg::new("err.needs_english_name")
+            } else if t.contains("TW stat list is missing") {
+                Msg::new("err.need_zh_data").p("command", "appraiser data refresh --realm tw")
+            } else {
+                Msg::new("err.unsupported")
+            }
+        }
+        ErrorState::Challenge { link, .. } => Msg::new("err.challenge").p("link", link),
+        ErrorState::InvalidLimit(_) => Msg::new("err.invalid_limit"),
+        ErrorState::Network(_) => Msg::new("err.network"),
+    }
 }
 
-fn panel_json(m: &PanelModel, now_ms: u64) -> Value {
+/// Renders one message in a language (falling back to English).
+fn t(lang: &str, m: &Msg) -> String {
+    i18n::text(lang, m).0
+}
+
+fn rarity_key(r: Option<&str>) -> &'static str {
+    match r {
+        Some("Normal") => "rarity.normal",
+        Some("Magic") => "rarity.magic",
+        Some("Rare") => "rarity.rare",
+        Some("Unique") => "rarity.unique",
+        Some("Gem") => "rarity.gem",
+        Some("Currency") => "rarity.currency",
+        _ => "rarity.item",
+    }
+}
+
+/// The view-model as the page sees it, in a language: every message rendered here (F1).
+pub fn view_json(m: Option<&PanelModel>, notes: &[Msg], now_ms: u64, lang: &str) -> Value {
+    let Some(m) = m else {
+        let notes: Vec<String> = notes.iter().map(|n| t(lang, n)).collect();
+        return json!({ "open": false, "notes": notes, "rows": [], "pseudo": [], "prices": [] });
+    };
+    panel_json(m, now_ms, lang)
+}
+
+fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
     let rows: Vec<Value> = m
         .rows
         .iter()
@@ -140,7 +188,8 @@ fn panel_json(m: &PanelModel, now_ms: u64) -> Value {
                 "min": r.min,
                 "max": r.max,
                 "step": if integer { 1.0 } else { 0.01 },
-                "tier": r.tier,
+                "tier_label": r.tier_label.as_ref().map(|x| t(lang, x)),
+                "tier_title": r.tier_title,
             })
         })
         .collect();
@@ -148,14 +197,15 @@ fn panel_json(m: &PanelModel, now_ms: u64) -> Value {
         .pseudo
         .iter()
         .map(|p| {
-            let mut t = format!("{}  sum {}", p.id, fmt(p.sum));
-            if let Some(x) = p.min {
-                t.push_str(&format!("  min {}", fmt(x)));
+            let msg = match (p.min, p.max) {
+                (Some(a), Some(b)) => Msg::new("pseudo.min_max").p("min", fmt(a)).p("max", fmt(b)),
+                (Some(a), None) => Msg::new("pseudo.min").p("min", fmt(a)),
+                (None, Some(b)) => Msg::new("pseudo.max").p("max", fmt(b)),
+                (None, None) => Msg::new("pseudo.sum"),
             }
-            if let Some(x) = p.max {
-                t.push_str(&format!("  max {}", fmt(x)));
-            }
-            json!({ "id": p.id, "text": t })
+            .p("id", &p.id)
+            .p("sum", fmt(p.sum));
+            json!({ "id": p.id, "text": t(lang, &msg) })
         })
         .collect();
     let prices: Vec<Value> = m
@@ -163,34 +213,62 @@ fn panel_json(m: &PanelModel, now_ms: u64) -> Value {
         .iter()
         .map(|b| {
             let (kind, title) = price_title(b.kind);
-            json!({ "kind": kind, "title": title, "lines": b.lines })
+            let lines: Vec<String> = b.lines.iter().map(|l| t(lang, l)).collect();
+            json!({ "kind": kind, "title": i18n::key(lang, title), "lines": lines })
         })
         .collect();
+    let rarity = Msg::new(rarity_key(m.rarity.as_deref()));
+    let header = match &m.class_text {
+        Some(c) => Msg::new("header.class").p("class", c),
+        None => Msg::new("header.plain"),
+    }
+    .p("rarity", t(lang, &rarity))
+    .p("name", &m.name_line);
+    let notes: Vec<String> = m.notes.iter().map(|n| t(lang, n)).collect();
     json!({
         "open": true,
-        "header": m.header,
+        "header": t(lang, &header),
         "language": m.language,
         "realm": m.realm,
         "basic": m.basic,
-        "error": m.error.as_ref().map(|e| e.text()),
-        "rate": rate_text(m.rate, now_ms),
+        "error": m.error.as_ref().map(|e| t(lang, &error_msg(e))),
+        "rate": rate_msg(m.rate, now_ms).map(|r| t(lang, &r)),
         "pseudo": pseudo,
         "rows": rows,
         "absorbed": m.absorbed,
         "unmatched": m.unmatched,
         "prices": prices,
-        "notes": m.notes,
+        "notes": notes,
         "trade_link": m.trade_link,
         "search_id": m.search_id,
     })
 }
 
+/// B8: the chooser's options: the empty choice, the stored list, and the configured league
+/// when it is not in that list, marked.
+pub fn league_options(stored: &[String], configured: Option<&String>) -> Value {
+    let mut v = vec![json!({"value": "", "unstored": false})];
+    v.extend(
+        stored
+            .iter()
+            .map(|l| json!({"value": l, "unstored": false})),
+    );
+    if let Some(c) = configured.filter(|c| !c.is_empty() && !stored.contains(c)) {
+        v.push(json!({"value": c, "unstored": true}));
+    }
+    Value::Array(v)
+}
+
 pub fn get_view(app: &AppState) -> Value {
     let now = app.now_ms();
-    let mut v = view_json(app.panel(), app.notes(), now);
+    let lang = app.language();
+    let mut v = view_json(app.panel(), app.notes(), now, lang);
     let s = app.settings();
+    v["language"] = json!(lang);
+    v["item_language"] = json!(app.panel().and_then(|m| m.language.clone()));
     v["locked"] = json!(app.panel_locked());
-    v["message"] = json!(app.message());
+    v["display_currency"] = json!(app.display_currency());
+    v["message"] = json!(app.message().map(|m| t(lang, m)));
     // B1-2, B1-3: the league step, with the stored list for the chooser
     if app.panel().and_then(|m| m.error.as_ref()) == Some(&ErrorState::NeedLeague) {
         v["need_league"] = json!({ "leagues": app.stored_leagues(&app.settings().realm) });
@@ -221,19 +299,56 @@ pub fn get_view(app: &AppState) -> Value {
     let realm = s.realm.clone();
     let rate = app
         .panel()
-        .and_then(|m| rate_text(m.rate, now))
-        .unwrap_or_else(|| "Rate limit: idle".to_string());
+        .and_then(|m| rate_msg(m.rate, now))
+        .unwrap_or_else(|| Msg::new("rate.idle"));
+    let stored = app.stored_leagues(&realm);
     v["menu"] = json!({
         "open": app.menu_is_open(),
         "realm": realm,
         "league": s.leagues.get(&realm).cloned().unwrap_or_default(),
-        "leagues": app.stored_leagues(&realm),
-        "rate_state": rate,
-        "rate": app.cached_divine_rate().unwrap_or_else(|| {
-            "The divine rate appears after the first price check.".to_string()
-        }),
+        "leagues": stored,
+        "league_options": league_options(&stored, s.leagues.get(&realm)),
+        "rate_state": t(lang, &rate),
+        "rate": t(lang, &app.cached_divine_rate().unwrap_or_else(|| Msg::new("menu.divine_rate_none"))),
+        "ui_language": s.ui_language,
     });
     v
+}
+
+/// Largest base64 text `set_background` takes (2 MB of bytes).
+pub const MAX_BACKGROUND_B64: usize = (2 * 1024 * 1024usize).div_ceil(3) * 4;
+
+/// The settings window's background (owner's addition to 4.2): a closed set, `set` with the
+/// file's bytes as base64 or `remove`; no path, no name. Bad input writes nothing.
+pub fn set_background(app: &mut AppState, action: Value) -> Result<Value, String> {
+    closed_set(
+        &action,
+        "action",
+        &[("set", &["data_b64"]), ("remove", &[])],
+    )?;
+    let lang = app.language();
+    let refuse = |k: &str| i18n::key(lang, k);
+    match action["action"].as_str().unwrap_or("") {
+        "set" => {
+            let b64 = action["data_b64"]
+                .as_str()
+                .ok_or_else(|| refuse("err.background_data"))?;
+            if b64.len() > MAX_BACKGROUND_B64 + 4 {
+                return Err(refuse("err.background_too_large"));
+            }
+            let bytes = appraiser_shell::background::decode_base64(b64)
+                .ok_or_else(|| refuse("err.background_data"))?;
+            app.set_background(Some(&bytes)).map_err(|m| t(lang, &m))?;
+        }
+        _ => app.set_background(None).map_err(|m| t(lang, &m))?,
+    }
+    Ok(get_settings(app))
+}
+
+/// F1-3: the active language and its table.
+pub fn get_strings(app: &AppState) -> Value {
+    let lang = app.language();
+    json!({ "language": lang, "strings": i18n::table(lang) })
 }
 
 /// Parses and checks one action from the page.
@@ -254,6 +369,7 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("set_league", &["league"]),
             ("refresh_leagues", &[]),
             ("refresh_data", &["realm"]),
+            ("set_display_currency", &["currency"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -299,6 +415,7 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::SetLeague { league } => app.choose_league(&league)?,
         UiAction::RefreshLeagues => app.refresh_leagues(),
         UiAction::RefreshData { realm } => app.refresh_data(&realm)?,
+        UiAction::SetDisplayCurrency { currency } => app.set_display_currency(&currency)?,
     }
     Ok(get_view(app))
 }
@@ -333,7 +450,7 @@ pub fn set_settings(app: &mut AppState, patch: Value) -> Result<Value, Value> {
             v["restart"] = json!(restart);
             Ok(v)
         }
-        Err(e) => Err(json!({ "errors": e })),
+        Err(e) => Err(app.field_errors_json(&e)),
     }
 }
 
@@ -371,10 +488,24 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
             ("set_league", &["league"]),
             ("refresh_leagues", &[]),
             ("refresh_data", &["realm"]),
+            ("set_ui_language", &["language"]),
             ("close", &[]),
         ],
     )?;
     match action["action"].as_str().unwrap_or("") {
+        "set_ui_language" => {
+            let l = action["language"].as_str().ok_or("language must be text")?;
+            if !["auto", "en", "zh-TW"].contains(&l) {
+                return Err(format!("unknown language {l}"));
+            }
+            // F1-2: through apply_patch; takes effect at once
+            app.set_settings(&json!({"ui_language": l})).map_err(|e| {
+                e.iter()
+                    .map(|f| f.message.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })?;
+        }
         "open_paste" => app.request_window(WindowRequest::Show("paste")),
         "open_settings" => app.request_window(WindowRequest::Show("settings")),
         "open_log" => app.request_window(WindowRequest::Show("log")),

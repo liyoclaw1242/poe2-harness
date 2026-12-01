@@ -1,6 +1,7 @@
 //! The settings in force and the stored league lists, shared by the app state and the localhost
 //! page's server thread. Every change goes through `apply_patch` and `commit` (RB).
 
+use appraiser_core::msg::Msg;
 use appraiser_shell::localhost::{ServedFile, SettingsApi};
 use appraiser_shell::patch::{apply_patch, commit, FieldError, RESTART_FIELDS, THEMES};
 use appraiser_shell::settings::Settings;
@@ -57,6 +58,7 @@ impl SharedHub {
             return Err(vec![FieldError {
                 field: "patch".into(),
                 message: "larger than 16 KB".into(),
+                msg: Msg::new("field.too_large"),
             }]);
         }
         let mut h = self.lock();
@@ -75,6 +77,7 @@ impl SharedHub {
             vec![FieldError {
                 field: "file".into(),
                 message: m,
+                msg: Msg::new("field.not_saved"),
             }]
         })?;
         h.restart_pending.extend(restart.iter().cloned());
@@ -95,7 +98,36 @@ impl SharedHub {
     }
 
     /// The settings view for the settings window and the localhost page.
-    pub fn view(&self, notes: &[String]) -> Value {
+    /// The interface language in force (F1-1).
+    pub fn language(&self) -> &'static str {
+        let h = self.lock();
+        crate::i18n::resolve(&h.settings.ui_language, &h.settings.detected_language)
+    }
+
+    /// F1-1: remembers the language of the last parsed item for `auto` (not a user change).
+    pub fn set_detected(&self, lang: &str) {
+        let mut h = self.lock();
+        if h.settings.detected_language == lang {
+            return;
+        }
+        h.settings.detected_language = lang.to_string();
+        let (dir, s) = (h.dir.clone(), h.settings.clone());
+        let _ = appraiser_shell::settings::save(&dir, &s);
+        h.generation += 1;
+    }
+
+    /// Field errors rendered in the interface language, for a page.
+    pub fn errors_json(&self, errors: &[FieldError]) -> Value {
+        let lang = self.language();
+        let list: Vec<Value> = errors
+            .iter()
+            .map(|e| json!({"field": e.field, "message": crate::i18n::text(lang, &e.msg).0}))
+            .collect();
+        json!({ "errors": list })
+    }
+
+    pub fn view(&self, notes: &[Msg]) -> Value {
+        let lang = self.language();
         let h = self.lock();
         // B5-3: a word next to a hotkey on a key the game often binds
         let mut warnings = serde_json::Map::new();
@@ -104,11 +136,23 @@ impl SharedHub {
             ("locked_hotkey", &h.settings.locked_hotkey),
             ("focus_hotkey", &h.settings.focus_hotkey),
         ] {
-            if let Some(w) = appraiser_shell::settings::hotkey_warning(v) {
-                warnings.insert(f.to_string(), json!(w));
+            if let Some(w) = appraiser_shell::settings::hotkey_warning_msg(v) {
+                warnings.insert(f.to_string(), json!(crate::i18n::text(lang, &w).0));
             }
         }
+        let notes: Vec<String> = notes.iter().map(|n| crate::i18n::text(lang, n).0).collect();
+        // B8-1: the chooser's options per realm, the configured league kept and marked
+        let mut options = serde_json::Map::new();
+        for realm in ["intl", "tw"] {
+            let stored = h.leagues.get(realm).cloned().unwrap_or_default();
+            options.insert(
+                realm.to_string(),
+                crate::bridge::league_options(&stored, h.settings.leagues.get(realm)),
+            );
+        }
         json!({
+            "language": lang,
+            "league_options": options,
             "warnings": warnings,
             "path": h.dir.join("settings.json").display().to_string(),
             "values": serde_json::to_value(&h.settings).unwrap_or(Value::Null),
@@ -136,8 +180,12 @@ impl SettingsApi for HubApi {
                 v["restart"] = json!(restart);
                 Ok(v)
             }
-            Err(e) => Err(json!({ "errors": e })),
+            Err(e) => Err(self.0.errors_json(&e)),
         }
+    }
+    fn strings(&self) -> Value {
+        let lang = self.0.language();
+        json!({ "language": lang, "strings": crate::i18n::table(lang) })
     }
 }
 
@@ -177,6 +225,11 @@ pub fn local_page_files() -> Vec<ServedFile> {
             "keys.js".into(),
             JS,
             include_bytes!("../ui/keys.js").to_vec(),
+        ),
+        (
+            "strings.js".into(),
+            JS,
+            include_bytes!("../ui/strings.js").to_vec(),
         ),
         (
             "bridge.js".into(),

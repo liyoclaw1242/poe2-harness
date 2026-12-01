@@ -144,8 +144,10 @@ fn setup(name: &str, realm: &str, league: Option<&str>) -> Setup {
     let settings_dir = tmp(&format!("{name}-settings"));
     let cache = tmp(&format!("{name}-cache"));
     if let Some(l) = league {
+        // the owner's zh-TW default (deliberate update): these tests read English texts
         let mut s = Settings {
             realm: realm.into(),
+            ui_language: "en".into(),
             ..Settings::default()
         };
         s.leagues.insert(realm.into(), l.into());
@@ -217,13 +219,10 @@ fn b1_2_no_request_without_a_league() {
                 a.tick();
             }
             let v = bridge::get_view(&a);
-            assert!(
-                v["error"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("Choose a league first"),
-                "{name}: {v}"
-            );
+            // fresh settings start in the zh-TW default: compare in the view's own language
+            let want =
+                appraiser_app::i18n::key(v["language"].as_str().unwrap_or("en"), "err.need_league");
+            assert_eq!(v["error"].as_str().unwrap_or(""), want, "{name}: {v}");
             assert!(v["need_league"].is_object(), "{v}");
             assert!(v["prices"].as_array().unwrap().is_empty());
             assert!(v["rows"].as_array().is_some());

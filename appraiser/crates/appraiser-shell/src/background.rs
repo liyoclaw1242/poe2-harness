@@ -87,3 +87,62 @@ pub fn load_background(dir: &Path) -> Background {
     }
     Background::None
 }
+
+/// Standard base64 (with or without padding); `None` on any other character.
+pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => (c - b'A') as u32,
+            b'a'..=b'z' => (c - b'a' + 26) as u32,
+            b'0'..=b'9' => (c - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        })
+    };
+    let s = s.trim().trim_end_matches('=');
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        acc = (acc << 6) | val(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Why an uploaded background was refused (a key of the tray's tables).
+pub type RefusalKey = &'static str;
+
+/// Stores an uploaded background chosen in the settings window: at most 2 MB, a PNG, JPEG or
+/// WebP signature; written as `background.<ext>` through a temporary name and a rename, other
+/// `background.*` files removed. The caller never names a path.
+pub fn store_background(dir: &Path, bytes: &[u8]) -> Result<(), RefusalKey> {
+    if bytes.len() > MAX_BACKGROUND_BYTES {
+        return Err("err.background_too_large");
+    }
+    let (name, _) = FILES
+        .iter()
+        .find(|(_, mime)| signature_ok(mime, bytes))
+        .ok_or("err.background_format")?;
+    std::fs::create_dir_all(dir).map_err(|_| "err.background_not_saved")?;
+    let tmp = dir.join(".background.tmp");
+    std::fs::write(&tmp, bytes).map_err(|_| "err.background_not_saved")?;
+    for (other, _) in FILES {
+        if other != *name {
+            let _ = std::fs::remove_file(dir.join(other));
+        }
+    }
+    std::fs::rename(&tmp, dir.join(name)).map_err(|_| "err.background_not_saved")
+}
+
+/// Removes every `background.*` file this tool reads.
+pub fn remove_background(dir: &Path) {
+    for (name, _) in FILES {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+}

@@ -6,6 +6,10 @@ import { render, renderMenu, renderLog, renderSettings, menuKey, panelKey, formP
 import { mount, applyAppearance } from "../ui/mount.js";
 import { chordFromEvent, KEY_TABLE } from "../ui/keys.js";
 import { FakeDocument } from "./fake_dom.js";
+import { setStrings } from "../ui/strings.js";
+import { readFileSync } from "node:fs";
+// F1 (deliberate update): labels come from the Rust tables; these tests read the English one
+setStrings("en", JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8")));
 
 const HOSTILE = "<img src=x onerror=alert(1)>";
 

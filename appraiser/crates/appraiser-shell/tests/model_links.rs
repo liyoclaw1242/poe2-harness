@@ -60,7 +60,8 @@ fn pm3_pm4_toggles_and_bounds_send_nothing_and_are_sent_as_shown() {
     assert!(!m.rows.is_empty() && !m.pseudo.is_empty());
     let acc = m.rows.iter().find(|r| r.index == 2).unwrap();
     assert!(
-        acc.checked && acc.min == Some(31.0),
+        // B11 (deliberate update): 35 at 10% is 32
+        acc.checked && acc.min == Some(32.0),
         "Q6 default bounds: {acc:?}"
     );
     let link0 = m.trade_link.clone();
@@ -162,7 +163,11 @@ fn pm6_rate_states_and_pm7_error_texts() {
     assert_eq!(s.model().error, Some(texts[4].clone()));
     s.push_price(PriceBlock {
         kind: PriceKind::Listings,
-        lines: vec!["exalted: 3 listings".into()],
+        // F1 (deliberate update): price lines are messages
+        lines: vec![appraiser_core::msg::Msg::new("price.currency_plain")
+            .p("currency", "exalted")
+            .p("count", 3)
+            .p("lowest", 1)],
     });
     assert_eq!(s.model().prices.len(), 1);
 }

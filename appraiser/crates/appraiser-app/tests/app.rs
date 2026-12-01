@@ -311,9 +311,17 @@ fn pm1_view_model_matches_the_cli_for_every_fixture() {
                 .collect();
             let cli_ps: Vec<Value> = pseudo.as_array().unwrap().iter().map(|p| serde_json::json!({"id": p["id"], "min": p.get("min").and_then(Value::as_f64), "max": p.get("max").and_then(Value::as_f64)})).collect();
             assert_eq!(ps, cli_ps, "{realm} {name} pseudo");
+            // F1 (deliberate update): notes are messages; their English rendering is the CLI's
+            let en_notes: Vec<String> = m
+                .notes
+                .iter()
+                .map(|x| appraiser_app::i18n::render("en", x).unwrap())
+                .collect();
             for n in &notes {
                 assert!(
-                    m.notes.contains(n),
+                    en_notes.iter().any(|e| e
+                        .trim_end_matches('.')
+                        .eq_ignore_ascii_case(n.trim_end_matches('.'))),
                     "{realm} {name}: note {n} not in {:?}",
                     m.notes
                 );
@@ -357,7 +365,12 @@ fn pm2_request_ceilings_and_reopen_within_five_minutes() {
     assert!(
         m.prices
             .iter()
-            .any(|b| b.lines.iter().any(|l| l.contains("0.5"))),
+            // F1 (deliberate update): price lines are messages, rendered here in English
+            .any(
+                |b| b.lines.iter().any(|l| appraiser_app::i18n::render("en", l)
+                    .unwrap()
+                    .contains("0.5"))
+            ),
         "poe.ninja price shown: {:?}",
         m.prices
     );

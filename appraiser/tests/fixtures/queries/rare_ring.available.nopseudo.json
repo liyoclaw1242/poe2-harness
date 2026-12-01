@@ -1,12 +1,12 @@
 { "query": { "status": { "option": "available" },
   "stats": [{ "type": "and", "filters": [
-  { "id": "explicit.stat_803737631", "value": { "min": 31 } },
-  { "id": "explicit.stat_3032590688", "value": { "min": 4 } },
-  { "id": "explicit.stat_3299347043", "value": { "min": 46 } },
-  { "id": "explicit.stat_1050105434", "value": { "min": 25 } },
-  { "id": "explicit.stat_4080418644", "value": { "min": 9 } },
-  { "id": "explicit.stat_3372524247", "value": { "min": 27 } },
-  { "id": "explicit.stat_1671376347", "value": { "min": 16 } }
+  { "id": "explicit.stat_803737631", "value": { "min": 32 } },
+  { "id": "explicit.stat_3032590688", "value": { "min": 5 } },
+  { "id": "explicit.stat_3299347043", "value": { "min": 47 } },
+  { "id": "explicit.stat_1050105434", "value": { "min": 26 } },
+  { "id": "explicit.stat_4080418644", "value": { "min": 10 } },
+  { "id": "explicit.stat_3372524247", "value": { "min": 28 } },
+  { "id": "explicit.stat_1671376347", "value": { "min": 17 } }
 ] }],
   "filters": { "type_filters": { "filters": { "category": { "option": "accessory.ring" }, "rarity": { "option": "nonunique" } } } } },
   "sort": { "price": "asc" } }

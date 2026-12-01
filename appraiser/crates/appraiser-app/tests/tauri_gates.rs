@@ -113,9 +113,12 @@ fn hostile_item(name: &str) -> String {
     appraiser_app::SELF_TEST_ITEM.replace("Self Test Loop", name)
 }
 
-/// Every fixture view the JavaScript tests read.
+#[path = "f1/mod.rs"]
+mod f1_views;
+
+/// Every fixture view the JavaScript tests read (F1: plus every flow in both languages).
 fn export_views(dir: &Path) -> usize {
-    let mut n = 0;
+    let mut n = f1_views::export(dir);
     let mut write = |name: &str, v: Value| {
         std::fs::write(dir.join(format!("{name}.json")), v.to_string()).unwrap();
         n += 1;
@@ -148,9 +151,22 @@ fn ui2_node_tests_render_and_mount() {
     let tests = crate_dir().join("ui-tests");
     assert!(!ui_dir().join("tests").exists(), "no tests inside ui/");
     assert!(tests.is_dir(), "missing {}", tests.display());
+    // B9-1 (deliberate update): the files are listed here, sorted, and each is passed as its
+    // own argument; no pattern is handed to Node (Node 20 has no glob support in --test)
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&tests)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".test.js"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no ui-tests/*.test.js found");
+    let expected: usize = files
+        .iter()
+        .map(|f| read(f).matches("\ntest(").count())
+        .sum();
     let o = std::process::Command::new("node")
         .arg("--test")
-        .arg("ui-tests/*.test.js")
+        .args(&files)
         .env("APPRAISER_UI_VIEWS", &dir)
         .current_dir(crate_dir())
         .output()
@@ -162,7 +178,15 @@ fn ui2_node_tests_render_and_mount() {
         String::from_utf8_lossy(&o.stderr)
     );
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.contains("fail 0") && !out.contains("pass 0"), "{out}");
+    assert!(out.contains("fail 0"), "{out}");
+    let reported: usize = out
+        .lines()
+        .find_map(|l| {
+            let l = l.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+            l.strip_prefix("tests ").and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0);
+    assert_eq!(reported, expected, "every listed file's tests ran:\n{out}");
 }
 
 fn ui_files() -> Vec<PathBuf> {
@@ -364,6 +388,9 @@ fn ui6_exactly_the_commands_and_narrow_capabilities() {
         "get_log",
         "menu_action",
         "localhost",
+        // F1-3 and the owner's background upload (deliberate update)
+        "get_strings",
+        "set_background",
     ];
     assert_eq!(bridge::COMMANDS[..], names[..]);
     let src = rs_sources();

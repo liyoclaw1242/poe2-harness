@@ -1,8 +1,8 @@
 { "query": { "status": { "option": "securable" },
   "stats": [{ "type": "and", "filters": [
-    { "id": "explicit.stat_2866361420", "value": { "min": 10 } },
-    { "id": "explicit.stat_681332047", "value": { "min": 3 } },
-    { "id": "explicit.stat_4080418644", "value": { "min": 7 } }
+    { "id": "explicit.stat_2866361420", "value": { "min": 11 } },
+    { "id": "explicit.stat_681332047", "value": { "min": 4 } },
+    { "id": "explicit.stat_4080418644", "value": { "min": 8 } }
   ] }],
   "filters": { "type_filters": { "filters": { "category": { "option": "jewel" }, "rarity": { "option": "nonunique" } } } } },
   "sort": { "price": "asc" } }

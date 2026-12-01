@@ -1,6 +1,6 @@
 {
   "identifier": "panel",
-  "description": "The panel window: its own commands only (C4-3).",
+  "description": "The panel window: its own commands only (C4-3, F1-3).",
   "local": true,
   "windows": [
     "panel"
@@ -8,6 +8,7 @@
   "permissions": [
     "allow-get-view",
     "allow-act",
+    "allow-get-strings",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod catalog;
 pub mod dev;
 pub mod hub;
+pub mod i18n;
 pub mod icon;
 pub mod nav;
 pub mod winspec;
@@ -13,6 +14,7 @@ pub mod worker;
 use appraiser_core::exchange;
 use appraiser_core::item::parse;
 use appraiser_core::link::site_for;
+use appraiser_core::msg::Msg;
 use appraiser_core::ninja;
 use appraiser_core::price::summarize;
 use appraiser_core::query::{QueryOptions, Realm};
@@ -63,10 +65,13 @@ impl appraiser_shell::platform::Clock for ShellClock {
     }
 }
 
-/// B6-3: what the panel says when the copy key could not be sent.
-pub const INPUT_BLOCKED_TEXT: &str = "The copy key could not be sent. Security software or a game running as administrator can block it.";
-/// SH4: what the panel says when no item was under the cursor.
-pub const NO_ITEM_TEXT: &str = "No item was under the cursor.";
+/// The display units' table keys (listed so every key is visibly used).
+pub const UNIT_KEYS: [&str; 3] = ["unit.chaos", "unit.exalted", "unit.divine"];
+
+/// B6-3: the key of what the panel says when the copy key could not be sent.
+pub const INPUT_BLOCKED_KEY: &str = "msg.input_blocked";
+/// SH4: the key of what the panel says when no item was under the cursor.
+pub const NO_ITEM_KEY: &str = "msg.no_item";
 
 /// Default panel height used to place it before the first frame.
 pub const PANEL_HEIGHT: i32 = 560;
@@ -75,7 +80,12 @@ pub const PANEL_HEIGHT: i32 = 560;
 pub enum Startup {
     Running(Box<AppState>, std::fs::File),
     AlreadyRunning,
+    /// R1: `tray.lock` could not be created or opened.
+    LockUnavailable(String),
 }
+
+/// R1: the exit code when the instance lock cannot be taken.
+pub const LOCK_UNAVAILABLE_EXIT: i32 = 3;
 
 /// The instance lock in the settings folder (B7-1).
 pub const INSTANCE_LOCK: &str = "tray.lock";
@@ -84,14 +94,28 @@ pub const INSTANCE_LOCK: &str = "tray.lock";
 /// folder and holds it in the returned file; a second start gets `AlreadyRunning` before any
 /// platform is created, any hotkey registered, any window opened or any log written.
 pub fn startup(cfg: AppConfig, make_platform: impl FnOnce() -> Box<dyn Platform>) -> Startup {
-    let _ = std::fs::create_dir_all(&cfg.settings_dir);
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(cfg.settings_dir.join(INSTANCE_LOCK));
-    let Ok(lock) = lock else {
-        return Startup::AlreadyRunning;
+    let path = cfg.settings_dir.join(INSTANCE_LOCK);
+    let lock = std::fs::create_dir_all(&cfg.settings_dir).and_then(|_| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+    });
+    let lock = match lock {
+        Ok(l) => l,
+        Err(e) => {
+            // R1: the settings folder is what failed, so the note goes to the temporary folder
+            let line = format!(
+                "appraiser-tray: the instance lock {} could not be created or opened: {e}",
+                path.display()
+            );
+            let _ = std::fs::write(
+                std::env::temp_dir().join("startup-error.txt"),
+                format!("{line}\n"),
+            );
+            return Startup::LockUnavailable(line);
+        }
     };
     if lock.try_lock().is_err() {
         return Startup::AlreadyRunning;
@@ -129,14 +153,14 @@ pub struct AppState {
     log: Log,
     background: Option<String>,
     /// The last capture's message when no panel shows it (B6-3, SH4).
-    message: Option<String>,
+    message: Option<Msg>,
     first_launch: bool,
     /// A panel that could not be parsed yet (B2-2): its model and the item text.
     placeholder: Option<(PanelModel, String)>,
     platform: Box<dyn Platform>,
     capture: Capture,
     overlay: Overlay,
-    notes: Vec<String>,
+    notes: Vec<Msg>,
     catalogs: HashMap<&'static str, Catalog>,
     session: Option<PanelSession>,
     session_id: u64,
@@ -144,6 +168,10 @@ pub struct AppState {
     currency: Option<ninja::ExchangeOverview>,
     exchange_body: Option<String>,
     exchange_pair: Option<(String, String)>,
+    /// The last search's listings and total, for re-rendering in another unit.
+    last_listings: Option<(Vec<appraiser_core::price::Listing>, u64)>,
+    /// When the poe.ninja Currency overview in `currency` was obtained.
+    currency_at: Option<u64>,
     worker: Option<WorkerHandle>,
     pending: usize,
     last_foreground_check: u64,
@@ -197,7 +225,7 @@ impl AppState {
             first_launch: false,
             placeholder: None,
             settings: loaded.settings,
-            notes: loaded.warnings,
+            notes: loaded.messages,
             cfg,
             platform,
             capture: Capture::new(),
@@ -209,6 +237,8 @@ impl AppState {
             currency: None,
             exchange_body: None,
             exchange_pair: None,
+            last_listings: None,
+            currency_at: None,
             worker: None,
             pending: 0,
             last_foreground_check: 0,
@@ -249,8 +279,14 @@ impl AppState {
             Background::None => {}
             Background::Rejected(note) => {
                 self.log(LogCategory::Error, &note);
-                if !self.notes.contains(&note) {
-                    self.notes.push(note);
+                let file = note
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("background")
+                    .to_string();
+                let m = Msg::new("note.background_rejected").p("file", file);
+                if !self.notes.contains(&m) {
+                    self.notes.push(m);
                 }
             }
         }
@@ -438,6 +474,63 @@ impl AppState {
         self.log(cat, text);
     }
 
+    /// F1: the active interface language.
+    pub fn language(&self) -> &'static str {
+        i18n::resolve(&self.settings.ui_language, &self.settings.detected_language)
+    }
+
+    /// F1-2: the tray menu's labels, (id, label), from the same tables.
+    pub fn tray_labels(&self) -> Vec<(String, String)> {
+        let lang = self.language();
+        let mut v: Vec<(String, String)> = [
+            ("paste", "tray.paste"),
+            ("settings", "tray.settings"),
+            ("log", "tray.log"),
+            ("folder", "tray.folder"),
+            ("refresh", "tray.refresh"),
+            ("reload", "tray.reload"),
+            ("quit", "tray.quit"),
+        ]
+        .iter()
+        .map(|(id, k)| (id.to_string(), i18n::key(lang, k)))
+        .collect();
+        v.push((
+            "version".into(),
+            i18n::text(
+                lang,
+                &Msg::new("tray.version").p("version", env!("CARGO_PKG_VERSION")),
+            )
+            .0,
+        ));
+        v
+    }
+
+    /// The background chosen in the settings window: stored as `background.<ext>` and applied
+    /// at once, or removed. The page never names a path.
+    pub fn set_background(&mut self, bytes: Option<&[u8]>) -> Result<(), Msg> {
+        let dir = self.cfg.settings_dir.clone();
+        match bytes {
+            Some(b) => {
+                appraiser_shell::background::store_background(&dir, b).map_err(Msg::new)?;
+                self.log(LogCategory::Settings, "background stored");
+                if !self.settings.background {
+                    let _ = self.set_settings(&serde_json::json!({"background": true}));
+                }
+            }
+            None => {
+                appraiser_shell::background::remove_background(&dir);
+                self.log(LogCategory::Settings, "background removed");
+            }
+        }
+        self.load_background();
+        Ok(())
+    }
+
+    /// Field errors rendered for a page (F1).
+    pub fn field_errors_json(&self, e: &[appraiser_shell::patch::FieldError]) -> serde_json::Value {
+        self.hub.errors_json(e)
+    }
+
     /// Tray menu: Reload data (B3-3): the catalog is rebuilt and an open panel's item parsed
     /// again. No request.
     pub fn reload_data(&mut self) {
@@ -481,8 +574,8 @@ impl AppState {
     }
 
     /// The last capture's message (B6-3).
-    pub fn message(&self) -> Option<&str> {
-        self.message.as_deref()
+    pub fn message(&self) -> Option<&Msg> {
+        self.message.as_ref()
     }
 
     /// B1-3: a league chosen in the panel, from the stored list of the current realm; the item
@@ -578,7 +671,7 @@ impl AppState {
     }
 
     /// The divine-to-exalted rate and its 7-day change from the poe.ninja cache file only.
-    pub fn cached_divine_rate(&self) -> Option<String> {
+    pub fn cached_divine_rate(&self) -> Option<Msg> {
         let league = self.settings.leagues.get(&self.realm_at_start)?;
         let p = self
             .cfg
@@ -591,15 +684,28 @@ impl AppState {
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
         let ov = ninja::parse_exchange_overview(&v["response"].to_string()).ok()?;
         let q = ninja::currency_quote(&ov, "divine", None)?;
-        let ex = q.rate_exalted?.0;
-        let mut line = format!("1 divine = {} exalted", fmt(ex));
-        if let Some(c) = q.change_pct {
-            line.push_str(&format!(
-                " ({:+}% over 7 days)",
-                fmt(c.0).parse::<f64>().unwrap_or(c.0)
-            ));
-        }
-        Some(line)
+        // in the display unit (exalted when the unit is divine itself)
+        let unit = match self.display_currency() {
+            "divine" => "exalted",
+            u => u,
+        };
+        let per = ninja::round_unit(ninja::convert_to(1.0, "divine", &ov, unit)?, unit);
+        let unit_key = match unit {
+            "chaos" => "unit.chaos",
+            _ => "unit.exalted",
+        };
+        Some(match q.change_pct {
+            Some(c) => Msg::new("menu.divine_rate_change")
+                .p("rate", fmt(per))
+                .k("unit", unit_key)
+                .p(
+                    "change",
+                    format!("{:+}", fmt(c.0).parse::<f64>().unwrap_or(c.0)),
+                ),
+            None => Msg::new("menu.divine_rate")
+                .p("rate", fmt(per))
+                .k("unit", unit_key),
+        })
     }
 
     /// Log lines in the ring, filtered (LG3).
@@ -743,9 +849,9 @@ impl AppState {
                         &format!("data refresh for {realm} failed: {e}"),
                     );
                     if let Some(p) = self.placeholder.as_mut() {
-                        p.0.notes.push(format!("Download failed: {e}"));
+                        p.0.notes.push(Msg::new("msg.download_failed"));
                     } else {
-                        self.message = Some(format!("Download failed: {e}"));
+                        self.message = Some(Msg::new("msg.download_failed"));
                     }
                 }
             },
@@ -784,28 +890,6 @@ impl AppState {
                 total,
                 listings,
             } if session == current => {
-                let summary = summarize(&listings, (self.now() / 1000) as i64);
-                let mut lines = vec![format!(
-                    "{} listings fetched of {total} found ({})",
-                    listings.len(),
-                    summary.note
-                )];
-                for c in &summary.currencies {
-                    let tail = match (&c.median, &c.label) {
-                        (Some(m), _) => format!("median {}", fmt(m.0)),
-                        (None, Some(l)) => l.clone(),
-                        _ => String::new(),
-                    };
-                    lines.push(format!(
-                        "{}: {} listings, lowest {}, {tail}",
-                        c.currency,
-                        c.count,
-                        fmt(c.lowest.0)
-                    ));
-                }
-                if summary.unpriced > 0 {
-                    lines.push(format!("without price: {}", summary.unpriced));
-                }
                 self.log(
                     LogCategory::Price,
                     &format!(
@@ -813,28 +897,12 @@ impl AppState {
                         listings.len()
                     ),
                 );
-                let converted = self
-                    .currency
-                    .as_ref()
-                    .and_then(|ov| ninja::convert(&listings, ov));
+                self.last_listings = Some((listings, total));
                 if let Some(s) = self.session.as_mut() {
                     s.set_search_id(id);
                     s.set_error(None);
-                    s.push_price(PriceBlock {
-                        kind: PriceKind::Listings,
-                        lines,
-                    });
-                    if let Some(c) = converted {
-                        let mut l = format!("lowest {} exalted", fmt(c.lowest_exalted.0));
-                        if let Some(m) = c.median_exalted {
-                            l.push_str(&format!(", median {} exalted", fmt(m.0)));
-                        }
-                        s.push_price(PriceBlock {
-                            kind: PriceKind::Converted,
-                            lines: vec![l],
-                        });
-                    }
                 }
+                self.push_listing_blocks();
                 self.log_rate(RateState::Idle);
             }
             Event::ExchangeBody { session, body } if session == current => {
@@ -850,6 +918,11 @@ impl AppState {
             } => {
                 if exchange && kind == "Currency" {
                     self.currency = ninja::parse_exchange_overview(&body).ok();
+                    self.currency_at = Some(self.now());
+                    // the rate arrived after the listings: convert them now
+                    if self.last_listings.is_some() {
+                        self.push_listing_blocks();
+                    }
                 }
                 if session == current {
                     self.show_ninja(&kind, &body, exchange);
@@ -866,8 +939,9 @@ impl AppState {
                 ninja,
             } if session == current => {
                 if ninja {
+                    self.log(LogCategory::Net, &format!("poe.ninja: {error}"));
                     if let Some(s) = self.session.as_mut() {
-                        s.add_note(format!("poe.ninja: {error}"));
+                        s.add_note(Msg::new("note.ninja_failed"));
                     }
                     return;
                 }
@@ -920,31 +994,35 @@ impl AppState {
                         .find(|i| &i.name == name && (base.is_none() || i.base_type == *base))
                     {
                         Some(i) => {
-                            let mut s = format!("{} {primary}", fmt(i.price));
-                            if let Some(c) = i.count {
-                                s.push_str(&format!(" ({c} listings)"));
+                            let m = match i.count {
+                                Some(c) => Msg::new("price.ninja_item_count").p("count", c),
+                                None => Msg::new("price.ninja_item"),
                             }
+                            .p("price", fmt(i.price))
+                            .p("primary", &primary);
                             if i.low_confidence {
-                                s.push_str(", low confidence");
+                                Msg::new("price.ninja_item_low")
+                                    .p("price", fmt(i.price))
+                                    .p("primary", &primary)
+                            } else {
+                                m
                             }
-                            s
                         }
-                        None => "no poe.ninja price for this unique".to_string(),
+                        None => Msg::new("price.ninja_none"),
                     }
                 })
             }
             (NinjaRequest::Exchange { kind: k, name }, true) if k == kind => {
                 ninja::parse_exchange_overview(body).ok().map(|ov| {
                     match ninja::currency_quote(&ov, name, None) {
-                        Some(q) => {
-                            let mut s =
-                                format!("1 {name} = {} {}", fmt(q.rate_primary.0), q.primary);
-                            if let Some(e) = q.rate_exalted {
-                                s.push_str(&format!(" = {} exalted", fmt(e.0)));
-                            }
-                            s
+                        Some(q) => match q.rate_exalted {
+                            Some(e) => Msg::new("price.ninja_quote_exalted").p("exalted", fmt(e.0)),
+                            None => Msg::new("price.ninja_quote"),
                         }
-                        None => format!("no poe.ninja price for {name}"),
+                        .p("name", name)
+                        .p("rate", fmt(q.rate_primary.0))
+                        .p("primary", &q.primary),
+                        None => Msg::new("price.ninja_none_currency").p("name", name),
                     }
                 })
             }
@@ -955,6 +1033,162 @@ impl AppState {
                 kind: PriceKind::Ninja,
                 lines: vec![l],
             });
+        }
+    }
+
+    /// The display unit in force (owner's addition to 4.2).
+    pub fn display_currency(&self) -> &str {
+        match self.settings.display_currency.as_str() {
+            "chaos" => "chaos",
+            "divine" => "divine",
+            _ => "exalted",
+        }
+    }
+
+    /// The panel's unit toggle: through `apply_patch`, remembered, no request; the listing and
+    /// converted blocks are rebuilt in the new unit.
+    pub fn set_display_currency(&mut self, unit: &str) -> Result<(), String> {
+        if !ninja::DISPLAY_UNITS.contains(&unit) {
+            return Err(format!("unknown unit {unit}"));
+        }
+        self.set_settings(&serde_json::json!({ "display_currency": unit }))
+            .map_err(|e| {
+                e.iter()
+                    .map(|f| f.message.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })?;
+        if self.last_listings.is_some() {
+            self.push_listing_blocks();
+        }
+        Ok(())
+    }
+
+    /// The listing block (summary per currency, each listing with its converted value) and the
+    /// converted estimate, in the display unit, from the cached poe.ninja rates only; without a
+    /// rate the original currencies only and one note (never a guessed rate).
+    fn push_listing_blocks(&mut self) {
+        let Some((listings, total)) = self.last_listings.clone() else {
+            return;
+        };
+        let unit = self.display_currency().to_string();
+        let unit_key = format!("unit.{unit}");
+        let summary = summarize(&listings, (self.now() / 1000) as i64);
+        let ov = self.currency.clone();
+        let mut lines = vec![
+            Msg::new("price.fetched")
+                .p("fetched", listings.len())
+                .p("total", total),
+            Msg::new("price.per_currency"),
+        ];
+        for c in &summary.currencies {
+            lines.push(
+                match (&c.median, &c.label) {
+                    (Some(m), _) => Msg::new("price.currency_median").p("median", fmt(m.0)),
+                    (None, Some(_)) => Msg::new("price.currency_few"),
+                    _ => Msg::new("price.currency_plain"),
+                }
+                .p("currency", &c.currency)
+                .p("count", c.count)
+                .p("lowest", fmt(c.lowest.0)),
+            );
+        }
+        if summary.unpriced > 0 {
+            lines.push(Msg::new("price.unpriced").p("count", summary.unpriced));
+        }
+        for l in &listings {
+            let (Some(a), Some(c)) = (l.amount, l.currency.as_deref()) else {
+                continue;
+            };
+            let conv = ov.as_ref().and_then(|o| ninja::convert_to(a, c, o, &unit));
+            lines.push(
+                match conv {
+                    Some(v) => Msg::new("price.listing_converted")
+                        .p("value", fmt(ninja::round_unit(v, &unit)))
+                        .k("unit", &unit_key),
+                    None => Msg::new("price.listing"),
+                }
+                .p("amount", fmt(a))
+                .p("currency", c),
+            );
+        }
+        let mut conv_lines = Vec::new();
+        match ov.as_ref() {
+            Some(o) => {
+                if let Some(c) = ninja::convert(&listings, o) {
+                    let ex = ninja::units_per_primary(o, "exalted").unwrap_or(1.0);
+                    let to_unit = |v_ex: f64| {
+                        ninja::units_per_primary(o, &unit)
+                            .map(|u| ninja::round_unit(v_ex / ex * u, &unit))
+                    };
+                    if let Some(v) = to_unit(c.lowest_exalted.0) {
+                        // N2-1: the lowest names its own price
+                        conv_lines.push(
+                            Msg::new("price.converted")
+                                .p("value", fmt(v))
+                                .k("unit", &unit_key)
+                                .p("amount", fmt(c.lowest_amount.0))
+                                .p("currency", &c.lowest_currency),
+                        );
+                    }
+                    if let Some(v) = c.median_exalted.and_then(|m| to_unit(m.0)) {
+                        conv_lines.push(
+                            Msg::new("price.converted_median")
+                                .p("value", fmt(v))
+                                .k("unit", &unit_key),
+                        );
+                    }
+                    // N2-2: the lowest among common currencies when the cheapest is a stray
+                    if let Some(cl) = &c.common_lowest {
+                        if let Some(v) = to_unit(cl.exalted.0) {
+                            conv_lines.push(
+                                Msg::new("price.converted_common")
+                                    .p("value", fmt(v))
+                                    .k("unit", &unit_key)
+                                    .p("amount", fmt(cl.amount.0))
+                                    .p("currency", &cl.currency),
+                            );
+                        }
+                    }
+                }
+                // the rate source and its age, once
+                let (rate, per) = if unit == "divine" {
+                    (ninja::units_per_primary(o, "exalted"), "unit.exalted")
+                } else {
+                    (ninja::units_per_primary(o, &unit), unit_key.as_str())
+                };
+                if let Some(r) = rate {
+                    let minutes = self
+                        .currency_at
+                        .map(|t| self.now().saturating_sub(t) / 60_000)
+                        .unwrap_or(0);
+                    conv_lines.push(
+                        Msg::new("price.rate_source")
+                            .p(
+                                "rate",
+                                fmt(ninja::round_unit(
+                                    r,
+                                    if unit == "divine" { "exalted" } else { &unit },
+                                )),
+                            )
+                            .k("unit", per)
+                            .p("minutes", minutes),
+                    );
+                }
+            }
+            None => lines.push(Msg::new("price.no_conversion")),
+        }
+        if let Some(s) = self.session.as_mut() {
+            s.push_price(PriceBlock {
+                kind: PriceKind::Listings,
+                lines,
+            });
+            if !conv_lines.is_empty() {
+                s.push_price(PriceBlock {
+                    kind: PriceKind::Converted,
+                    lines: conv_lines,
+                });
+            }
         }
     }
 
@@ -977,19 +1211,19 @@ impl AppState {
             _ => None,
         };
         let s = exchange::summarize_exchange(&offers, reference);
-        let mut line = format!(
-            "{} offers, {} counted, {} outliers set aside",
-            s.offers, s.counted, s.outliers
-        );
+        let mut line = vec![Msg::new("price.exchange")
+            .p("offers", s.offers)
+            .p("counted", s.counted)
+            .p("outliers", s.outliers)];
         if let Some(m) = s.median_ratio {
-            line.push_str(&format!(", median {}", fmt(m.0)));
-        } else if let Some(l) = &s.label {
-            line.push_str(&format!(", {l}"));
+            line.push(Msg::new("price.exchange_median").p("median", fmt(m.0)));
+        } else if s.label.is_some() {
+            line.push(Msg::new("price.exchange_thin"));
         }
         if let Some(sess) = self.session.as_mut() {
             sess.push_price(PriceBlock {
                 kind: PriceKind::Exchange,
-                lines: vec![line],
+                lines: line,
             });
         }
     }
@@ -1022,6 +1256,7 @@ impl AppState {
         self.ninja_request = None;
         self.exchange_body = None;
         self.exchange_pair = None;
+        self.last_listings = None;
     }
 
     /// The price-check hotkey fired.
@@ -1051,13 +1286,13 @@ impl AppState {
         match &out {
             CaptureOutcome::InputBlocked(reason) => {
                 // B6-3: its own message, and one hotkey error line with the reason
-                self.message = Some(INPUT_BLOCKED_TEXT.to_string());
+                self.message = Some(Msg::new(INPUT_BLOCKED_KEY));
                 self.log(
                     LogCategory::Hotkey,
                     &format!("error: the copy key was not sent: {reason}"),
                 );
             }
-            CaptureOutcome::NoItem => self.message = Some(NO_ITEM_TEXT.to_string()),
+            CaptureOutcome::NoItem => self.message = Some(Msg::new(NO_ITEM_KEY)),
             _ => {}
         }
         match &out {
@@ -1091,7 +1326,7 @@ impl AppState {
                     }
                     Err(e) => {
                         self.log(LogCategory::Error, &e.text());
-                        self.notes.push(e.text());
+                        self.message = Some(bridge::error_msg(&e));
                     }
                 }
             }
@@ -1116,6 +1351,14 @@ impl AppState {
             .as_deref()
             .and_then(|c| appraiser_data::refresh::fetched_at(c, "tw", "stats"))
             .is_some();
+        // F1-1: `auto` follows the language of the item text, remembered for the next start
+        let item_lang = if zh { "zh-TW" } else { "en" };
+        if appraiser_core::lang::detect(text).is_some()
+            && self.settings.detected_language != item_lang
+        {
+            self.hub.set_detected(item_lang);
+            self.sync_settings();
+        }
         if zh && !has_tw {
             let model = PanelModel {
                 header: "Traditional Chinese item".into(),
@@ -1268,8 +1511,7 @@ impl AppState {
                     body,
                 });
             } else {
-                session
-                    .add_note("not in the realm's static list; run: appraiser data refresh".into());
+                session.add_note(Msg::new("note.not_in_static"));
             }
         }
         self.session = Some(session);
@@ -1378,11 +1620,11 @@ impl AppState {
     }
 
     /// Notes for the user (settings warnings, font note, …).
-    pub fn notes(&self) -> &[String] {
+    pub fn notes(&self) -> &[Msg] {
         &self.notes
     }
 
-    pub fn add_note(&mut self, n: String) {
+    pub fn add_note(&mut self, n: Msg) {
         self.notes.push(n);
     }
 
@@ -1537,4 +1779,86 @@ pub fn self_test() -> Result<String, String> {
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result
+}
+
+/// B10-5: an application state holding the layout fixture: a Traditional Chinese rare with
+/// every block present, in a temporary folder (feature `layout-check` only).
+#[cfg(feature = "layout-check")]
+pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
+    use appraiser_core::pack::{Meta, SCHEMA_VERSION};
+    let dir = std::env::temp_dir().join(format!("appraiser-layout-{}-{lang}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data = dir.join("data");
+    appraiser_data::write_pack_full(
+        &data,
+        &appraiser_data::testpack::stats(),
+        &appraiser_data::testpack::mods(),
+        &appraiser_data::testpack::bases(),
+        &[],
+        &Meta {
+            schema_version: SCHEMA_VERSION,
+            pob_commit: "layout".into(),
+            generated_at: "layout".into(),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let cache = dir.join("cache");
+    let entries: Vec<serde_json::Value> = appraiser_data::testpack::zh_stats()
+        .iter()
+        .chain(
+            appraiser_data::testpack::stats()
+                .iter()
+                .filter(|s| s.id.starts_with("pseudo.")),
+        )
+        .map(|s| serde_json::json!({"id": s.id, "text": s.text, "type": s.kind}))
+        .collect();
+    let body = serde_json::json!({"result": [{"id": "all", "entries": entries}]}).to_string();
+    appraiser_data::refresh::save(&cache, "tw", "stats", &body, 0).map_err(|e| e.to_string())?;
+    let settings_dir = dir.join("settings");
+    let mut s = Settings {
+        ui_language: lang.into(),
+        ..Settings::default()
+    };
+    s.leagues.insert("intl".into(), "Layout League".into());
+    settings::save(&settings_dir, &s).map_err(|e| e.to_string())?;
+    let no_network: TransportFactory = Arc::new(|| Err("the layout check makes no request".into()));
+    let mut app = AppState::new(
+        AppConfig {
+            settings_dir,
+            cache_dir: Some(cache),
+            data_dir: Some(data),
+            transport: no_network,
+            clock: Arc::new(appraiser_net::SystemClock),
+            trade_base: None,
+            ninja_base: None,
+        },
+        Box::new(dev::DevPlatform),
+    );
+    let text = "物品種類: 戒指\n稀有度: 稀有\n幽暗之環幽暗之環幽暗之環幽暗之環\n藍玉戒指\n--------\n物品等級: 79\n--------\n+24% 冰冷抗性 (implicit)\n--------\n+35 命中值\n+52 最大生命\n+31% 火焰抗性\n這是一行很長很長的無法對應文字用來測試換行行為與寬度限制是否正確\n";
+    app.open_text(text).map_err(|e| e.text())?;
+    if let Some(sess) = app.session.as_mut() {
+        let long = "a".repeat(60);
+        sess.add_note(Msg::new("note.not_in_static"));
+        sess.push_price(PriceBlock {
+            kind: PriceKind::Listings,
+            lines: vec![
+                Msg::new("price.fetched").p("fetched", 10).p("total", 1234),
+                Msg::new("price.per_currency"),
+                Msg::new("price.listing_converted")
+                    .p("amount", "1")
+                    .p("currency", &long)
+                    .p("value", "0.0115")
+                    .k("unit", "unit.exalted"),
+            ],
+        });
+        sess.push_price(PriceBlock {
+            kind: PriceKind::Converted,
+            lines: vec![Msg::new("price.converted_common")
+                .p("value", "0.2")
+                .k("unit", "unit.exalted")
+                .p("amount", "1")
+                .p("currency", "regal")],
+        });
+    }
+    Ok(app)
 }

@@ -3,7 +3,8 @@
 import { renderSettings, formPatch } from "./render.js";
 import { mount, applyAppearance } from "./mount.js";
 import { chordFromEvent } from "./keys.js";
-import { getSettings, setSettings, refreshLeagues, localhost } from "./bridge.js";
+import { setStrings, applyLabels, S } from "./strings.js";
+import { getSettings, setSettings, refreshLeagues, localhost, getStrings, setBackground, isWeb } from "./bridge.js";
 
 const root = document.getElementById("root");
 let current = null;
@@ -11,27 +12,36 @@ let edited = null;
 let message = "";
 let capturing = null;
 
+async function loadStrings() {
+  const s = await getStrings();
+  setStrings(s.language, s.strings);
+  applyLabels(document);
+}
+
 function draw() {
   if (!current) return;
-  applyAppearance(document.documentElement, {
-    theme: edited.theme,
-    accent: edited.accent,
-    font_size: edited.font_size,
-  });
-  mount(document, root, renderSettings(current, edited, message), onAction);
+  applyAppearance(document.documentElement, { theme: edited.theme, accent: edited.accent, font_size: edited.font_size });
+  mount(document, root, renderSettings(current, edited, message, { web: isWeb }), onAction);
+}
+
+function adopt(s) {
+  current = s;
+  edited = JSON.parse(JSON.stringify(s.values));
+  draw();
 }
 
 function load() {
-  getSettings().then((s) => {
-    current = s;
-    edited = JSON.parse(JSON.stringify(s.values));
-    draw();
-  }, fail);
+  getSettings().then(adopt, fail);
 }
 
 function fail(e) {
   if (e && e.errors) message = e.errors.map((f) => `${f.field}: ${f.message}`).join("; ");
   else message = String(e);
+  draw();
+}
+
+function say(key) {
+  message = S(key);
   draw();
 }
 
@@ -42,22 +52,30 @@ function onAction(a) {
     draw();
   } else if (a.action === "capture") {
     capturing = a.field;
-    message = "Press the keys for the hotkey (Esc cancels).";
-    draw();
+    say("settings.capture_hint");
   } else if (a.action === "save") {
-    const patch = formPatch(current.values, edited);
-    setSettings(patch).then((s) => {
-      current = s;
-      edited = JSON.parse(JSON.stringify(s.values));
-      message = s.restart && s.restart.length ? `Saved; after a restart: ${s.restart.join(", ")}` : "Saved.";
-      draw();
+    const before = current.language;
+    setSettings(formPatch(current.values, edited)).then(async (s) => {
+      if (s.language !== before) await loadStrings();
+      adopt(s);
+      say(s.restart && s.restart.length ? "settings.saved_restart" : "settings.saved");
     }, fail);
   } else if (a.action === "refresh_leagues") {
     refreshLeagues().then(() => setTimeout(load, 1500), fail);
   } else if (a.action === "localhost_start") {
-    localhost("start").then((r) => fail(r.running ? "The settings page is open in your browser." : "Not started."), fail);
+    localhost("start").then((r) => say(r.running ? "settings.page_open" : "settings.page_not_started"), fail);
   } else if (a.action === "localhost_stop") {
-    localhost("stop").then(() => fail("The settings page is stopped."), fail);
+    localhost("stop").then(() => say("settings.page_stopped"), fail);
+  } else if (a.action === "upload_background") {
+    setBackground({ action: "set", data_b64: a.data_b64 }).then((s) => {
+      adopt(s);
+      say("settings.background_set");
+    }, fail);
+  } else if (a.action === "remove_background") {
+    setBackground({ action: "remove" }).then((s) => {
+      adopt(s);
+      say("settings.background_removed");
+    }, fail);
   }
 }
 
@@ -74,8 +92,8 @@ document.addEventListener("keydown", (ev) => {
   if (!chord) return;
   edited[capturing] = chord;
   capturing = null;
-  message = `Recorded ${chord}; press Save to apply.`;
+  message = S("settings.recorded").replace("{chord}", chord);
   draw();
 });
 
-load();
+loadStrings().then(load, fail);

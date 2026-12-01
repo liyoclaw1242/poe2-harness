@@ -306,7 +306,8 @@ fn x3_price_prints_sections_in_order_and_no_account_names() {
         pos("Link: https://www.pathofexile.com/trade2/search/poe2/Test%20League/Qtest01"),
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}\n{s}");
-    assert!(s.contains("min 46"), "filter ranges shown");
+    // B11 (deliberate update): 52 at 10% is 47
+    assert!(s.contains("min 47"), "filter ranges shown");
     assert!(s.contains("per listing currency"));
     assert!(
         !s.contains("tester_") && !o.err.contains("tester_"),

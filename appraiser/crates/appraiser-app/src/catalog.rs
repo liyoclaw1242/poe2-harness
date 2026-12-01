@@ -1,6 +1,7 @@
 //! The data the app prices with: the PoB pack and the refreshed lists (as the CLI loads them).
 
 use appraiser_core::exchange::StaticEntry;
+use appraiser_core::msg::Msg;
 use appraiser_core::pack::Pack;
 use appraiser_core::query::Realm;
 use appraiser_data::{load_pack, refresh, DATAGEN_COMMAND};
@@ -14,7 +15,7 @@ pub struct Catalog {
     pub realm: Realm,
     pub realm_ids: Option<Arc<HashSet<String>>>,
     pub static_entries: Option<Vec<StaticEntry>>,
-    pub notes: Vec<String>,
+    pub notes: Vec<Msg>,
     /// (realm, kind, fetch time) of every list file this catalog read, for B3-2.
     pub fetched: Vec<(String, String, Option<u64>)>,
 }
@@ -56,10 +57,19 @@ pub fn load(
     let mut stats = |r: &str| -> Option<Vec<appraiser_core::pack::StatEntry>> {
         let c = cache?;
         let (loaded, warnings) = refresh::load_stats(c, r, now_ms);
-        notes.extend(warnings);
+        if !warnings.is_empty() {
+            notes.push(
+                Msg::new("note.list_unreadable")
+                    .p("command", format!("appraiser data refresh --realm {r}")),
+            );
+        }
         let l = loaded?;
-        if let Some(n) = refresh::age_note("stats", r, l.age_ms) {
-            notes.push(n);
+        if refresh::age_note("stats", r, l.age_ms).is_some() {
+            notes.push(
+                Msg::new("note.list_age")
+                    .p("days", l.age_ms / 86_400_000)
+                    .p("command", format!("appraiser data refresh --realm {r}")),
+            );
         }
         Some(l.value)
     };

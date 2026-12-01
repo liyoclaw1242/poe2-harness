@@ -3,6 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { render, renderSettings } from "../ui/render.js";
+import { setStrings } from "../ui/strings.js";
+import { readFileSync } from "node:fs";
+// F1 (deliberate update): labels come from the Rust tables; these tests read the English one
+setStrings("en", JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8")));
 
 function walk(node, out = []) {
   out.push(node);

@@ -1,6 +1,6 @@
 {
   "identifier": "settings",
-  "description": "The settings window: its own commands only (C4-3).",
+  "description": "The settings window: its own commands only (C4-3, F1-3).",
   "local": true,
   "windows": [
     "settings"
@@ -9,6 +9,8 @@
     "allow-get-settings",
     "allow-set-settings",
     "allow-refresh-leagues",
-    "allow-localhost"
+    "allow-localhost",
+    "allow-get-strings",
+    "allow-set-background"
   ]
 }

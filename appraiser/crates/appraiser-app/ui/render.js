@@ -1,12 +1,14 @@
 // Pure presentation: view-models (from Rust) to descriptions of elements. No bounds, prices or
-// selections are computed here (UI1); every string arrives as text, never as markup (UI3).
+// selections are computed here (UI1); every string arrives as text, never as markup (UI3); every
+// label is looked up in the active table (F1), never written here.
+import { S } from "./strings.js";
 
 const t = (text) => ({ text: String(text) });
 const el = (tag, cls, children = [], extra = {}) => ({ tag, cls, children, ...extra });
 
-function list(title, lines) {
+function list(titleKey, lines) {
   if (!lines || lines.length === 0) return [];
-  return [el("h2", "section", [t(title)]), el("ul", "lines", lines.map((l) => el("li", "", [t(l)])))];
+  return [el("h2", "section", [t(S(titleKey))]), el("ul", "lines", lines.map((l) => el("li", "", [t(l)])))];
 }
 
 function boundInput(row, which) {
@@ -16,24 +18,40 @@ function boundInput(row, which) {
     type: "number",
     value: value === null || value === undefined ? "" : value,
     step: row.step,
-    title: which,
+    title: S(which === "min" ? "label.min" : "label.max"),
     bound: { index: row.index, which, other: other === undefined ? null : other },
   });
 }
 
+/** B10-1, B10-2: a row is two lines by structure; the mod key only in a title. */
 function rowView(row) {
-  const children = [
+  const one = el("div", "line1", [
     el("input", "check", [], { type: "checkbox", checked: !!row.checked, action: { action: "toggle", index: row.index } }),
     el("span", "text", [t(row.text)]),
     boundInput(row, "min"),
     boundInput(row, "max"),
-  ];
-  if (row.tier) children.push(el("span", "tier", [t(row.tier)]));
-  return el("div", row.checked ? "row on" : "row", children);
+  ]);
+  const two = el("div", "line2", row.tier_label ? [el("span", "tier", [t(row.tier_label)], { title: row.tier_title || "" })] : []);
+  return el("div", row.checked ? "row on" : "row", [one, two]);
 }
 
-function button(label, action, extra = {}) {
-  return el("button", `btn ${action}`, [t(label)], { action: { action, ...extra } });
+function button(labelKey, action, extra = {}) {
+  return el("button", `btn ${action}`, [t(S(labelKey))], { action: { action, ...extra } });
+}
+
+/** Option labels, written out so every key is visibly used (F1-5). */
+const UNIT_LABELS = { chaos: "unit.chaos", exalted: "unit.exalted", divine: "unit.divine" };
+
+function unitToggle(view) {
+  const current = view.display_currency || "exalted";
+  return el(
+    "div",
+    "segmented",
+    Object.entries(UNIT_LABELS).map(([u, k]) =>
+      el("button", u === current ? "seg on" : "seg", [t(S(k))], { action: { action: "set_display_currency", currency: u } }),
+    ),
+    { title: S("label.display_currency") },
+  );
 }
 
 /** The panel. */
@@ -41,46 +59,48 @@ export function render(view) {
   const out = [];
   if (!view || !view.open) {
     if (view && view.message) out.push(el("p", "error", [t(view.message)]));
-    out.push(el("p", "idle", [t("No item. Press the hotkey over an item, or use Paste an item… in the tray menu.")]));
+    out.push(el("p", "idle", [t(S("panel.idle"))]));
     for (const n of (view && view.notes) || []) out.push(el("p", "note", [t(n)]));
     return el("div", "panel", out);
   }
   const top = [el("h1", "header", [t(view.header)], { drag: !!view.locked })];
-  if (!view.locked) top.push(button("Pin", "pin"));
-  if (view.focused) top.push(button("Back to game", "focus_game"));
+  if (!view.locked) top.push(button("btn.pin", "pin"));
+  if (view.focused) top.push(button("btn.back_to_game", "focus_game"));
   out.push(el("div", "top", top));
-  out.push(el("p", "meta", [t(view.realm + (view.language ? " · " + view.language : ""))]));
+  const realmKey = view.realm === "tw" ? "opt.realm.tw" : "opt.realm.intl";
+  out.push(el("p", "meta", [t(S(realmKey))]));
   if (view.error) out.push(el("p", "error", [t(view.error)]));
   if (view.message) out.push(el("p", "error", [t(view.message)]));
   // B1-3: the league step from the panel itself
   if (view.need_league) {
     const leagues = view.need_league.leagues || [];
     if (leagues.length === 0) {
-      out.push(el("div", "buttons", [button("Get the league list", "refresh_leagues")]));
+      out.push(el("div", "buttons", [button("btn.get_leagues", "refresh_leagues")]));
     } else {
-      out.push(el("h2", "section", [t("League")]));
+      out.push(el("h2", "section", [t(S("sec.league"))]));
       out.push(el("div", "buttons", leagues.map((l) => el("button", "btn league", [t(l)], { action: { action: "set_league", league: l } }))));
     }
   }
   // B2-2, B2-3: the Traditional Chinese lists
   if (view.need_zh_data) {
-    out.push(el("div", "buttons", [button("Download them now", "refresh_data", { realm: "tw" })]));
+    out.push(el("div", "buttons", [button("btn.download_zh", "refresh_data", { realm: "tw" })]));
   }
   if (view.rate) out.push(el("p", "rate", [t(view.rate)]));
-  out.push(...list("Totals", (view.pseudo || []).map((p) => p.text)));
+  out.push(...list("sec.totals", (view.pseudo || []).map((p) => p.text)));
   if (view.rows.length > 0) {
-    out.push(el("h2", "section", [t("Modifiers")]));
+    out.push(el("h2", "section", [t(S("sec.modifiers"))]));
     out.push(el("div", "rows", view.rows.map(rowView)));
   }
-  out.push(...list("Counted in totals", view.absorbed));
-  out.push(...list("Not matched (never filtered)", view.unmatched));
+  out.push(...list("sec.absorbed", view.absorbed));
+  out.push(...list("sec.unmatched", view.unmatched));
+  if ((view.prices || []).length > 0) out.push(unitToggle(view));
   for (const p of view.prices || []) {
     out.push(el("div", `price ${p.kind}`, [el("h2", "section", [t(p.title)]), ...p.lines.map((l) => el("p", "", [t(l)]))]));
   }
-  out.push(...list("Notes", view.notes));
-  const controls = [button("Search", "search")];
-  if (!view.need_league) controls.push(button("Trade", "trade"));
-  controls.push(button("Report", "report"), button("Close", "close"));
+  out.push(...list("sec.notes", view.notes));
+  const controls = [button("btn.search", "search")];
+  if (!view.need_league) controls.push(button("btn.trade", "trade"));
+  controls.push(button("btn.report", "report"), button("btn.close", "close"));
   out.push(el("div", "buttons", controls));
   return el("div", "panel", out);
 }
@@ -92,12 +112,12 @@ export function panelKey(key) {
   return null;
 }
 
-/** The floating menu's entries, in order (FM2). */
+/** The floating menu's entries, in order (FM2): label key and action. */
 export const MENU_ENTRIES = [
-  ["Paste an item…", "open_paste"],
-  ["Settings…", "open_settings"],
-  ["Log", "open_log"],
-  ["Refresh leagues", "refresh_leagues"],
+  ["menu.paste", "open_paste"],
+  ["menu.settings", "open_settings"],
+  ["menu.log", "open_log"],
+  ["menu.refresh", "refresh_leagues"],
 ];
 
 /** Up, Down, Enter and Esc in the menu (FM5). */
@@ -109,27 +129,36 @@ export function menuKey(index, count, key) {
   return { index };
 }
 
-/** The floating menu (FM2). */
+const LANGUAGE_LABELS = { "zh-TW": "opt.ui_language.zh-TW", en: "opt.ui_language.en", auto: "opt.ui_language.auto" };
+
+/** The floating menu (FM2, B8-4, F1-2). */
 export function renderMenu(menu, selected) {
-  const leagues = (menu && menu.leagues) || [];
+  const m = menu || {};
+  const opts = m.league_options || [{ value: "" }, ...(m.leagues || []).map((l) => ({ value: l }))];
   const chooser = el(
     "select",
     "league",
-    leagues.map((l) => el("option", "", [t(l)], { value: l })),
-    { value: (menu && menu.league) || "", field: "league" },
+    opts.map((o) => el("option", "", [t(optionLabel(o))], { value: o.value })),
+    { value: m.league || "", field: "league" },
+  );
+  const language = el(
+    "select",
+    "language",
+    Object.entries(LANGUAGE_LABELS).map(([v, k]) => el("option", "", [t(S(k))], { value: v })),
+    { value: m.ui_language || "zh-TW", field: "ui_language" },
   );
   return el("div", "menu", [
-    el("p", "menu-league", [t("League")]),
+    el("p", "menu-league", [t(S("menu.league"))]),
     chooser,
-    el("p", "rate", [t((menu && menu.rate_state) || "")]),
-    el("p", "divine", [t((menu && menu.rate) || "")]),
+    el("p", "rate", [t(m.rate_state || "")]),
+    el("p", "divine", [t(m.rate || "")]),
     el(
       "ul",
       "entries",
-      MENU_ENTRIES.map(([label, action], i) =>
-        el("li", i === selected ? "entry selected" : "entry", [button(label, action)]),
-      ),
+      MENU_ENTRIES.map(([label, action], i) => el("li", i === selected ? "entry selected" : "entry", [button(label, action)])),
     ),
+    el("p", "menu-language", [t(S("menu.language"))]),
+    language,
   ]);
 }
 
@@ -138,7 +167,7 @@ export function renderLog(lines) {
   return el("textarea", "log", [t((lines || []).join("\n"))], { readonly: true });
 }
 
-/** Fields of a settings patch that differ from the original (RB). */
+/** Fields of a settings patch that differ from the original (RB, B8-2). */
 export function formPatch(original, edited) {
   const patch = {};
   for (const [k, v] of Object.entries(edited)) {
@@ -147,85 +176,141 @@ export function formPatch(original, edited) {
   return patch;
 }
 
-const SELECTS = {
-  realm: ["intl", "tw"],
-  status: ["securable", "available", "onlineleague", "online", "any"],
-  exchange_status: ["any", "online", "onlineleague"],
-  copy_mode: ["plain", "advanced"],
-  panel_mode: ["overlay", "window"],
-  log_level: ["errors", "normal", "verbose"],
-};
-const NUMBERS = {
-  tolerance: [0, 100],
-  font_size: [10, 24],
-  panel_width: [320, 720],
-  background_brightness: [20, 100],
-  panel_opacity: [40, 100],
-};
-const BOOLS = ["pseudo", "background", "localhost"];
-const HOTKEYS = ["hotkey", "locked_hotkey", "focus_hotkey"];
-
-function fieldRow(label, name, control, restart) {
-  const kids = [el("label", "field-label", [t(label)]), control];
-  if (restart) kids.push(el("span", "restart", [t("takes effect after a restart")]));
-  return el("div", "field", kids);
+function optionLabel(o) {
+  if (o.value === "") return S("opt.league.none");
+  if (o.unstored) return S("set.league_unstored").replace("{league}", o.value);
+  return o.value;
 }
 
-function select(name, options, value) {
-  return el("select", "", options.map((o) => el("option", "", [t(o)], { value: o })), { value, field: name });
+/** B8-1: the empty choice, the stored list, and the configured league when not in it, marked. */
+export function leagueOptions(s, realm, current) {
+  const given = ((s && s.league_options) || {})[realm];
+  const stored = ((s && s.leagues_by_realm) || {})[realm] || [];
+  const opts = given || [{ value: "", unstored: false }, ...stored.map((l) => ({ value: l, unstored: false }))];
+  if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, unstored: true });
+  return opts.map((o) => ({ ...o, label: optionLabel(o), selected: o.value === (current || "") }));
 }
 
-/** The settings form (RB): values, the stored leagues, restart notes. */
-export function renderSettings(s, edited, status) {
+/**
+ * Every settings field: its label, help line, and kind; option labels written out so every key
+ * is visibly used (F1-5). The help line is the owner's "小下標" under each control.
+ */
+export const SETTINGS_FIELDS = [
+  { name: "ui_language", label: "set.ui_language", help: "help.ui_language", options: LANGUAGE_LABELS },
+  { name: "realm", label: "set.realm", help: "help.realm", options: { intl: "opt.realm.intl", tw: "opt.realm.tw" } },
+  { name: "league", label: "set.league", help: "help.league", kind: "league" },
+  {
+    name: "status",
+    label: "set.status",
+    help: "help.status",
+    options: {
+      securable: "opt.status.securable",
+      available: "opt.status.available",
+      onlineleague: "opt.status.onlineleague",
+      online: "opt.status.online",
+      any: "opt.status.any",
+    },
+  },
+  {
+    name: "exchange_status",
+    label: "set.exchange_status",
+    help: "help.exchange_status",
+    options: { any: "opt.status.any", online: "opt.status.online", onlineleague: "opt.status.onlineleague" },
+  },
+  { name: "display_currency", label: "set.display_currency", help: "help.display_currency", options: UNIT_LABELS },
+  { name: "tolerance", label: "set.tolerance", help: "help.tolerance", kind: "number", min: 0, max: 100 },
+  { name: "pseudo", label: "set.pseudo", help: "help.pseudo", kind: "bool" },
+  { name: "copy_mode", label: "set.copy_mode", help: "help.copy_mode", options: { plain: "opt.copy_mode.plain", advanced: "opt.copy_mode.advanced" } },
+  { name: "hotkey", label: "set.hotkey", help: "help.hotkey", kind: "hotkey" },
+  { name: "locked_hotkey", label: "set.locked_hotkey", help: "help.locked_hotkey", kind: "hotkey" },
+  { name: "focus_hotkey", label: "set.focus_hotkey", help: "help.focus_hotkey", kind: "hotkey" },
+  { name: "panel_mode", label: "set.panel_mode", help: "help.panel_mode", options: { overlay: "opt.panel_mode.overlay", window: "opt.panel_mode.window" } },
+  { name: "theme", label: "set.theme", help: "help.theme", options: { dark: "opt.theme.dark", light: "opt.theme.light", slate: "opt.theme.slate", sand: "opt.theme.sand" } },
+  { name: "accent", label: "set.accent", help: "help.accent", kind: "text" },
+  { name: "font_size", label: "set.font_size", help: "help.font_size", kind: "number", min: 10, max: 24 },
+  { name: "panel_width", label: "set.panel_width", help: "help.panel_width", kind: "number", min: 320, max: 720 },
+  { name: "panel_opacity", label: "set.panel_opacity", help: "help.panel_opacity", kind: "number", min: 40, max: 100 },
+  { name: "background", label: "set.background", help: "help.background", kind: "bool" },
+  { name: "background_brightness", label: "set.background_brightness", help: "help.background_brightness", kind: "number", min: 20, max: 100 },
+  { name: "background_file", label: "set.background_file", help: "help.background_file", webHelp: "help.background_file_web", kind: "file" },
+  { name: "localhost", label: "set.localhost", help: "help.localhost", kind: "bool" },
+  { name: "log_level", label: "set.log_level", help: "help.log_level", options: { errors: "opt.log_level.errors", normal: "opt.log_level.normal", verbose: "opt.log_level.verbose" } },
+];
+
+function control(f, s, v, web) {
+  const realm = v.realm || "intl";
+  if (f.kind === "league") {
+    const current = (v.leagues || {})[realm] || "";
+    const opts = leagueOptions(s, realm, current);
+    return el("select", "", opts.map((o) => el("option", "", [t(o.label)], { value: o.value })), { value: current, field: "league" });
+  }
+  if (f.options) {
+    return el("select", "", Object.entries(f.options).map(([val, k]) => el("option", "", [t(S(k))], { value: val })), {
+      value: v[f.name],
+      field: f.name,
+    });
+  }
+  if (f.kind === "number") return el("input", "num", [], { type: "number", value: v[f.name], step: 1, min: f.min, max: f.max, field: f.name });
+  if (f.kind === "bool") return el("input", "check", [], { type: "checkbox", checked: !!v[f.name], field: f.name });
+  if (f.kind === "text") return el("input", "text", [], { type: "text", value: v[f.name] || "", field: f.name });
+  if (f.kind === "hotkey") {
+    const kids = [t(v[f.name] || S("set.off")), button("btn.capture", "capture", { field: f.name })];
+    const w = ((s && s.warnings) || {})[f.name];
+    if (w) kids.push(el("span", "warning", [t(w)]));
+    return el("span", "chord", kids);
+  }
+  if (f.kind === "file") {
+    if (web) return el("span", "", []);
+    return el("span", "file", [
+      el("input", "file", [], { type: "file", accept: "image/png,image/jpeg,image/webp", upload: "background" }),
+      button("btn.remove_background", "remove_background"),
+    ]);
+  }
+  return el("span", "", []);
+}
+
+/** The settings form (RB): every field with its help line beneath, restart notes. */
+export function renderSettings(s, edited, status, opts = {}) {
   const v = edited || (s && s.values) || {};
   const restartFields = (s && s.restart_fields) || [];
-  const rows = [];
-  const restart = (n) => restartFields.includes(n);
-  for (const [name, options] of Object.entries(SELECTS)) {
-    rows.push(fieldRow(name.replace("_", " "), name, select(name, options, v[name]), restart(name)));
-  }
-  const realm = v.realm || "intl";
-  const stored = ((s && s.leagues_by_realm) || {})[realm] || [];
-  const league = ((v.leagues || {})[realm]) || "";
-  rows.push(fieldRow(`league (${realm})`, "league", select("league", ["", ...stored], league), false));
-  rows.push(fieldRow("theme", "theme", select("theme", (s && s.themes) || ["dark"], v.theme), false));
-  rows.push(fieldRow("accent", "accent", el("input", "text", [], { type: "text", value: v.accent || "", field: "accent" }), false));
-  for (const [name, [lo, hi]] of Object.entries(NUMBERS)) {
-    rows.push(
-      fieldRow(name.replace("_", " "), name, el("input", "num", [], { type: "number", value: v[name], step: 1, min: lo, max: hi, field: name }), false),
-    );
-  }
-  for (const name of BOOLS) {
-    rows.push(fieldRow(name, name, el("input", "check", [], { type: "checkbox", checked: !!v[name], field: name }), restart(name)));
-  }
-  const warnings = (s && s.warnings) || {};
-  for (const name of HOTKEYS) {
-    const kids = [t(v[name] || "(off)"), button("Press keys", "capture", { field: name })];
-    // B5-3: a word next to a chord on a key the game often binds
-    if (warnings[name]) kids.push(el("span", "warning", [t(warnings[name])]));
-    rows.push(fieldRow(name.replace("_", " "), name, el("span", "chord", kids), false));
-  }
-  const pending = (s && s.restart_pending) || [];
+  const rows = SETTINGS_FIELDS.map((f) => {
+    const kids = [el("label", "field-label", [t(S(f.label))]), control(f, s, v, opts.web)];
+    if (restartFields.includes(f.name)) kids.push(el("span", "restart", [t(S("set.restart"))]));
+    const help = opts.web && f.webHelp ? f.webHelp : f.help;
+    return el("div", "field", [el("div", "field-line", kids), el("p", "help", [t(S(help))], { help: f.name })]);
+  });
   // B1-4, B5-4: the first start names the hotkeys and the league step
-  const welcome = s && s.first_launch
-    ? [
-        el("p", "welcome", [
-          t(
-            `First start: the price-check hotkey is ${v.hotkey}, the locked panel ${v.locked_hotkey}, the focus toggle and menu ${v.focus_hotkey || "(off)"}. ` +
-              "Press Refresh leagues, choose a league below, press Save, then price check an item.",
-          ),
-        ]),
-      ]
-    : [];
+  const welcome =
+    s && s.first_launch
+      ? [
+          el("p", "welcome", [
+            t(
+              S("set.welcome")
+                .replace("{hotkey}", v.hotkey || "")
+                .replace("{locked}", v.locked_hotkey || "")
+                .replace("{focus}", v.focus_hotkey || S("set.off")),
+            ),
+          ]),
+        ]
+      : [];
+  const pending = (s && s.restart_pending) || [];
+  const pendingLabels = pending.map((p) => {
+    const f = SETTINGS_FIELDS.find((x) => x.name === p);
+    return f ? S(f.label) : p;
+  });
   return el("div", "settings", [
-    el("h1", "header", [t("Settings")]),
+    el("h1", "header", [t(S("set.title"))]),
     ...welcome,
     el("p", "path", [t((s && s.path) || "")]),
-    el("p", "", [t("Background: put background.png, .jpg or .webp (at most 2 MB) into this folder; open it from the tray menu.")]),
     ...rows,
-    el("div", "buttons", [button("Save", "save"), button("Refresh leagues", "refresh_leagues"), button("Open the settings page in the browser", "localhost_start"), button("Stop the settings page", "localhost_stop")]),
+    el("div", "buttons", [
+      button("btn.save", "save"),
+      button("btn.refresh_leagues", "refresh_leagues"),
+      button("btn.localhost_start", "localhost_start"),
+      button("btn.localhost_stop", "localhost_stop"),
+    ]),
     el("p", "status", [t(status || "")]),
-    ...list("Waiting for a restart", pending),
-    ...list("Notes", (s && s.notes) || []),
+    ...list("sec.restart_pending", pendingLabels),
+    ...list("sec.notes", (s && s.notes) || []),
   ]);
 }
