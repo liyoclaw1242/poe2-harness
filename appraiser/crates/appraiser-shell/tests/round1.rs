@@ -398,9 +398,15 @@ fn v1_the_search_options_block_states_the_current_check() {
     assert_eq!(so.rarity.as_deref(), Some("magic"));
     assert_eq!(so.category.as_deref(), Some("weapon.wand"));
     assert_eq!(so.price_currency, "any");
+    // (n) IL1, deliberate update: every equipment check now has an item-level row, off for a
+    // magic item
     assert_eq!(
-        so.ilvl, None,
-        "no item-level line for a magic item this round"
+        so.ilvl,
+        Some(IlvlView {
+            min: None,
+            item_level: Some(24),
+            toggle: true
+        })
     );
     let n = session("normal_base").model().search_options.clone();
     assert_eq!(n.base_type.as_deref(), Some("Iron Greaves"));

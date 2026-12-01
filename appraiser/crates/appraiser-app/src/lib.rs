@@ -71,6 +71,27 @@ pub const UNIT_KEYS: [&str; 3] = ["unit.chaos", "unit.exalted", "unit.divine"];
 /// UL3: (pack date, PoB commit, intl stat fetch time, TW stat fetch time).
 type DataInfo = (String, String, Option<u64>, Option<u64>);
 
+/// AG1: (count, unit key) of an age in seconds, in one coarse unit.
+fn age_parts(secs: i64) -> (i64, &'static str) {
+    match secs {
+        // a time in the future (clock skew) or under a minute: "just now", never "1 min ago"
+        s if s < 60 => (0, "age.just_now"),
+        s if s < 3600 => ((s / 60).max(1), "age.minutes"),
+        s if s < 86_400 => (s / 3600, "age.hours"),
+        s if s < 7 * 86_400 => (s / 86_400, "age.days"),
+        s => (s / (7 * 86_400), "age.weeks"),
+    }
+}
+
+/// AG1: the age of a listing from the time the site sent; `None` rather than a guess.
+fn listing_age(l: &appraiser_core::price::Listing, now_s: i64) -> Option<(i64, &'static str)> {
+    let t = l
+        .indexed
+        .as_deref()
+        .and_then(appraiser_core::price::parse_iso8601)?;
+    Some(age_parts(now_s - t))
+}
+
 /// JS1: the listing status a search body sends.
 fn status_of(body: &str) -> String {
     serde_json::from_str::<serde_json::Value>(body)
@@ -1337,6 +1358,31 @@ impl AppState {
                 .p("total", total),
             Msg::new("price.per_currency"),
         ];
+        // AG2: the oldest and the newest of the fetched listings
+        let now_s = (self.now() / 1000) as i64;
+        let ages: Vec<i64> = listings
+            .iter()
+            .filter_map(|l| {
+                l.indexed
+                    .as_deref()
+                    .and_then(appraiser_core::price::parse_iso8601)
+            })
+            .map(|t| now_s - t)
+            .collect();
+        if let (Some(old), Some(new)) = (ages.iter().max(), ages.iter().min()) {
+            let (on, ou) = age_parts(*old);
+            let (nn, nu) = age_parts(*new);
+            let msg = match (ou, nu) {
+                ("age.just_now", _) => Msg::new("price.ages_all_now"),
+                (_, "age.just_now") => Msg::new("price.ages_now").p("on", on).k("ou", ou),
+                _ => Msg::new("price.ages")
+                    .p("on", on)
+                    .k("ou", ou)
+                    .p("nn", nn)
+                    .k("nu", nu),
+            };
+            lines.insert(1, msg);
+        }
         for c in &summary.currencies {
             lines.push(
                 match (&c.median, &c.label) {
@@ -1357,16 +1403,28 @@ impl AppState {
                 continue;
             };
             let conv = ov.as_ref().and_then(|o| ninja::convert_to(a, c, o, &unit));
-            lines.push(
-                match conv {
-                    Some(v) => Msg::new("price.listing_converted")
-                        .p("value", fmt(ninja::round_unit(v, &unit)))
-                        .k("unit", &unit_key),
-                    None => Msg::new("price.listing"),
-                }
-                .p("amount", fmt(a))
-                .p("currency", c),
-            );
+            // AG1: how long ago it was listed, in one coarse unit; nothing without a time
+            let age = listing_age(l, now_s);
+            let now = matches!(age, Some((_, "age.just_now")));
+            let msg = match (conv, age) {
+                (Some(v), Some(_)) if now => Msg::new("price.listing_converted_now")
+                    .p("value", fmt(ninja::round_unit(v, &unit)))
+                    .k("unit", &unit_key),
+                (None, Some(_)) if now => Msg::new("price.listing_now"),
+                (Some(v), Some(_)) => Msg::new("price.listing_converted_aged")
+                    .p("value", fmt(ninja::round_unit(v, &unit)))
+                    .k("unit", &unit_key),
+                (Some(v), None) => Msg::new("price.listing_converted")
+                    .p("value", fmt(ninja::round_unit(v, &unit)))
+                    .k("unit", &unit_key),
+                (None, Some(_)) => Msg::new("price.listing_aged"),
+                (None, None) => Msg::new("price.listing"),
+            };
+            let msg = match age {
+                Some((n, k)) => msg.p("n", n).k("age_unit", k),
+                None => msg,
+            };
+            lines.push(msg.p("amount", fmt(a)).p("currency", c));
         }
         let mut conv_lines = Vec::new();
         match ov.as_ref() {
@@ -1696,6 +1754,8 @@ impl AppState {
             realm,
             realm_ids: catalog.realm_ids.clone(),
             price_currency,
+            // IL2: the base's cap from the pack
+            ilvl_cap: appraiser_core::tiers::ilvl_cap(&item, &catalog.pack),
             ..QueryOptions::default()
         };
         let group = item
@@ -2176,7 +2236,7 @@ pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
         },
         Box::new(dev::DevPlatform),
     );
-    let text = "物品種類: 戒指\n稀有度: 稀有\n幽暗之環幽暗之環幽暗之環幽暗之環\n藍玉戒指\n--------\n物品等級: 79\n--------\n+24% 冰冷抗性 (implicit)\n--------\n+35 命中值\n+52 最大生命\n+31% 火焰抗性\n這是一行很長很長的無法對應文字用來測試換行行為與寬度限制是否正確\n";
+    let text = "物品種類: 戒指\n稀有度: 稀有\n幽暗之環幽暗之環幽暗之環幽暗之環\n藍玉戒指\n--------\n品質: +20%\n護甲值: 120\n閃避值: 80\n能量護盾: 40\n--------\n插槽: S S\n--------\n物品等級: 79\n--------\n+24% 冰冷抗性 (implicit)\n--------\n+35 命中值\n+52 最大生命\n+31% 火焰抗性\n這是一行很長很長的無法對應文字用來測試換行行為與寬度限制是否正確\n";
     app.open_text(text).map_err(|e| e.text())?;
     if let Some(sess) = app.session.as_mut() {
         let long = "a".repeat(60);
@@ -2196,6 +2256,14 @@ pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
         )));
         sess.set_unreadable(3, 10);
         sess.set_newer_version(true);
+        // (n) C2: the item-filter block open, with its rows and the corrupted choice
+        for name in ["ilvl", "quality", "sockets", "ar", "ev", "es"] {
+            sess.apply(&PanelAction::SetFilter {
+                name: name.into(),
+                on: true,
+            });
+        }
+        sess.apply(&PanelAction::SetCorrupted(Some(false)));
         sess.push_price(PriceBlock {
             kind: PriceKind::Listings,
             lines: vec![

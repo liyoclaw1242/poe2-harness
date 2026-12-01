@@ -73,6 +73,32 @@ pub fn can_spawn(m: &ModEntry, base_tags: &[String]) -> bool {
         .is_some_and(|w| w.weight > 0)
 }
 
+/// IL2: the highest required level of any prefix or suffix that can spawn on the base (TI2's
+/// rule over the pack's item and jewel modifiers); above it an item level buys nothing.
+pub fn base_ilvl_cap(base: &crate::pack::BaseEntry, pack: &Pack) -> Option<u32> {
+    pack.mods()
+        .iter()
+        .filter(|m| matches!(m.source.as_str(), "ModItem" | "ModJewel"))
+        .filter(|m| matches!(m.affix_type.as_str(), "Prefix" | "Suffix"))
+        .filter(|m| can_spawn(m, &base.tags))
+        .map(|m| m.level.clamp(1, 100))
+        .max()
+}
+
+/// IL2: the cap for an item: its base's; with an unknown base the highest among the class's
+/// bases; with an unknown class none.
+pub fn ilvl_cap(item: &Item, pack: &Pack) -> Option<u32> {
+    if let Some(b) = item.base_type.as_deref().and_then(|b| pack.base(b)) {
+        return base_ilvl_cap(b, pack);
+    }
+    let class = item.item_class.as_deref()?;
+    pack.bases()
+        .iter()
+        .filter(|b| class_for_base(b) == Some(class))
+        .filter_map(|b| base_ilvl_cap(b, pack))
+        .max()
+}
+
 /// One candidate tier.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TierCandidate {

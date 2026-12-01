@@ -157,6 +157,31 @@ pub struct ExchangeView {
     pub status: String,
 }
 
+/// PF1, IL1, CQ2, CQ3: one item-filter row: the item's value, ticked or not, and the minimum.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FilterRow {
+    /// A property name of `PROPERTY_FILTERS`, or `ilvl`, `quality`, `sockets`.
+    pub name: String,
+    pub value: f64,
+    pub on: bool,
+    pub min: f64,
+}
+
+/// The round-3 item filters of an equipment check (absent on exchange, basic and by-name checks).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemFilters {
+    pub props: Vec<FilterRow>,
+    pub ilvl: Option<FilterRow>,
+    /// IL2: the base's cap, when known.
+    pub ilvl_cap: Option<u32>,
+    pub quality: Option<FilterRow>,
+    pub sockets: Option<FilterRow>,
+    /// CQ1: `None` any, `Some(true)` corrupted, `Some(false)` not corrupted.
+    pub corrupted: Option<bool>,
+    /// CQ4: the copied item is corrupted (the sockets hint).
+    pub item_corrupted: bool,
+}
+
 /// V1: the Search options block: everything the request sends besides the modifier rows and
 /// pseudo totals, read from the request body itself so nothing sent can be missing from it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -177,6 +202,8 @@ pub struct SearchOptionsView {
     pub unknown_class: Option<String>,
     /// UC2: the "search this base type" tick, offered for rare and magic checks.
     pub base: Option<bool>,
+    /// PF, IL, CQ: the item filters, for equipment checks only (V3).
+    pub filters: Option<ItemFilters>,
     /// `type_filters.category.option`.
     pub category: Option<String>,
     /// `query.type`.
@@ -272,6 +299,18 @@ pub enum PanelAction {
     SearchAs(String),
     /// UC2: the base type on or off for this check.
     SetBase(bool),
+    /// PF2, IL1, CQ2, CQ3: tick or untick an item filter (`name` checked by the bridge).
+    SetFilter {
+        name: String,
+        on: bool,
+    },
+    /// The minimum of an item filter.
+    SetFilterBound {
+        name: String,
+        min: f64,
+    },
+    /// CQ1: any, corrupted, not corrupted.
+    SetCorrupted(Option<bool>),
 }
 
 /// What the application should do after an action.
@@ -369,6 +408,9 @@ pub struct PanelSession {
     searched_status: Option<String>,
     /// LT2/JS1: the total of the last result.
     last_total: Option<u64>,
+    /// PF, IL, CQ: the item filters of this check (never remembered, V2); `None` where they do
+    /// not apply (exchange, basic and by-name checks, V3).
+    filters: Option<ItemFilters>,
 }
 
 impl PanelSession {
@@ -398,7 +440,9 @@ impl PanelSession {
             exchange: None,
             searched_status: None,
             last_total: None,
+            filters: None,
         };
+        s.filters = s.initial_filters();
         s.rebuild();
         Ok(s)
     }
@@ -409,6 +453,26 @@ impl PanelSession {
         let mut opts = self.opts.clone();
         if self.custom {
             opts.mods = ModSelection::Indices(self.selected.iter().copied().collect());
+        }
+        // PF2, IL1, CQ1–CQ3: only what is ticked reaches the request
+        if let Some(f) = self.filters.as_ref().filter(|_| self.exchange.is_none()) {
+            opts.props = f
+                .props
+                .iter()
+                .filter(|r| r.on)
+                .map(|r| r.name.clone())
+                .collect();
+            opts.prop_mins = f
+                .props
+                .iter()
+                .filter(|r| r.on)
+                .map(|r| (r.name.clone(), r.min))
+                .collect();
+            opts.normal_ilvl = false;
+            opts.ilvl_min = f.ilvl.as_ref().filter(|r| r.on).map(|r| r.min as u32);
+            opts.quality_min = f.quality.as_ref().filter(|r| r.on).map(|r| r.min as u32);
+            opts.sockets_min = f.sockets.as_ref().filter(|r| r.on).map(|r| r.min as u32);
+            opts.corrupted = f.corrupted;
         }
         if let Ok(b) = build_query(&self.item, &opts) {
             self.built = b;
@@ -562,6 +626,17 @@ impl PanelSession {
         // UC1, UC2: the unknown class, and the base tick for rare and magic checks (not where
         // a Traditional Chinese base cannot be sent on the international realm)
         m.search_options.unknown_class = self.built.unknown_class.clone();
+        m.search_options.filters = self.filters.clone().filter(|_| self.exchange.is_none());
+        if m.search_options.filters.is_some() {
+            // IL1: every equipment check has the item-level row (the filters block shows it)
+            m.search_options.ilvl = item.item_level.map(|l| IlvlView {
+                min: self.body["query"]["filters"]["type_filters"]["filters"]["ilvl"]["min"]
+                    .as_u64()
+                    .map(|x| x as u32),
+                item_level: Some(l),
+                toggle: true,
+            });
+        }
         let zh_on_intl = item.language == Some(appraiser_core::lang::Language::ZhTw)
             && self.opts.realm == Realm::Intl;
         m.search_options.base = (matches!(item.rarity.as_deref(), Some("Rare" | "Magic"))
@@ -671,19 +746,11 @@ impl PanelSession {
                 }
                 PanelEffect::Nothing
             }
-            PanelAction::SetIlvlFilter(on) => {
-                if self
-                    .model
-                    .search_options
-                    .ilvl
-                    .as_ref()
-                    .is_some_and(|i| i.toggle)
-                {
-                    self.opts.normal_ilvl = *on;
-                    self.rebuild();
-                }
-                PanelEffect::Nothing
-            }
+            // C1: round 1's tag is now an alias of the item-level filter row
+            PanelAction::SetIlvlFilter(on) => self.apply(&PanelAction::SetFilter {
+                name: "ilvl".into(),
+                on: *on,
+            }),
             PanelAction::SelectAll | PanelAction::ClearAll => {
                 // SA2: the same selection as the CLI's `--mods all` / `--mods none`
                 self.opts.mods = if *action == PanelAction::SelectAll {
@@ -699,6 +766,29 @@ impl PanelSession {
             PanelAction::Trade => PanelEffect::Open(self.model.trade_link.clone()),
             PanelAction::Report => PanelEffect::Report,
             PanelAction::Close => PanelEffect::Close,
+            PanelAction::SetFilter { name, on } => {
+                if let Some(r) = self.filter_row(name) {
+                    r.on = *on;
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
+            PanelAction::SetFilterBound { name, min } => {
+                if bound_ok(name, *min) {
+                    if let Some(r) = self.filter_row(name) {
+                        r.min = *min;
+                        self.rebuild();
+                    }
+                }
+                PanelEffect::Nothing
+            }
+            PanelAction::SetCorrupted(c) => {
+                if let Some(f) = self.filters.as_mut().filter(|_| self.exchange.is_none()) {
+                    f.corrupted = *c;
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
             PanelAction::SetBase(on) => {
                 if self.model.search_options.base.is_some() {
                     self.opts.include_base = *on;
@@ -715,6 +805,70 @@ impl PanelSession {
         PanelEffect::Search {
             league: self.league.clone(),
             body: self.body(),
+        }
+    }
+
+    /// PF1, IL1/IL2, CQ1–CQ3: the rows an equipment check offers, all off but the item level of a
+    /// Normal item (RR2), with their default minimums.
+    fn initial_filters(&self) -> Option<ItemFilters> {
+        let item = &self.item;
+        let rarity = item.rarity.as_deref().unwrap_or("");
+        let equipment = matches!(rarity, "Normal" | "Magic" | "Rare")
+            && self.built.body["query"]["filters"]["type_filters"]["filters"]["rarity"].is_object();
+        if !equipment {
+            return None;
+        }
+        let props = appraiser_core::query::PROPERTY_FILTERS
+            .iter()
+            .filter_map(|n| {
+                let v = appraiser_core::query::property_value(item, n)?;
+                let min = filter_bounds(v, self.opts.tolerance_pct)
+                    .min
+                    .map_or(v, |m| m.0);
+                Some(FilterRow {
+                    name: n.to_string(),
+                    value: v,
+                    on: false,
+                    min,
+                })
+            })
+            .collect();
+        let ilvl = item.item_level.map(|l| {
+            let min = self.opts.ilvl_cap.map_or(l, |c| l.min(c));
+            FilterRow {
+                name: "ilvl".into(),
+                value: f64::from(l),
+                on: rarity == "Normal",
+                min: f64::from(min),
+            }
+        });
+        let row = |name: &str, v: f64| FilterRow {
+            name: name.into(),
+            value: v,
+            on: false,
+            min: v,
+        };
+        Some(ItemFilters {
+            props,
+            ilvl,
+            ilvl_cap: self.opts.ilvl_cap,
+            quality: item.quality.map(|q| row("quality", q.0.round())),
+            sockets: item.sockets.map(|s| row("sockets", f64::from(s))),
+            corrupted: None,
+            item_corrupted: item.corrupted,
+        })
+    }
+
+    fn filter_row(&mut self, name: &str) -> Option<&mut FilterRow> {
+        if self.exchange.is_some() {
+            return None;
+        }
+        let f = self.filters.as_mut()?;
+        match name {
+            "ilvl" => f.ilvl.as_mut(),
+            "quality" => f.quality.as_mut(),
+            "sockets" => f.sockets.as_mut(),
+            n => f.props.iter_mut().find(|r| r.name == n),
         }
     }
 
@@ -876,6 +1030,7 @@ fn search_options(
         exchange: exchange.cloned(),
         unknown_class: None,
         base: None,
+        filters: None,
         rarity,
         category: s(&tf["category"]["option"]),
         base_type: s(&q["type"]),
@@ -888,6 +1043,21 @@ fn search_options(
         corrupted: s(&mf["corrupted"]["option"]).map(|c| c == "true"),
         properties,
         count_groups,
+    }
+}
+
+/// C1: the range of an item filter's minimum: item level 1..100, quality 0..100, sockets 0..10
+/// (whole numbers), a property any finite number from 0.
+pub fn bound_ok(name: &str, min: f64) -> bool {
+    let whole = min.fract() == 0.0;
+    match name {
+        "ilvl" => whole && (1.0..=100.0).contains(&min),
+        "quality" => whole && (0.0..=100.0).contains(&min),
+        "sockets" => whole && (0.0..=10.0).contains(&min),
+        n if appraiser_core::query::PROPERTY_FILTERS.contains(&n) => {
+            min.is_finite() && (0.0..=1e9).contains(&min)
+        }
+        _ => false,
     }
 }
 

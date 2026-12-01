@@ -182,7 +182,12 @@ pub fn shown(lang: &str) -> Vec<Shown> {
     let mut s = panel("uc_normal", "UC3", &a);
     s.texts = vec![
         r(&t, "search.base_type", &[("base", "Novel Base".into())]),
-        r(&t, "search.ilvl", &[("level", "33".into())]),
+        // (n) deliberate update: the item-level row of round 3 states it
+        r(
+            &t,
+            "il.own",
+            &[("min", "33".into()), ("level", "33".into())],
+        ),
         r(
             &t,
             "search.category_unknown",

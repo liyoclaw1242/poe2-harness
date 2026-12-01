@@ -134,6 +134,14 @@ pub struct QueryOptions {
     pub normal_ilvl: bool,
     /// PC1: one of [`PRICE_CURRENCIES`]; `any` sends nothing.
     pub price_currency: String,
+    /// CQ2: `type_filters.quality.min`.
+    pub quality_min: Option<u32>,
+    /// CQ3: `equipment_filters.total_augment_sockets.min` (all sockets, filled or not).
+    pub sockets_min: Option<u32>,
+    /// PF2: a minimum typed for a ticked property, replacing the tolerance rule's.
+    pub prop_mins: Vec<(String, f64)>,
+    /// IL2: the base's item-level cap; RR2's Normal minimum is the smaller of level and cap.
+    pub ilvl_cap: Option<u32>,
 }
 
 impl Default for QueryOptions {
@@ -154,6 +162,10 @@ impl Default for QueryOptions {
             rarity: "as-copied".to_string(),
             normal_ilvl: true,
             price_currency: "any".to_string(),
+            quality_min: None,
+            sockets_min: None,
+            prop_mins: Vec::new(),
+            ilvl_cap: None,
         }
     }
 }
@@ -707,7 +719,9 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         type_filters.insert("rarity".into(), json!({ "option": option }));
         if normal && opts.normal_ilvl {
             if let Some(l) = item.item_level {
-                type_filters.insert("ilvl".into(), json!({ "min": l }));
+                // IL2: above the base's cap an item level buys nothing
+                let min = opts.ilvl_cap.map_or(l, |c| l.min(c));
+                type_filters.insert("ilvl".into(), json!({ "min": min }));
             }
         }
     } else {
@@ -944,7 +958,11 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     for name in &opts.props {
         match property_value(item, name) {
             Some(v) => {
-                let b = filter_bounds(v, opts.tolerance_pct);
+                let mut b = filter_bounds(v, opts.tolerance_pct);
+                // PF2: a minimum typed in the panel replaces the tolerance rule's
+                if let Some((_, m)) = opts.prop_mins.iter().find(|(n, _)| n == name) {
+                    b.min = Some(Num(*m));
+                }
                 let mut f = Map::new();
                 if let Some(m) = b.min {
                     f.insert("min".into(), json!(m));
@@ -966,6 +984,13 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     }
     if let Some(l) = opts.ilvl_min {
         type_filters.insert("ilvl".into(), json!({ "min": l }));
+    }
+    // CQ2, CQ3: quality, and all sockets filled or not (the site's "total" socket filter)
+    if let Some(q) = opts.quality_min {
+        type_filters.insert("quality".into(), json!({ "min": q }));
+    }
+    if let Some(s) = opts.sockets_min {
+        equipment_filters.insert("total_augment_sockets".into(), json!({ "min": s }));
     }
     if let Some(c) = opts.corrupted {
         misc_filters.insert(

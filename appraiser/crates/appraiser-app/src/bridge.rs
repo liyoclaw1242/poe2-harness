@@ -10,7 +10,8 @@ use appraiser_core::query::{PRICE_CURRENCIES, RARITY_CHOICES, STATUS_OPTIONS};
 use appraiser_shell::focus::FocusState;
 use appraiser_shell::log::LogCategory;
 use appraiser_shell::model::{
-    ErrorState, PanelAction, PanelModel, PriceKind, RateState, SearchOptionsView,
+    ErrorState, FilterRow, ItemFilters, PanelAction, PanelModel, PriceKind, RateState,
+    SearchOptionsView,
 };
 use appraiser_shell::overlay::PanelMode;
 use serde::Deserialize;
@@ -105,6 +106,20 @@ pub enum UiAction {
     SetBase {
         on: bool,
     },
+    /// C1: tick an item filter; `name` from a closed set.
+    SetFilter {
+        name: String,
+        on: bool,
+    },
+    /// C1: the minimum of an item filter, range-checked per filter.
+    SetFilterBound {
+        name: String,
+        min: f64,
+    },
+    /// C1: `any`, `yes` or `no`.
+    SetCorrupted {
+        value: String,
+    },
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -188,6 +203,116 @@ pub fn error_msg(e: &ErrorState) -> Msg {
 /// Renders one message in a language (falling back to English).
 fn t(lang: &str, m: &Msg) -> String {
     i18n::text(lang, m).0
+}
+
+/// C1: whether the open check offers an item-filter row of this name.
+fn has_filter_row(m: &PanelModel, name: &str) -> bool {
+    let Some(f) = &m.search_options.filters else {
+        return false;
+    };
+    match name {
+        "ilvl" => f.ilvl.is_some(),
+        "quality" => f.quality.is_some(),
+        "sockets" => f.sockets.is_some(),
+        n => f.props.iter().any(|r| r.name == n),
+    }
+}
+
+/// PF1, IL1, CQ1–CQ3: the label of an item filter (the TW site's words in zh-TW, T5).
+fn filter_key(name: &str) -> &'static str {
+    match name {
+        "dps" => "filter.dps",
+        "pdps" => "filter.pdps",
+        "edps" => "filter.edps",
+        "aps" => "filter.aps",
+        "crit" => "filter.crit",
+        "ar" => "filter.ar",
+        "ev" => "filter.ev",
+        "es" => "filter.es",
+        "block" => "filter.block",
+        "spirit" => "filter.spirit",
+        "ilvl" => "filter.ilvl",
+        "quality" => "filter.quality",
+        _ => "filter.sockets",
+    }
+}
+
+/// The round-3 item filters as the page sees them: one collapsible block (C2).
+fn filters_json(f: &ItemFilters, lang: &str) -> Value {
+    let row = |r: &FilterRow, step: f64, lo: f64, hi: f64| {
+        json!({
+            "name": r.name,
+            "label": i18n::key(lang, filter_key(&r.name)),
+            "value": fmt(r.value),
+            "on": r.on,
+            "min": r.min,
+            "step": step,
+            "lo": lo,
+            "hi": hi,
+        })
+    };
+    let props: Vec<Value> = f
+        .props
+        .iter()
+        .map(|r| row(r, if r.value.fract() == 0.0 { 1.0 } else { 0.01 }, 0.0, 1e9))
+        .collect();
+    let ticked = f.props.iter().filter(|r| r.on).count()
+        + [&f.ilvl, &f.quality, &f.sockets]
+            .iter()
+            .filter(|r| r.as_ref().is_some_and(|r| r.on))
+            .count()
+        + usize::from(f.corrupted.is_some());
+    let summary = if ticked == 0 {
+        i18n::key(lang, "filters.summary_none")
+    } else {
+        t(lang, &Msg::new("filters.summary").p("count", ticked))
+    };
+    let ilvl = f.ilvl.as_ref().map(|r| {
+        let mut v = row(r, 1.0, 1.0, 100.0);
+        // IL3: what the minimum did
+        let level = r.value as u32;
+        let min = r.min as u32;
+        let text = match f.ilvl_cap {
+            Some(c) if c < level && min == c => Msg::new("il.capped")
+                .p("min", min)
+                .p("level", level)
+                .p("cap", c),
+            _ => Msg::new("il.own").p("min", min).p("level", level),
+        };
+        v["explain"] = json!(t(lang, &text));
+        v
+    });
+    let sockets = f.sockets.as_ref().map(|r| {
+        let mut v = row(r, 1.0, 0.0, 10.0);
+        if f.item_corrupted {
+            // CQ4: a hint only; the row stays off
+            v["hint"] = json!(i18n::key(lang, "cq.sockets_hint"));
+        }
+        v
+    });
+    let value = match f.corrupted {
+        None => "any",
+        Some(true) => "yes",
+        Some(false) => "no",
+    };
+    json!({
+        "summary": summary,
+        "open": ticked > 0,
+        "heading": i18n::key(lang, "pf.heading"),
+        "props": props,
+        "ilvl": ilvl,
+        "quality": f.quality.as_ref().map(|r| row(r, 1.0, 0.0, 100.0)),
+        "sockets": sockets,
+        "corrupted": {
+            "label": i18n::key(lang, "filter.corrupted"),
+            "value": value,
+            "options": [
+                { "value": "any", "label": i18n::key(lang, "opt.corrupted.any") },
+                { "value": "yes", "label": i18n::key(lang, "opt.corrupted.yes") },
+                { "value": "no", "label": i18n::key(lang, "opt.corrupted.no") },
+            ],
+        },
+    })
 }
 
 /// SC1: what was being read, as a label.
@@ -307,6 +432,9 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
         // UC1: no category is sent, and the panel says why
         lines.push(t(lang, &Msg::new("search.category_unknown").p("class", u)));
     }
+    if let Some(f) = &so.filters {
+        v["filters"] = filters_json(f, lang);
+    }
     if let Some(on) = so.base {
         // UC2: the base-type tick for rare and magic checks
         v["base"] = json!({ "text": i18n::key(lang, "search.base_toggle"), "on": on });
@@ -342,12 +470,15 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
         };
         lines.push(t(lang, &Msg::new("search.map_tier").p("range", range)));
     }
-    match so.corrupted {
+    // round 3: with the item-filter rows present, they state corruption and properties (named
+    // through filter_key); the plain lines would repeat them with raw API ids
+    let rows = so.filters.is_some();
+    match so.corrupted.filter(|_| !rows) {
         Some(true) => lines.push(i18n::key(lang, "search.corrupted_yes")),
         Some(false) => lines.push(i18n::key(lang, "search.corrupted_no")),
         None => {}
     }
-    for (name, min, max) in &so.properties {
+    for (name, min, max) in so.properties.iter().filter(|_| !rows) {
         let range = match (min, max) {
             (Some(a), Some(b)) => format!("{}–{}", fmt(*a), fmt(*b)),
             (Some(a), None) => format!("≥ {}", fmt(*a)),
@@ -630,6 +761,9 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("copy_link", &[]),
             ("search_as", &["status"]),
             ("set_base", &["on"]),
+            ("set_filter", &["name", "on"]),
+            ("set_filter_bound", &["name", "min"]),
+            ("set_corrupted", &["value"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -683,6 +817,23 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
         {
             return Err("no item-level choice for this item".into());
         }
+        // C1/T6: a closed set of names, each a row the item has, and range-checked minimums
+        UiAction::SetFilter { name, .. } | UiAction::SetFilterBound { name, .. }
+            if !app.panel().is_some_and(|m| has_filter_row(m, name)) =>
+        {
+            return Err(format!("no item filter {name} for this item"));
+        }
+        UiAction::SetFilterBound { name, min } if !appraiser_shell::model::bound_ok(name, *min) => {
+            return Err(format!("{name}: minimum out of range"));
+        }
+        UiAction::SetCorrupted { value }
+            if !["any", "yes", "no"].contains(&value.as_str())
+                || app
+                    .panel()
+                    .is_none_or(|m| m.search_options.filters.is_none()) =>
+        {
+            return Err("corrupted takes any, yes or no on an equipment check".into());
+        }
         _ => {}
     }
     Ok(a)
@@ -720,6 +871,17 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::CopyLink => app.copy_link()?,
         UiAction::SearchAs { status } => app.act(PanelAction::SearchAs(status)),
         UiAction::SetBase { on } => app.act(PanelAction::SetBase(on)),
+        UiAction::SetFilter { name, on } => app.act(PanelAction::SetFilter { name, on }),
+        UiAction::SetFilterBound { name, min } => {
+            app.act(PanelAction::SetFilterBound { name, min })
+        }
+        UiAction::SetCorrupted { value } => {
+            app.act(PanelAction::SetCorrupted(match value.as_str() {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => None,
+            }))
+        }
     }
     Ok(get_view(app))
 }

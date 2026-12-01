@@ -117,10 +117,12 @@ fn hostile_item(name: &str) -> String {
 mod f1_views;
 #[path = "r2/mod.rs"]
 mod r2_views;
+#[path = "r3/mod.rs"]
+mod r3_views;
 
 /// Every fixture view the JavaScript tests read (F1: plus every flow in both languages).
 fn export_views(dir: &Path) -> usize {
-    let mut n = f1_views::export(dir) + r2_views::export(dir);
+    let mut n = f1_views::export(dir) + r2_views::export(dir) + r3_views::export(dir);
     let mut write = |name: &str, v: Value| {
         std::fs::write(dir.join(format!("{name}.json")), v.to_string()).unwrap();
         n += 1;

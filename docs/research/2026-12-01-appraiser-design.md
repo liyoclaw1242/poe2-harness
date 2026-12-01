@@ -2585,3 +2585,142 @@ Today a rare or magic item of an unknown English class falls to a base-type-only
 4. `SiteChanged` puts key names (never values) into the Report body and the log.
 5. A league may be typed by hand only while no list is stored or the last fetch failed.
 6. No live request this round; the fixtures and their mutations stand in for a changed site.
+
+---
+
+## (n) Improvement loop, round 3 gates: item filters in the panel (registered 2026-12-02, before implementation; base 9154be0)
+
+Source as before: `docs/research/2026-12-01-appraiser-user-needs.md`.
+
+**Scope, and why.** Backlog rank 6: property, item-level, corrupted, quality and socket filters in the panel, with
+an item-level cap; plus one small piece of rank 7, the listing's age on each row (N10), because the value is
+already computed and only needs showing. Reasons:
+- Rank 6 has the evidence (N5: 7; N6: 26) and the least risk: the core and the CLI already build most of these
+  filters, and the trade site accepted the shapes in phase 2's live run. The work is exposing them under the
+  round-1 visibility rule.
+- Rank 7's hover detail is left for its own round. It changes what a fetched listing keeps (item fields, still no
+  account data) and adds a new kind of interface (a tooltip on a panel that does not take focus); paired with
+  rank 6 it would make two rounds of review in one. Ranks 12 and 14 follow.
+
+**Rules of the round.** No new dependency, plugin, Windows API or command (eleven). i18n in both tables; SH1
+help lines for anything that becomes a setting (none is planned: these are per-check controls). Both CI jobs
+green after the push.
+
+**Test discipline (rounds 1 and 2).**
+- T1. The red table: gate → test → the red line from the run on 9154be0 plus real stubs; behaviours that could
+  not be red are listed apart with the reason.
+- T2. "Shown" means found in the element tree rendered by `render.js` from the application state, in both
+  languages.
+- T3. The visibility walk covers every new request leaf of this round and reads the rendered tree.
+- T4. **Production paths.** A gate about what is sent is tested through the function the tray's worker and the
+  CLI actually call, and at least once per filter on the wire: the mock records the body and the test reads the
+  leaf there. A test that calls a helper production does not call does not satisfy a gate. The hand-off names,
+  for each new function, its production caller.
+- T5. Chinese terms the TW site has are taken from the cached TW data (`data/filters` labels for these
+  filters), and the test names the entry.
+- T6. No free text reaches a URL in this round: every new input is a number or a closed choice. A test asserts
+  the new `act` tags accept nothing else.
+
+### PF — property filters in the panel (N5: EE2#1064, EE2#363, EE2#310, EE2#368, EE2#773 and two more)
+
+- PF1. A "Properties" block lists a row for each property the copied item has, from the set the core already
+  computes: total, physical and elemental damage per second, attacks per second, critical hit chance (weapons);
+  armour, evasion, energy shield, block (armour pieces); spirit. Each row: a checkbox, the name, the item's value,
+  and a minimum field. Rows the item has no value for are not shown.
+- PF2. All are **off** by default: nothing is added to a search the user did not tick (W1, W7). Ticking one sends
+  the `equipment_filters` entry the CLI's `--props` sends, with the minimum given by the tolerance rule (B11) on
+  the item's value, editable like a modifier bound. The preview and link update at once; nothing is requested
+  until Search.
+- PF3. The block states once, in its heading line, that values are as copied and quality is not normalised.
+- PF4. The panel's request for a set of ticked properties equals the CLI's body for `--props` with the same
+  names on the same item (golden comparison through the production builders).
+
+### IL — item level, with a cap (N6: EE2#850, EE2#994, EE2#1009, EE2#736, EE2#706, SK#1045)
+
+- IL1. Every equipment check has an item-level row (it exists today only for Normal items): a checkbox and a
+  minimum. Default on for Normal items (RR2), off otherwise.
+- IL2. The default minimum is the smaller of the item's level and the base's **cap**: the highest required level
+  of any prefix or suffix that can spawn on that base (the TI2 spawn rule over the pack's item and jewel
+  modifiers). Above the cap an item level buys nothing, so searching for it only hides comparable items. With an
+  unknown base the cap is the highest among the class's bases; with an unknown class there is no cap.
+- IL3. The row says what it did: "item level ≥ 81 (the item is 84; no modifier on this base needs more than 81)".
+  The user can type any level from 1 to 100; the typed value is sent as typed.
+- IL4. Data-backed test: for every base in the pack, the cap equals the maximum level over the modifiers that
+  can spawn on it and lies between 1 and 100; the hand-off prints the distinct caps per item class. A fixture
+  test: an item above its base's cap gets the cap, one below gets its own level.
+- IL5. CLI: `--ilvl-min auto` uses the same rule and prints the same explanation; a number stays a number.
+
+### CQ — corrupted, quality, sockets (N6: EE2#252 with 9 comments, EE2#804, EE2#970, EE2#967, EE2#223)
+
+- CQ1. Corrupted: a three-way control, any (default) / corrupted / not corrupted, sending `misc_filters.corrupted`
+  as the CLI does. Shown for every equipment check; the default is "any" whatever the item is.
+- CQ2. Quality: a row when the item has quality, off by default; ticked, it sends `type_filters.quality.min` with
+  the item's quality, editable 0 to 100.
+- CQ3. Sockets: a row when the item has sockets, off by default; ticked, it sends
+  `equipment_filters.total_augment_sockets.min` with the item's socket count, editable 0 to 10. The site has two
+  socket filters; the item's copied `Sockets:` line counts all of its sockets, filled or not, which is the
+  site's "total" filter (TW label 總增幅插槽), not `rune_sockets` (可增幅插槽, the ones still open).
+- CQ4. On a corrupted item the sockets row carries a hint that sockets cannot be added to a corrupted item, so
+  the count matters. It is a hint; the row stays off until the user ticks it (EE2#1053 and EE2#1054 are the
+  complaints about filters added for the user).
+- CQ5. No fractured filter is sent in any case (the default users settled on, EE2#797, EE2#802, EE2#776); a test
+  pins that.
+- CQ6. CLI: `--quality-min N`, `--sockets-min N`, `--corrupted` unchanged.
+
+### AG — listing age (N10: EE2#286 with 12 comments, EE2#1050, EE2#742; W12 stale prices shown with confidence)
+
+- AG1. Each listing row shows how long ago it was listed, from the time the site sends, in one coarse unit
+  (minutes, hours, days, weeks). A listing without a readable time shows nothing rather than a guess.
+- AG2. The listings block's summary adds the age of the oldest and the newest of the fetched listings.
+- AG3. No request, no stored history, no account data: the row still holds price, currency and age only (S3's
+  test is extended to the rendered rows).
+
+### V — visibility, extended
+
+- V1. Every leaf this round can send (`equipment_filters.*`, `type_filters.ilvl`, `type_filters.quality`,
+  `misc_filters.corrupted`, `equipment_filters.total_augment_sockets`) has its row or control in the rendered tree
+  whenever it is in the request, and is absent from the request whenever its row is unticked or absent. The walk
+  runs over every fixture with each control alone and with all of them on.
+- V2. These controls are per check and never remembered; a new item starts from the defaults above. A test
+  checks two consecutive items.
+- V3. They are not shown, and nothing of them is sent, on exchange checks, basic checks (currency, gems) and
+  uniques searched by name; the walk includes those kinds to prove absence.
+- V4. "Query is too complex" (round 1) covers these filters too: its advice now names the Properties block among
+  the things to untick.
+
+### C — bridge and layout
+
+- C1. Commands unchanged (eleven). New `act` tags, all closed sets with numeric fields range-checked:
+  `set_filter{name, on}` and `set_filter_bound{name, min}` for `name` in the property names plus `ilvl`,
+  `quality`, `sockets`; `set_corrupted{any|yes|no}`. `set_ilvl_filter` of round 1 becomes an alias of
+  `set_filter{ilvl}` or is removed with its tests updated (deliberate).
+- C2. The panel stays within 420 px with every row present, in both languages (layout-check numbers in the
+  hand-off). The Properties and item filters sit in the Search options block, collapsed to one summary line when
+  nothing in them is ticked, so the panel does not grow for users who never use them.
+
+### LS — one live request (by the implementer, logged)
+
+- LS1. One `price --search-only` on a synthetic rare weapon with a damage-per-second filter, `--ilvl-min auto`,
+  `--quality-min` and `--sockets-min`, international realm: confirms the site accepts `quality` and
+  `total_augment_sockets` (the other shapes were accepted in phase 2), and its result total is noted beside the
+  item's socket count as a sanity check that the filter means what CQ3 assumes. No retry; a refusal is corrected offline from the
+  error text and goes back to the reviewer.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. Start with T1's table and T4's caller list; pick two filters and follow each from the click to the body on
+  the mock.
+- Z3. Defaults that must not have moved: every new filter off (item level on only for Normal items), listing
+  type Instant Buyout, no request before Search for rares.
+- Z4. The cap rule is read against a few bases by hand from the pack.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. Every property, quality and socket filter is off until ticked; corrupted defaults to "any".
+2. The item-level filter defaults to the capped level and is on only for Normal items.
+3. The cap is derived from the data pack (highest spawnable modifier level on the base), not from a hand-written
+   table.
+4. Quality is not normalised; the panel says so.
+5. Listing age is shown per row and as oldest/newest in the summary; hover detail waits for the next round.
+6. One live request, to confirm the two filter shapes not yet seen accepted.

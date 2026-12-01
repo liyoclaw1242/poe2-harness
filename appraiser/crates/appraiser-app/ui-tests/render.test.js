@@ -85,8 +85,9 @@ test("hostile item names stay text", () => {
     mount(doc, root, d, (a) => sent.push(a));
     assert.ok(doc.textNodes.some((t) => t.includes(v.hostile)), `${f}: text node`);
     for (const e of doc.elements) {
-      // (l) V1 adds the closed-set selects of the Search options block (deliberate update)
-      assert.ok(["div", "span", "label", "input", "button", "h1", "h2", "ul", "li", "a", "p", "select", "option"].includes(e.tagName), e.tagName);
+      // (l) V1 adds the closed-set selects of the Search options block; (n) C2 the collapsible
+      // item-filter block (deliberate updates)
+      assert.ok(["div", "span", "label", "input", "button", "h1", "h2", "ul", "li", "a", "p", "select", "option", "details", "summary"].includes(e.tagName), e.tagName);
     }
   }
 });
@@ -108,7 +109,8 @@ test("mount wires clicks to actions and builds nothing from markup", () => {
   box.dispatch("change");
   assert.equal(sent[1].action, "toggle");
   assert.equal(sent[1].index, v.rows[0].index);
-  const min = doc.elements.find((e) => e.tagName === "input" && e.attrs.type === "number");
+  // (n) deliberate update: the item-filter minimums are number fields too; take a row's bound
+  const min = doc.elements.find((e) => e.tagName === "input" && e.attrs.type === "number" && e.className === "bound min");
   if (min) {
     min.value = "7";
     min.dispatch("change");

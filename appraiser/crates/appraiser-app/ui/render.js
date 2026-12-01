@@ -67,6 +67,29 @@ function choice(c, action, key) {
   ]);
 }
 
+/** PF1, IL1, CQ2, CQ3: one item-filter row: tick, name, the item's value, and the minimum. */
+function filterRow(r) {
+  const kids = [
+    el("input", "check", [], { type: "checkbox", checked: !!r.on, action: { action: "set_filter", name: r.name, on: !r.on } }),
+    el("span", "text", [t(r.label)]),
+    el("span", "fvalue", [t(r.value)]),
+    el("input", "bound fmin", [], { type: "number", value: r.min, step: r.step, min: r.lo, max: r.hi, title: S("label.min"), filterBound: r.name }),
+  ];
+  const row = [el("div", "line1", kids)];
+  if (r.explain) row.push(el("p", "fexplain", [t(r.explain)]));
+  if (r.hint) row.push(el("p", "hint", [t(r.hint)]));
+  return el("div", "frow", row, { filter: r.name });
+}
+
+/** C2: the item filters, one collapsible block; its summary line is all that shows untouched. */
+function itemFilters(f) {
+  const rows = [el("p", "fheading", [t(f.heading)])];
+  for (const r of f.props || []) rows.push(filterRow(r));
+  for (const r of [f.ilvl, f.quality, f.sockets]) if (r) rows.push(filterRow(r));
+  if (f.corrupted) rows.push(choice(f.corrupted, "set_corrupted", "value"));
+  return el("details", "item-filters", [el("summary", "fsummary", [t(f.summary)]), ...rows], { open: !!f.open });
+}
+
 /** V1: the Search options block: every part of the request besides the modifier rows. */
 export function searchOptions(s) {
   if (!s) return [];
@@ -83,7 +106,8 @@ export function searchOptions(s) {
       ]),
     );
   }
-  if (s.ilvl) {
+  if (s.filters) kids.push(itemFilters(s.filters));
+  if (s.ilvl && !s.filters) {
     const line = [el("span", "text", [t(s.ilvl.text)])];
     if (s.ilvl.toggle) {
       line.unshift(el("input", "check", [], { type: "checkbox", checked: !!s.ilvl.on, action: { action: "set_ilvl_filter", on: !s.ilvl.on } }));

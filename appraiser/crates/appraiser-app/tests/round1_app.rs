@@ -85,8 +85,8 @@ fn c1_new_act_tags_are_closed_sets_and_the_command_list_stays_eleven() {
         json!({"action": "select_all", "index": 1}),
         json!({"action": "copy_link", "url": "https://example.com"}),
         json!({"action": "search_as", "status": "free text"}),
-        // a rare has no item-level switch in this round
-        json!({"action": "set_ilvl_filter", "on": false}),
+        // (n) deliberate update: every equipment check now has the item-level row (IL1), so the
+        // round-1 tag is accepted on a rare too; only a non-boolean is refused here
         json!({"action": "set_ilvl_filter", "on": "no"}),
     ];
     for v in bad {

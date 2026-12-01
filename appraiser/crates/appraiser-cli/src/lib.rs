@@ -140,9 +140,16 @@ struct QueryArgs {
     /// Property filters: dps, pdps, edps, aps, crit, ar, ev, es, block, spirit (comma list)
     #[arg(long)]
     props: Option<String>,
-    /// Minimum item level
-    #[arg(long, value_name = "N")]
-    ilvl_min: Option<u32>,
+    /// Minimum item level: a number, or `auto` (the item's level capped at its base's highest
+    /// modifier level, IL5)
+    #[arg(long, value_name = "N|auto")]
+    ilvl_min: Option<String>,
+    /// Minimum quality (0..100)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(0..=100))]
+    quality_min: Option<u32>,
+    /// Minimum total sockets, filled or not (0..10)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(0..=10))]
+    sockets_min: Option<u32>,
     /// Filter on corruption
     #[arg(long, value_enum)]
     corrupted: Option<YesNo>,
@@ -699,11 +706,26 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
         mechanisms,
         props,
         fixed_values: Vec::new(),
-        ilvl_min: q.ilvl_min,
+        // `auto` is resolved in `prepare`, where the item and the pack are known
+        ilvl_min: match q.ilvl_min.as_deref() {
+            None | Some("auto") => None,
+            Some(n) => Some(
+                n.parse::<u32>()
+                    .ok()
+                    .filter(|l| (1..=100).contains(l))
+                    .ok_or_else(|| {
+                        usage(io, &format!("invalid --ilvl-min '{n}'; use 1..100 or auto"))
+                    })?,
+            ),
+        },
         corrupted: q.corrupted.map(|c| matches!(c, YesNo::Yes)),
         rarity,
         normal_ilvl: true,
         price_currency,
+        quality_min: q.quality_min,
+        sockets_min: q.sockets_min,
+        prop_mins: Vec::new(),
+        ilvl_cap: None,
     })
 }
 
@@ -754,6 +776,24 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
     // B11-3: fixed-value tiers get no allowance
     opts.fixed_values =
         appraiser_core::tiers::fixed_value_indices(&infer_tiers(&item, &catalog.pack));
+    // IL2/IL5: the base's cap, for RR2's Normal minimum and for `--ilvl-min auto`
+    opts.ilvl_cap = appraiser_core::tiers::ilvl_cap(&item, &catalog.pack);
+    if qa.ilvl_min.as_deref() == Some("auto") {
+        if let Some(level) = item.item_level {
+            let min = opts.ilvl_cap.map_or(level, |c| level.min(c));
+            opts.ilvl_min = Some(min);
+            say!(
+                io.err,
+                "note: {}",
+                ilvl_explanation(min, level, opts.ilvl_cap)
+            );
+        } else {
+            say!(
+                io.err,
+                "note: --ilvl-min auto: the item has no item level, so no item-level filter is sent"
+            );
+        }
+    }
     let built = build_query(&item, &opts).map_err(|e| {
         say!(io.err, "error: {e}");
         exit::USAGE
@@ -783,7 +823,9 @@ fn clone_query_args(q: &QueryArgs) -> QueryArgs {
         realm: q.realm.clone(),
         no_pseudo: q.no_pseudo,
         props: q.props.clone(),
-        ilvl_min: q.ilvl_min,
+        ilvl_min: q.ilvl_min.clone(),
+        quality_min: q.quality_min,
+        sockets_min: q.sockets_min,
         corrupted: q.corrupted,
         rarity: q.rarity.clone(),
         price_currency: q.price_currency.clone(),
@@ -851,6 +893,16 @@ fn add_query_fields(v: &mut Value, p: &Prepared) {
     }
 }
 
+/// IL3: what the item-level minimum did.
+fn ilvl_explanation(min: u32, level: u32, cap: Option<u32>) -> String {
+    match cap {
+        Some(c) if c < level => format!(
+            "item level >= {min} (the item is {level}; no modifier on this base needs more than {c})"
+        ),
+        _ => format!("item level >= {min} (the item's own level)"),
+    }
+}
+
 /// V1/V2 in the CLI: everything the request sends besides the stat lines, read from the body.
 fn print_search_options(body: &Value, io: &mut Io) {
     let q = &body["query"];
@@ -893,6 +945,13 @@ fn print_search_options(body: &Value, io: &mut Io) {
     }
     if let Some(c) = s(&mf["corrupted"]["option"]) {
         say!(io.out, "  corrupted: {c}");
+    }
+    // CQ6: quality, and all sockets filled or not
+    if let Some(q) = n(&tf["quality"]["min"]) {
+        say!(io.out, "  quality: min {q}");
+    }
+    if let Some(k) = n(&f["equipment_filters"]["filters"]["total_augment_sockets"]["min"]) {
+        say!(io.out, "  sockets (total): min {k}");
     }
     match s(&f["trade_filters"]["filters"]["price"]["option"]) {
         Some(c) => say!(io.out, "  buyout currency: {c}"),

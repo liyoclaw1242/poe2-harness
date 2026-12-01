@@ -4,6 +4,9 @@
 
 const THEMES = ["dark", "light", "slate", "sand"];
 
+/** C2: which collapsible blocks the user opened, kept across re-renders. */
+const openDetails = new Map();
+
 function build(doc, d, onAction) {
   if (typeof d.text === "string") return doc.createTextNode(d.text);
   const e = doc.createElement(d.tag);
@@ -25,6 +28,23 @@ function build(doc, d, onAction) {
   if (d.action) {
     const event = d.tag === "input" ? "change" : "click";
     e.addEventListener(event, () => onAction({ ...d.action }));
+  }
+  if (d.tag === "details") {
+    // C2: open while something is ticked, or while the user keeps it open (page-side state)
+    const key = d.cls || "details";
+    const open = !!d.open || openDetails.get(key) === true;
+    e.open = open;
+    if (open) e.setAttribute("open", "open");
+    e.addEventListener("toggle", () => openDetails.set(key, !!e.open));
+  }
+  if (d.filterBound) {
+    // round 3: an item filter's minimum, a number only (C1 checks its range)
+    const name = d.filterBound;
+    e.addEventListener("change", () => {
+      const v = Number(String(e.value).trim());
+      if (String(e.value).trim() === "" || !Number.isFinite(v)) return;
+      onAction({ action: "set_filter_bound", name, min: v });
+    });
   }
   if (d.choose) {
     // a closed-set choice in the panel: the chosen option's value goes back as one act tag
