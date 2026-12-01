@@ -36,7 +36,7 @@ function rowView(row) {
 }
 
 function button(labelKey, action, extra = {}) {
-  return el("button", `btn ${action}`, [t(S(labelKey))], { action: { action, ...extra } });
+  return el("button", action === "search" ? "btn search primary" : `btn ${action}`, [t(S(labelKey))], { action: { action, ...extra } });
 }
 
 /** Option labels, written out so every key is visibly used (F1-5). */
@@ -147,7 +147,11 @@ export function searchOptions(s) {
   if (s.status) kids.push(choice(s.status, "set_status", "status"));
   if (s.rarity) kids.push(choice(s.rarity, "set_rarity", "rarity"));
   if (s.price_currency) kids.push(choice(s.price_currency, "set_price_currency", "currency"));
-  if (s.base) {
+  if (s.base && s.base.disabled) {
+    // C2: shown disabled, with its reason
+    kids.push(el("label", "opt disabled", [el("input", "check", [], { type: "checkbox", checked: false, disabled: true }), el("span", "text", [t(s.base.text)])]));
+    kids.push(el("p", "hint", [t(s.base.disabled)]));
+  } else if (s.base) {
     // UC2: search this base type (off by default)
     kids.push(
       el("label", "opt", [
@@ -155,6 +159,14 @@ export function searchOptions(s) {
         el("span", "text", [t(s.base.text)]),
       ]),
     );
+  }
+  if (s.zh_unique) {
+    // B12b U3–U5: the conclusion, and the candidates to change it
+    kids.push(el("p", "opt-line zh-unique", [t(s.zh_unique.text)]));
+    if ((s.zh_unique.choices || []).length > 0) {
+      // U4/U5: the candidates, and "none of these: search by its modifiers" last
+      kids.push(el("div", "buttons small", s.zh_unique.choices.map((c) => el("button", c.by_mods ? "btn choose by-mods" : "btn choose", [t(c.text)], { action: { action: "choose_unique", index: c.index } }))));
+    }
   }
   if (s.filters) kids.push(itemFilters(s.filters));
   if (s.ilvl && !s.filters) {
@@ -178,12 +190,20 @@ export function render(view) {
     return el("div", "panel", out);
   }
   const top = [el("h1", "header", [t(view.header)], { drag: !!view.locked })];
+  // B13 S2: Search is the primary control, beside the header, always in view
+  // B12a: no Search where the item search would name no item; the reason is shown instead
+  if (!view.need_league && !view.open_site && !view.search_disabled) top.push(button("btn.search", "search", {}));
   if (!view.locked) top.push(button("btn.pin", "pin"));
   if (view.focused) top.push(button("btn.back_to_game", "focus_game"));
   out.push(el("div", "top", top));
   const realmKey = view.realm === "tw" ? "opt.realm.tw" : "opt.realm.intl";
   out.push(el("p", "meta", [t(S(realmKey))]));
+  // B13 S1: an item that waits for Search says so first
+  if (view.press_search) out.push(el("p", "press-search", [t(view.press_search)]));
+  if (view.search_disabled) out.push(el("p", "hint search-disabled", [t(view.search_disabled)]));
   if (view.error) out.push(el("p", "error", [t(view.error)]));
+  // C2: open the league's search page on the trade site
+  if (view.open_site) out.push(el("div", "buttons", [button("btn.open_site", "trade")]));
   if (view.message) out.push(el("p", "error", [t(view.message)]));
   // B1-3: the league step from the panel itself
   if (view.need_league) {
@@ -219,6 +239,7 @@ export function render(view) {
     out.push(el("div", "buttons", [button("btn.update_lists", "refresh_data", { realm: view.patch_day.realm })]));
   }
   if ((view.prices || []).length > 0) out.push(unitToggle(view));
+  else if (view.press_search) out.push(el("p", "price-placeholder", [t(view.press_search)]));
   for (const p of view.prices || []) {
     if (p.kind === "listings" && (view.listing_rows || []).length > 0) {
       out.push(listingsBlock(p, view));
@@ -238,9 +259,9 @@ export function render(view) {
     out.push(el("div", "buttons", [button("lt.search_available", "search_as", { status: "available" })]));
   }
   out.push(...list("sec.notes", view.notes));
-  const controls = [button("btn.search", "search")];
+  const controls = [];
   // CL3: no league, no link: neither Trade nor Copy link
-  if (!view.need_league) controls.push(button("btn.trade", "trade"), button("cl.copy_link", "copy_link"));
+  if (!view.need_league && !view.open_site) controls.push(button("btn.trade", "trade"), button("cl.copy_link", "copy_link"));
   controls.push(button("btn.report", "report"), button("btn.close", "close"));
   out.push(el("div", "buttons", controls));
   return el("div", "panel", out);
@@ -360,6 +381,7 @@ export const SETTINGS_FIELDS = [
       any: "opt.status.any",
     },
   },
+  { name: "auto_search", label: "set.auto_search", help: "help.auto_search", kind: "bool" },
   {
     name: "price_currency",
     label: "set.price_currency",

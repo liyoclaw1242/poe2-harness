@@ -38,7 +38,7 @@ pub const DISPLAY_CURRENCIES: [&str; 3] = ["chaos", "exalted", "divine"];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 25] = [
+pub const FIELDS: [&str; 26] = [
     "realm",
     "leagues",
     "status",
@@ -64,6 +64,7 @@ pub const FIELDS: [&str; 25] = [
     "ui_language",
     "display_currency",
     "price_currency",
+    "auto_search",
 ];
 
 /// The English sentence of a field error (the localhost API and the log); the tray renders
@@ -258,6 +259,7 @@ pub fn apply_patch_typed(
                 "log_level" => s.log_level = one_of(v, &LOG_LEVELS)?,
                 "ui_language" => s.ui_language = one_of(v, &UI_LANGUAGES)?,
                 "display_currency" => s.display_currency = one_of(v, &DISPLAY_CURRENCIES)?,
+                "auto_search" => s.auto_search = boolean(v)?,
                 "price_currency" => {
                     s.price_currency = one_of(v, &appraiser_core::query::PRICE_CURRENCIES)?
                 }

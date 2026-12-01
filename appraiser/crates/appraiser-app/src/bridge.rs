@@ -126,6 +126,10 @@ pub enum UiAction {
     },
     /// XR1/C1.
     CollapseListing,
+    /// B12b U4: choose an offered (or alternative) unique, by index only.
+    ChooseUnique {
+        index: usize,
+    },
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -186,8 +190,6 @@ pub fn error_msg(e: &ErrorState) -> Msg {
                 Msg::new("err.not_an_item")
             } else if t.starts_with("English item text on the TW realm") {
                 Msg::new("err.english_on_tw")
-            } else if t.contains("needs the English name") {
-                Msg::new("err.needs_english_name")
             } else if t.contains("TW stat list is missing") {
                 Msg::new("err.need_zh_data").p("command", "appraiser data refresh --realm tw")
             } else {
@@ -201,6 +203,7 @@ pub fn error_msg(e: &ErrorState) -> Msg {
             Msg::new("err.site_changed").k("what", what_key(what))
         }
         ErrorState::UnknownLeague(l) => Msg::new("err.unknown_league").p("league", l),
+        ErrorState::NeedsEnglishName(_) => Msg::new("err.needs_english_name"),
         ErrorState::TooComplex { repeat: false, .. } => Msg::new("err.too_complex"),
         ErrorState::TooComplex { repeat: true, .. } => Msg::new("err.too_complex_repeat"),
     }
@@ -556,9 +559,60 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
     if let Some(f) = &so.filters {
         v["filters"] = filters_json(f, lang);
     }
+    // B12a A5: matched in the trade site's list (the name as copied; no id)
+    if so.zh_matched {
+        lines.push(i18n::key(lang, "search.zh_matched"));
+    }
+    // B12b U3–U5: the tool's conclusion, visible and reversible
+    if let Some(u) = &so.zh_unique {
+        let text = match (u.state.as_str(), &u.english) {
+            ("identified" | "chosen", Some((name, _))) => format!(
+                "{} {}",
+                t(
+                    lang,
+                    &Msg::new("search.zh_identified")
+                        .p("name", name)
+                        .p("agree", u.agree)
+                        .p("of", u.of),
+                ),
+                // U3: the evidence in the interface language
+                t(
+                    lang,
+                    &Msg::new("search.zh_evidence")
+                        .p("agree", u.agree)
+                        .p("own", u.own),
+                ),
+            ),
+            ("offered", _) => i18n::key(lang, "search.zh_choose"),
+            _ => i18n::key(lang, "search.zh_none"),
+        };
+        let mut choices: Vec<Value> = u
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(i, c)| json!({
+                "index": i,
+                "text": t(lang, &Msg::new("search.zh_candidate").p("name", &c.name).p("agree", c.agree).p("of", c.of)),
+            }))
+            .collect();
+        // U5: always offered, in every state
+        choices.push(json!({
+            "index": u.candidates.len(),
+            "text": i18n::key(lang, "search.zh_by_mods"),
+            "by_mods": true,
+        }));
+        v["zh_unique"] = json!({ "text": text, "state": u.state, "choices": choices });
+    }
     if let Some(on) = so.base {
         // UC2: the base-type tick for rare and magic checks
         v["base"] = json!({ "text": i18n::key(lang, "search.base_toggle"), "on": on });
+    } else if so.base_disabled {
+        // C2: disabled with its reason instead of failing after a click
+        v["base"] = json!({
+            "text": i18n::key(lang, "search.base_toggle"),
+            "on": false,
+            "disabled": i18n::key(lang, "search.base_disabled_zh"),
+        });
     }
     if let Some(n) = &so.name {
         lines.push(t(lang, &Msg::new("search.name").p("name", n)));
@@ -729,6 +783,13 @@ fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
             .as_deref()
             .map(|s| t(lang, &Msg::new("price.searched_as").k("status", status_key(s)))),
         "offer_available": m.offer_available,
+        // B12a: Search is not offered, and why
+        "search_disabled": m.search_disabled.then(|| i18n::key(lang, "search.needs_english_name")),
+        // B13 S1: the item waits for Search
+        "press_search": m.press_search.then(|| i18n::key(lang, "panel.press_search")),
+        // C2: "Open the trade site" for what still needs an English name
+        "open_site": matches!(&m.error, Some(ErrorState::NeedsEnglishName(_)))
+            && !m.trade_link.is_empty(),
         // XR1: which listings-block line is which listing; XR4: only the expanded detail
         "listing_rows": m.listing_rows.iter().map(|(line, index)| json!({
             "line": line,
@@ -895,6 +956,7 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("set_corrupted", &["value"]),
             ("expand_listing", &["index"]),
             ("collapse_listing", &[]),
+            ("choose_unique", &["index"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -957,6 +1019,23 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
         UiAction::SetFilterBound { name, min } if !appraiser_shell::model::bound_ok(name, *min) => {
             return Err(format!("{name}: minimum out of range"));
         }
+        // U4/U5: an index of a candidate on show, or the one past them ("none of these")
+        UiAction::ChooseUnique { index }
+            if !app.panel().is_some_and(|m| {
+                m.search_options
+                    .zh_unique
+                    .as_ref()
+                    .is_some_and(|u| *index <= u.candidates.len())
+            }) =>
+        {
+            return Err(format!("no unique candidate {index}"));
+        }
+        // B12a: no item search that names no item
+        UiAction::Search | UiAction::SearchAs { .. }
+            if app.panel().is_some_and(|m| m.search_disabled) =>
+        {
+            return Err("this item cannot be searched without its English name".into());
+        }
         // C1: an index of a listing row on show, nothing else
         UiAction::ExpandListing { index }
             if !app
@@ -1016,6 +1095,7 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         }
         UiAction::ExpandListing { index } => app.expand_listing(Some(index))?,
         UiAction::CollapseListing => app.expand_listing(None)?,
+        UiAction::ChooseUnique { index } => app.act(PanelAction::ChooseUnique(index)),
         UiAction::SetCorrupted { value } => {
             app.act(PanelAction::SetCorrupted(match value.as_str() {
                 "yes" => Some(true),

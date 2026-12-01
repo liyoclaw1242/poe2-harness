@@ -24,8 +24,9 @@ There is no GUI, no hotkey and no screen reading.
   detected from the `Rarity:` line. Traditional Chinese text is matched against the TW site's stat
   list, which `appraiser data refresh --realm tw` fetches first. Supported: intl with English
   text; tw with Traditional Chinese text (no poe.ninja on tw); Traditional Chinese text on intl for
-  rare and magic equipment only, through stat ids and category. Uniques, currency, gems and
-  `--base` need an English name there and are refused. English text on tw is refused.
+  rare and magic equipment, through stat ids and category; from phase 4.3 also currency and other
+  stackables (by their trade-site id) and uniques (identified from their modifiers), see below.
+  Gems and `--base` need an English name there and are refused. English text on tw is refused.
 - **poe.ninja** (intl only): currency rate in the primary currency and in exalted, the 7-day
   change and daily points, volume, and the stack total; unique prices with listing count and a
   low-confidence label; a converted estimate of trade listings in exalted and divine. Data is
@@ -222,6 +223,15 @@ hotkey. **What this round fixes:**
   once: press "Download them now" in the panel (three requests to the TW site), or run
   `.\target\release\appraiser.exe data refresh --realm tw`. Without them the panel says so and
   tries nothing.
+- **Traditional Chinese on the international realm (phase 4.3).** Opening a Traditional Chinese
+  currency or other stackable on intl **sends a bulk-exchange request at once** (one request, by
+  the item's trade-site id; the name is shown as copied), with poe.ninja by the same id. An item
+  search by name needs the English name from the international static list; when that list is not
+  cached, Search is not offered and the panel says why (the exchange still runs). A unique is
+  identified from its modifiers only when the match is strong (at least 80% of its matched
+  modifiers explained and 80% of the unique's own covered, from three or more agreeing, with a
+  clear runner-up); otherwise the panel offers candidates and searches nothing until one is
+  chosen. "None of these: search by its modifiers" is always offered.
 - **Refreshed lists are picked up** at the next capture or paste (a refresh from the command line
   while the tray runs included), and the tray menu has "Reload data".
 - **Tier 1 is the best tier**, as the game counts.
@@ -359,6 +369,14 @@ Exit codes: 0 success, 2 usage, 3 parse error, 4 network or rate-limit error, 5 
 challenge or block.
 
 ## Network behaviour
+
+- **Development: the network is switched off for anything cargo runs.** `appraiser/.cargo/config.toml`
+  sets `APPRAISER_NO_NETWORK=1` for every cargo-driven run (`cargo test`, `cargo run`, the CI
+  steps). Under it the real transport refuses any request whose host is not loopback, at once and
+  before a socket opens, with its own error ("the network is switched off"). The test suite needs
+  no network: its test sites are local mock servers. An **authorised live run** starts the built
+  binary directly (`./target/debug/appraiser …` or the release `.exe`), which this setting does
+  not reach; never use `cargo run` for one. The installed tray application is not affected.
 
 - Only `price` and `leagues` use the network. `parse`, `query`, `link` and `price --dry-run`
   never do.

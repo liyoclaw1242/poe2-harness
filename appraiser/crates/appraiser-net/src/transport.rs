@@ -37,6 +37,8 @@ pub enum TransportError {
     Timeout,
     Connect(String),
     Other(String),
+    /// `APPRAISER_NO_NETWORK=1`: a request off loopback was refused before any socket opened.
+    NetworkDisabled(String),
 }
 
 impl std::fmt::Display for TransportError {
@@ -45,6 +47,10 @@ impl std::fmt::Display for TransportError {
             TransportError::Timeout => write!(f, "the request timed out"),
             TransportError::Connect(m) => write!(f, "could not connect: {m}"),
             TransportError::Other(m) => write!(f, "network error: {m}"),
+            TransportError::NetworkDisabled(url) => write!(
+                f,
+                "the network is switched off ({NO_NETWORK_ENV}=1); refused a request to {url}"
+            ),
         }
     }
 }
@@ -64,6 +70,32 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default total timeout per request.
 pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The kill switch: when this variable is `1`, the real transport refuses every request whose
+/// host is not loopback. `appraiser/.cargo/config.toml` sets it for every cargo-driven run
+/// (tests, `cargo run`, CI); authorised live runs start the built binary directly.
+pub const NO_NETWORK_ENV: &str = "APPRAISER_NO_NETWORK";
+
+/// Whether the kill switch is on.
+pub fn network_disabled() -> bool {
+    std::env::var(NO_NETWORK_ENV).is_ok_and(|v| v == "1")
+}
+
+/// Whether a URL's host is loopback (`127.0.0.1`, `localhost`, `::1`); anything unparsable is not.
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    match u.host_str() {
+        Some(h) if h.eq_ignore_ascii_case("localhost") => true,
+        Some(h) => h
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback()),
+        None => false,
+    }
+}
 
 /// The real transport.
 pub struct ReqwestTransport {
@@ -88,6 +120,10 @@ impl ReqwestTransport {
 
 impl Transport for ReqwestTransport {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        // the kill switch is checked before anything touches the network
+        if network_disabled() && !is_loopback_url(&req.url) {
+            return Err(TransportError::NetworkDisabled(req.url.clone()));
+        }
         let mut rb = match req.method {
             Method::Get => self.client.get(&req.url),
             Method::Post => self.client.post(&req.url),

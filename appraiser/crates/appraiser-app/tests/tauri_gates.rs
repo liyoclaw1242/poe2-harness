@@ -61,9 +61,28 @@ fn data_dir() -> PathBuf {
 }
 
 fn real_transport() -> TransportFactory {
+    // loopback only: a test never reaches a real site, whatever base it was given
+    struct LoopbackOnly(ReqwestTransport);
+    impl Transport for LoopbackOnly {
+        fn send(
+            &self,
+            req: &appraiser_net::transport::HttpRequest,
+        ) -> Result<appraiser_net::transport::HttpResponse, appraiser_net::transport::TransportError>
+        {
+            if req.url.starts_with("http://127.0.0.1:") || req.url.starts_with("http://localhost:")
+            {
+                self.0.send(req)
+            } else {
+                Err(appraiser_net::transport::TransportError::Connect(format!(
+                    "a test refused a request off loopback: {}",
+                    req.url
+                )))
+            }
+        }
+    }
     Arc::new(|| {
         ReqwestTransport::new(Duration::from_secs(5), Duration::from_secs(10))
-            .map(|t| Box::new(t) as Box<dyn Transport>)
+            .map(|t| Box::new(LoopbackOnly(t)) as Box<dyn Transport>)
             .map_err(|e| e.to_string())
     })
 }
@@ -121,13 +140,16 @@ mod r2_views;
 mod r3_views;
 #[path = "r4/mod.rs"]
 mod r4_views;
+#[path = "r5/mod.rs"]
+mod r5_views;
 
 /// Every fixture view the JavaScript tests read (F1: plus every flow in both languages).
 fn export_views(dir: &Path) -> usize {
     let mut n = f1_views::export(dir)
         + r2_views::export(dir)
         + r3_views::export(dir)
-        + r4_views::export(dir);
+        + r4_views::export(dir)
+        + r5_views::export(dir);
     let mut write = |name: &str, v: Value| {
         std::fs::write(dir.join(format!("{name}.json")), v.to_string()).unwrap();
         n += 1;

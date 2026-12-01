@@ -125,14 +125,14 @@ fn g2_1_schema_one_pack_is_refused() {
         },
     )
     .unwrap();
-    // CF2 (deliberate update): schema 3
-    assert_eq!(SCHEMA_VERSION, 3);
+    // CF2, then phase 4.3 U1 (deliberate updates): schema 4, uniques carry their lines
+    assert_eq!(SCHEMA_VERSION, 4);
     let e = load_pack(&d).expect_err("schema 1 refused");
     assert!(matches!(
         e,
         LoadError::SchemaMismatch {
             found: 1,
-            expected: 3
+            expected: 4
         }
     ));
     assert!(e.to_string().contains(DATAGEN_COMMAND));
@@ -159,7 +159,7 @@ fn cf2_schema_two_pack_is_refused() {
         e,
         LoadError::SchemaMismatch {
             found: 2,
-            expected: 3
+            expected: 4
         }
     ));
     assert!(e.to_string().contains(DATAGEN_COMMAND));

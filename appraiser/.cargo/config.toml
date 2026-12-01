@@ -1,0 +1,5 @@
+# Every cargo-driven run (tests, `cargo run`, the CI steps) has the network switched off: the real
+# transport refuses any request off loopback before a socket opens. Authorised live runs start the
+# built binary directly (./target/debug/appraiser), which this file does not reach.
+[env]
+APPRAISER_NO_NETWORK = { value = "1", force = true }

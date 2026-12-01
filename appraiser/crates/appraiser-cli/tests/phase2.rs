@@ -44,6 +44,8 @@ fn u(name: &str, base: &str, source: Option<&str>) -> UniqueEntry {
         base_type: base.into(),
         league: None,
         source: source.map(str::to_string),
+        lines: Vec::new(),
+        implicits: 0,
     }
 }
 
@@ -458,8 +460,14 @@ fn rl3_refusals_exit_2() {
         ],
         &cache,
     );
-    assert_eq!(o.code, 2, "{}", o.err);
-    assert!(o.err.contains("English name"), "{}", o.err);
+    // phase 4.3 B12b (deliberate update): a zh unique on intl is no longer refused; this pack's
+    // uniques have no lines, so it is searched by its modifiers, and the note says so
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(
+        o.err.contains("not recognised; searching by its modifiers"),
+        "{}",
+        o.err
+    );
     let o = run_net(
         &[
             "query",

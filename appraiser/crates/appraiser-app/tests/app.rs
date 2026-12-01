@@ -44,6 +44,8 @@ fn data_dir() -> PathBuf {
             base_type: "Sapphire Ring".into(),
             league: None,
             source: None,
+            lines: Vec::new(),
+            implicits: 0,
         }];
         appraiser_data::write_pack_full(
             &d,
@@ -112,9 +114,28 @@ fn refreshed(cache: &Path, realm: &str) {
 }
 
 fn real_transport() -> TransportFactory {
+    // loopback only: a test never reaches a real site, whatever base it was given
+    struct LoopbackOnly(ReqwestTransport);
+    impl Transport for LoopbackOnly {
+        fn send(
+            &self,
+            req: &appraiser_net::transport::HttpRequest,
+        ) -> Result<appraiser_net::transport::HttpResponse, appraiser_net::transport::TransportError>
+        {
+            if req.url.starts_with("http://127.0.0.1:") || req.url.starts_with("http://localhost:")
+            {
+                self.0.send(req)
+            } else {
+                Err(appraiser_net::transport::TransportError::Connect(format!(
+                    "a test refused a request off loopback: {}",
+                    req.url
+                )))
+            }
+        }
+    }
     Arc::new(|| {
         ReqwestTransport::new(Duration::from_secs(5), Duration::from_secs(10))
-            .map(|t| Box::new(t) as Box<dyn Transport>)
+            .map(|t| Box::new(LoopbackOnly(t)) as Box<dyn Transport>)
             .map_err(|e| e.to_string())
     })
 }
@@ -575,10 +596,12 @@ fn pm7_error_states() {
         Some("http://127.0.0.1:9".into()),
         None,
     );
-    assert!(matches!(
-        b.open_text(&zh_text("unique_amulet")),
-        Err(ErrorState::Unsupported(_))
-    ));
+    // phase 4.3 B12b (deliberate update): a zh unique on intl is no longer refused; it is
+    // identified from its modifiers or searched by them, and the panel says which
+    assert!(b.open_text(&zh_text("unique_amulet")).is_ok());
+    assert!(b
+        .panel()
+        .is_some_and(|m| m.search_options.zh_unique.is_some()));
     // challenge: browser link, no retry
     let ch = MockServer::start(|_, _| {
         MockResponse::html(403, "<html>c</html>").with_header("cf-mitigated", "challenge")

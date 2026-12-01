@@ -1088,7 +1088,10 @@ resolved to ids when the pack loads) to pseudo ids with a weight:
 
 ### LS — the single live run (by the implementer, after green, logged; not part of the test suite)
 
-One run, no retries, at most 14 requests, with `APPRAISER_HTTP_LOG=2`, in this order. A failure is recorded and
+One run, no retries, at most 14 requests, with `APPRAISER_HTTP_LOG=2`, in this order. (Rule for every live run
+from 2026-12-02: `appraiser/.cargo/config.toml` sets `APPRAISER_NO_NETWORK=1` for everything cargo starts, so the
+test suite and `cargo run` cannot reach a real host; an authorised live run invokes the built binary directly,
+`./target/debug/appraiser …`, never `cargo run`.) A failure is recorded and
 the run continues with the next step unless it was a 429, a challenge or a block, which ends the run.
 
 | Step | Requests | Purpose |
@@ -2878,3 +2881,180 @@ the budget stated exactly.
   `fee` and `method` stay off the allow-list.
 - LS3 stands for the new run: if the item part has no tiers or no per-line stat ids, XR2's tier tags or XR3's
   marks are reported for an edit, not approximated.
+
+---
+
+## (p) Phase 4.3 gates: Chinese client on the international realm (registered 2026-12-02, before implementation; base aaa270b)
+
+The owner's log of 33 price checks with a Traditional Chinese client on the international realm: 14 panels
+opened, 13 refused as "a unique needs the English name", 6 refused as "this kind of item needs the English
+name", and one search sent. About 60% of checks fail. This round removes the two refusals where it can be done
+from data we already hold, makes what remains fail soft, and fixes the reason only one search was sent (B13).
+
+**What was checked before writing.** The owner's claim that the trade site's `data/static` lists of the two
+realms share their ids holds on the cached copies of 2026-12-01: 771 ids on each side, all 771 shared, the same
+group for every id, and no text repeated within either list (the owner counted 772 on a newer copy). So a
+Chinese name maps to an id, and the id to an English name, with no table of ours. Also checked: poe.ninja's
+exchange ids are the static ids for 34 of 47 `Currency` lines and its own slugs for the other 13, so the id alone
+is not always enough for poe.ninja (B12a-4).
+
+**Rules of the round.** No new dependency, plugin, Windows API or command (eleven). No name table from any
+third party is added: everything is derived from the official endpoints' lists already cached and from the PoB
+pack. i18n in both tables, a help line for the one new setting. Standing test discipline: the T1 red table
+against aaa270b plus real stubs; "shown" asserted through the tree rendered by `render.js` in both languages; no
+raw id in the rendered tree; production-path tests with the body read on the mock; no free text in new tags;
+Chinese terms from the cached TW data with the entry named. Both CI jobs green after the push.
+
+### B12a — stackable items by id (high; 6 of 33 checks)
+
+- A1. For zh-TW text on the international realm, a stackable item (currency, fragments, runes, essences, uncut
+  gems, lineage support gems, waystones and the other groups of the static list) is resolved by exact match of its
+  copied name against the **TW** static list's texts, giving its id and group. The refusal "needs the English
+  name" no longer applies to anything the static list holds. Red on old with the zh currency fixture on `intl`.
+- A2. The id is used as is for the bulk exchange request on the international site (the ids are shared). Before
+  sending, the id is confirmed present in the international static list when that list is cached; if the
+  international list is cached and lacks the id, the state is "not tradable on this realm's exchange" and nothing
+  is sent. If it is not cached, the id is sent and the note says the international list has not been refreshed.
+- A3. The TW static list is part of the lists `NeedZhData` already asks for; without it the existing state and
+  its "Download them now" apply. No new request path.
+- A4. poe.ninja: looked up by the id first; when poe.ninja has no line under that id, by the English name taken
+  from the international static list (same id), when cached; otherwise the block says no poe.ninja price and why.
+  The price block shows the item's Chinese name as copied; the English name appears only in the Trade link.
+- A5. Display: the Search options block shows the item's name as copied and "matched in the trade site's list";
+  no id is shown (the no-raw-id check covers it).
+- A6. Tests through production paths: exchange body on the mock carries `want` = the id; poe.ninja lookup by id,
+  by English name, and neither; the three A2 cases; a zh name that is not in the list falls to C below.
+- A7. Data check, as a test on synthetic lists and as a printed check on the cached real lists in the hand-off:
+  same id set, same group per id, no repeated text. If a refreshed pair ever disagrees, A2's confirmation is what
+  protects the user; the test documents the assumption.
+
+### B12b — uniques by their modifiers (high; 13 of 33 checks)
+
+A unique copied in Chinese has a Chinese name and base, which the international site cannot search. Its
+modifiers, though, match to stat ids like any item's, and the pack knows every unique's modifiers.
+
+- U1. Datagen adds each unique's modifier lines to `uniques.json` (all variants, implicit and explicit), and the
+  loader resolves each line to stat hashes with the production matcher. Pack schema is bumped; older packs are
+  refused with the datagen command (deliberate test update).
+- U2. Identification (tightened 2026-12-02, see the note at the end of this section): among the pack's uniques
+  of the item's canonical class, each candidate gets two figures from the item's matched modifier hashes `I` and
+  the candidate's own hashes `U` (all its variants together): **explained** = |I ∩ U| / |I| and **covered** =
+  |I ∩ U| / |U|. A unique is **identified** only when all of these hold: it alone has the highest explained
+  share; explained is at least 0.8; covered is at least 0.8; at least **three** hashes agree; and the runner-up's
+  explained share is at least 0.2 lower. Never from one or two modifiers, whatever the item. Otherwise the top
+  candidates (at most five, explained at least 0.4) are **offered** and nothing is searched until the user picks.
+- U3. Identified: the search is by the English name and base from the pack, exactly as for an English client,
+  with poe.ninja by that name. The Search options block shows the Chinese name as copied, "identified as
+  <English name> by N of M modifiers", and a control to change it (the candidate list of U4). The user can always
+  see and undo the tool's conclusion (W1). The line states the evidence in the interface language as well:
+  "identified from N of its M modifiers", so a reader who cannot judge the English name can judge the match.
+- U4. Offered or changed: the panel lists the candidates by English name with "N of M modifiers"; choosing one
+  goes through the existing closed-set choice used for unidentified uniques (the name must be one of the
+  candidates). Nothing is searched until one is chosen.
+- U5. None: the fallback search is `rarity: unique`, the category of the class, and the item's matched modifiers
+  as stat filters (all ticked, bounds by the tolerance rule), with the note "this unique was not recognised;
+  searching by its modifiers". No name, no base. The same visible-request walk applies.
+- U6. Unidentified uniques in Chinese stay refused for now with a clear text (their candidates come from the
+  base type, which needs C's work); the Trade fallback of C2 applies.
+- U7. Data-backed tests, on stat hashes through the production matcher and identification function, printing
+  every count below; the hand-off carries the output.
+  - In the pack: an item made of exactly a unique's own hashes. Required: identified as itself for at least 95%
+    of uniques; identified or offered with itself among the candidates for at least 99%; identified as a
+    different unique: **zero**.
+  - Leave one out, all lines: the same item with that unique removed from the candidates (a unique the pack does
+    not know, every line matched). Required: identified as anything: **zero**.
+  - Leave one out, shared lines only: the item reduced to the hashes that some other unique of its class also
+    has (the pessimistic case for a new unique). Required: identified as anything: at most 2 of the pack, each
+    printed with its figures.
+  - Uniques with one or two modifiers are never identified in any of the three; the test asserts it.
+  A miss on the zero conditions, or more than 2 on the last, stops the work for a gate edit; the thresholds are
+  not tuned by the implementer.
+- U8. Fixture: the zh unique amulet twin of phase 2, on `intl`, resolves to the English fixture's name through
+  the production path, and the request on the mock carries that name and base.
+- U9. The identification runs for zh text on `intl` only. English text keeps using the copied name; the TW realm
+  keeps using Chinese names. A test pins both.
+
+### B12c — what still needs a name (gems, and base-type searches)
+
+- C1. Decision for this round: no Chinese-to-English name table is added. After A, the items left are cut skill
+  and support gems, tablets and relics, Normal items (whose search is their base type), the "search this base
+  type" tick, and unidentified uniques.
+- C2. For those, the refusal becomes a usable state: the text says what cannot be done and why ("the
+  international site needs this item's English name, which a Chinese client does not show"), and offers "Open
+  the trade site" for the league, which opens the international search page (no query), plus "Copy name" is
+  **not** offered since the Chinese name is useless there. Rare and magic items are unaffected; the base-type
+  tick is disabled with a one-line reason instead of failing after a click.
+- C3. Measurement for the next decision, with no behaviour attached: datagen also exports each base's attribute
+  requirements, implicit lines and base weapon speed and critical chance, and a data-backed test prints, per item
+  class, how many bases are told apart by the signature a copied item could show (class, implicit stat hashes,
+  which attributes it requires and their values, base attack time, base critical chance). The hand-off carries the
+  table. If most bases are unique by signature, a later round can identify a Chinese base without any name
+  table; if not, the name table is the only route.
+- C4. Owner decision needed, not taken here: whether to use Exiled Exchange 2's MIT data for Chinese base and
+  gem names. It would widen the phase-2 exception (at most 60 client strings) to a table of some thousands of
+  names from a third party, generated into the local pack rather than committed. This round does not depend on
+  it.
+
+### B13 — a rare that waits looks like nothing happened (low; 14 panels, 1 search)
+
+- S1. An item that waits for Search shows, as the first line under the header, "Press Search to see prices",
+  and the price area shows the same line where results will appear instead of being empty.
+- S2. The Search control moves to the top of the panel beside the header, styled as the primary action, and
+  stays visible while the modifier list scrolls. Trade, Copy link, Report and Close keep their place. The layout
+  check is run again at 420 px in both languages.
+- S3. Setting `auto_search` (off by default): when on, opening a rare or magic item sends one search and one
+  fetch at once, as uniques do. Help line, both languages: every check then costs two requests against a limit
+  shared with your browser, and waiting may follow quick checks in a row. Request-count tests for both values.
+  Editing a filter after an automatic search still needs Search.
+- S4. With `auto_search` on, the "Query is too complex", `NeedLeague` and rate-limit states behave as after a
+  manual Search; nothing is retried automatically.
+
+### LS — one live request (by the implementer, after green, logged)
+
+- LS1. One bulk-exchange check of a zh currency fixture on the international realm (`--status any`), to see the
+  id route end to end. The cached TW and international static lists from the scratch folder are copied into a
+  temporary cache first; no list is downloaded. No unique search is made live: U is proven on the mock and by U7.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. Start with U7's printed counts and U2's thresholds: try to construct two uniques of one class that the
+  rule would confuse, and check what the panel shows then.
+- Z3. Every conclusion the tool draws for the user (identified unique, matched currency) is visible and
+  reversible in the rendered panel.
+- Z4. No name table entered the repository or the pack beyond PoB's and the official lists.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. Stackable items are resolved through the two official static lists; no table of ours.
+2. A unique is identified from its modifiers only when one candidate clearly leads; otherwise the user picks,
+   and when nothing fits the search is by modifiers with `unique` rarity.
+3. Gems, tablets, Normal bases and unidentified uniques in Chinese on the international realm get a clear state
+   and a link to the trade site this round, not a guess.
+4. Whether to take Chinese names from Exiled Exchange 2 is left to the owner (C4); the base-signature measurement
+   (C3) is gathered to inform it.
+5. "Press Search" is stated at the top, Search becomes the primary control, and automatic search for rares is
+   an opt-in setting that is off.
+6. One live request.
+
+### Fable gate edit 2026-12-02 (phase 4.3, U2)
+
+The independent reviewer showed the first U2 was safe only for uniques the pack knows: with a unique missing from
+the pack (patch day), it could be identified as a different one from a single shared modifier, and the panel would
+then price the wrong item under the Chinese name. I reran that simulation on the 434 uniques of the vendored PoB
+data, with line templates standing in for stat hashes and the item class taken from PoB's file:
+
+| Rule | In pack: identified | offered | wrong | Leave one out, all lines: identified | shared lines only: identified |
+|---|---|---|---|---|---|
+| first U2 (explained ≥ 0.7, two agree, one allowed for one-line items) | 434 | 0 | 0 | 4 | 107 of 409 |
+| explained ≥ 0.7, covered ≥ 0.6, three agree | 423 | 11 | 0 | 1 | 7 |
+| explained ≥ 0.8, covered ≥ 0.8, two agree | 429 | 5 | 0 | 0 | 0 |
+| **explained ≥ 0.8, covered ≥ 0.8, three agree (chosen)** | 423 (97.5%) | 11 | 0 | 0 | 0 |
+
+The coverage condition does the work: a different unique that merely shares a line or two with the item is not
+covered by it. Three agreeing modifiers is kept on top although two gave the same figures here, because the
+simulation uses templates, not hashes, and because the 11 uniques with one or two modifiers lose nothing by
+being offered instead. Known cost: a unique with several variants has all their lines in `U`, so a real item of
+one variant may fall under 0.8 covered and be offered rather than identified. That is the fail-soft side and is
+accepted. U2, U3 and U7 are edited in place above; U4 to U6 and U8, U9 are unchanged.
+

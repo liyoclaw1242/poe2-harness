@@ -316,10 +316,20 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
             }
         }
         tags.sort();
+        let mut sig = appraiser_core::pack::BaseSignature::default();
         let level = match t.raw_get::<Value>("req")? {
-            Value::Table(r) => field_i64(&r, "level")?.unwrap_or(0).max(0) as u32,
+            Value::Table(r) => {
+                sig.str = field_i64(&r, "str")?.unwrap_or(0).max(0) as u32;
+                sig.dex = field_i64(&r, "dex")?.unwrap_or(0).max(0) as u32;
+                sig.int = field_i64(&r, "int")?.unwrap_or(0).max(0) as u32;
+                field_i64(&r, "level")?.unwrap_or(0).max(0) as u32
+            }
             _ => 0,
         };
+        if let Value::Table(w) = t.raw_get::<Value>("weapon")? {
+            sig.attack_rate = w.raw_get::<Option<f64>>("AttackRateBase").ok().flatten();
+            sig.crit = w.raw_get::<Option<f64>>("CritChanceBase").ok().flatten();
+        }
         out.push(BaseEntry {
             name,
             item_type: field_str(&t, "type")?.unwrap_or_default(),
@@ -327,6 +337,7 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
             tags,
             implicit: field_str(&t, "implicit")?,
             level,
+            sig: Some(sig),
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -347,12 +358,55 @@ fn unique_from(block: &str) -> Option<UniqueEntry> {
             .find_map(|l| l.strip_prefix(key))
             .map(|v| v.trim().to_string())
     };
+    // U1: the modifier lines (every variant), after the header fields; tags `{...}` removed
+    let implicits = field("Implicits:")
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    const FIELDS: [&str; 12] = [
+        "League:",
+        "Source:",
+        "Variant:",
+        "Implicits:",
+        "Requires",
+        "LevelReq:",
+        "Selected Variant:",
+        "Has Alt Variant",
+        "Sockets:",
+        "Radius:",
+        "Limited to:",
+        "Upgrade:",
+    ];
+    let start = lines
+        .iter()
+        .position(|l| l.starts_with("Implicits:"))
+        .map_or(2, |i| i + 1);
+    let mods: Vec<String> = lines
+        .iter()
+        .skip(start)
+        .filter(|l| !FIELDS.iter().any(|f| l.starts_with(f)))
+        .map(|l| strip_tags(l))
+        .filter(|l| !l.is_empty())
+        .collect();
     Some(UniqueEntry {
         name: name.to_string(),
         base_type: base.to_string(),
         league: field("League:"),
         source: field("Source:"),
+        lines: mods,
+        implicits,
     })
+}
+
+/// PoB's leading `{tags:…}{variant:…}` groups removed from a unique's line.
+fn strip_tags(l: &str) -> String {
+    let mut s = l.trim();
+    while s.starts_with('{') {
+        match s.find('}') {
+            Some(i) => s = s[i + 1..].trim_start(),
+            None => break,
+        }
+    }
+    s.to_string()
 }
 
 /// `uniques.json` from `Data/Uniques/*.lua` and the files of `Special/` that have the same

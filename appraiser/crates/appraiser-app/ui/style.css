@@ -136,3 +136,8 @@ textarea.log { min-height: 420px; }
 .detail .kind { font-weight: 600; margin-top: 4px; }
 .detail .tier, .detail .needs, .detail .mark { margin-left: 6px; opacity: 0.85; }
 .detail .in-search .mark { font-weight: 600; }
+/* (p) B13 S2: Search beside the header, the primary action, always in view */
+.top { position: sticky; top: 0; z-index: 2; background: var(--bg, inherit); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.btn.search.primary { font-weight: 700; }
+.press-search, .price-placeholder, .zh-unique { overflow-wrap: anywhere; }
+.opt.disabled { opacity: 0.6; }

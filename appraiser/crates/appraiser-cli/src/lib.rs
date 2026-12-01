@@ -153,6 +153,10 @@ struct QueryArgs {
     /// Filter on corruption
     #[arg(long, value_enum)]
     corrupted: Option<YesNo>,
+    /// B12b U4: a zh unique offered with several candidates: search this one (a candidate's
+    /// English name only)
+    #[arg(long, value_name = "NAME")]
+    unique: Option<String>,
     /// Rarity to search: as-copied (Magic → magic, Normal → normal, Rare → nonunique), normal, magic, rare or nonunique
     #[arg(long, value_name = "R", default_value = "as-copied")]
     rarity: String,
@@ -668,6 +672,8 @@ fn check_dir(dir: &Path, pack: &Pack, io: &mut Io) -> i32 {
 // ---------------------------------------------------------------- query and link
 
 struct Prepared {
+    /// B12: what zh text on the international realm was resolved to.
+    zh: appraiser_core::zh_intl::ZhResolution,
     item: Item,
     built: BuiltQuery,
     compact: String,
@@ -729,6 +735,9 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
         sockets_min: q.sockets_min,
         prop_mins: Vec::new(),
         ilvl_cap: None,
+        zh_resolved: false,
+        english_type: None,
+        unique_by_mods: false,
     })
 }
 
@@ -797,6 +806,69 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
             );
         }
     }
+    // B12: zh text on the international realm, resolved from the official lists and the pack
+    use appraiser_core::identify::UniqueMatch;
+    use appraiser_core::zh_intl::{self, ZhResolution};
+    let tw_static = cache_dir(env)
+        .and_then(|c| refresh::load_static(&c, "tw", env.clock.now_ms()).0)
+        .map(|l| l.value);
+    let zh = zh_intl::resolve(
+        &item,
+        &catalog.pack,
+        realm == Realm::Intl,
+        tw_static.as_deref(),
+        catalog.static_entries.as_deref(),
+    );
+    let (mut item, mut opts) = zh_intl::apply(&item, &opts, &zh);
+    match &zh {
+        ZhResolution::Unique(UniqueMatch::Identified(c)) => say!(
+            io.err,
+            "note: identified as {} by {} of {} modifiers (identified from {} of its {} modifiers)",
+            c.name,
+            c.agree,
+            c.of,
+            c.agree,
+            c.own
+        ),
+        ZhResolution::Unique(UniqueMatch::Offered(cs)) => {
+            // U4: nothing is searched until one is chosen, and only a candidate can be
+            match q
+                .unique
+                .as_deref()
+                .and_then(|n| cs.iter().find(|c| c.name == n))
+            {
+                Some(c) => zh_intl::english_unique(&mut item, &mut opts, c),
+                None => {
+                    say!(
+                        io.err,
+                        "this unique was not identified with confidence; choose one with --unique:"
+                    );
+                    for c in cs {
+                        say!(
+                            io.err,
+                            "  {} ({}): {} of {} modifiers",
+                            c.name,
+                            c.base_type,
+                            c.agree,
+                            c.of
+                        );
+                    }
+                    return Err(exit::USAGE);
+                }
+            }
+        }
+        ZhResolution::Unique(UniqueMatch::None) => say!(
+            io.err,
+            "note: this unique was not recognised; searching by its modifiers"
+        ),
+        ZhResolution::Stackable(s) => {
+            say!(io.err, "note: matched in the trade site's list");
+            if s.on_intl.is_none() {
+                say!(io.err, "note: the international static list has not been refreshed, so the id was not confirmed");
+            }
+        }
+        ZhResolution::Untouched => {}
+    }
     let built = build_query(&item, &opts).map_err(|e| {
         say!(io.err, "error: {e}");
         exit::USAGE
@@ -807,6 +879,7 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
     let compact = built.to_compact();
     let link = query_link_realm(realm, &q.league, &compact);
     Ok(Prepared {
+        zh,
         item,
         built,
         compact,
@@ -832,6 +905,7 @@ fn clone_query_args(q: &QueryArgs) -> QueryArgs {
         corrupted: q.corrupted,
         rarity: q.rarity.clone(),
         price_currency: q.price_currency.clone(),
+        unique: q.unique.clone(),
         mechanism: q.mechanism.clone(),
         json: q.json,
         data_dir: q.data_dir.clone(),
@@ -841,11 +915,26 @@ fn clone_query_args(q: &QueryArgs) -> QueryArgs {
 const BASIC_NOTE: &str =
     "note: basic query (base type only; no stat filters for this kind of item)";
 
+/// B12a: an item search that would name no item is refused, with the reason, on every path.
+fn refuse_nameless(p: &Prepared, io: &mut Io) -> Result<(), i32> {
+    if p.built.needs_english_name {
+        say!(
+            io.err,
+            "error: no item search: the English name of this item is unknown (the international static list is not cached); run `appraiser data refresh --realm intl`, or use `price` for the bulk exchange"
+        );
+        return Err(exit::USAGE);
+    }
+    Ok(())
+}
+
 fn cmd_query(a: QueryArgs, link_only: bool, io: &mut Io, env: &Env) -> i32 {
     let p = match prepare(&a, false, io, env) {
         Ok(p) => p,
         Err(c) => return c,
     };
+    if let Err(c) = refuse_nameless(&p, io) {
+        return c;
+    }
     if link_only {
         if a.json {
             say!(io.out, "{}", json!({ "link": p.link }));
@@ -1497,12 +1586,28 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             None => exchange::DEFAULT_EXCHANGE_STATUS.to_string(),
         };
         let name = p.item.base_type.clone().unwrap_or_default();
-        let Some(entry) = p
-            .catalog
-            .static_entries
-            .as_deref()
-            .and_then(|s| exchange::static_id(s, &name))
-        else {
+        // B12a A2: a zh name matched by id goes to the exchange as that id, unless the
+        // international list is cached and lacks it
+        let resolved = match &p.zh {
+            appraiser_core::zh_intl::ZhResolution::Stackable(s) => {
+                if s.on_intl == Some(false) {
+                    say!(io.err, "error: '{name}' is not tradable on this realm's exchange (its id is not in the international static list)");
+                    return Err(exit::USAGE);
+                }
+                Some(StaticEntry {
+                    id: s.id.clone(),
+                    text: name.clone(),
+                    group: s.group.clone(),
+                })
+            }
+            _ => None,
+        };
+        let Some(entry) = resolved.as_ref().or_else(|| {
+            p.catalog
+                .static_entries
+                .as_deref()
+                .and_then(|s| exchange::static_id(s, &name))
+        }) else {
             say!(
                 io.err,
                 "error: '{name}' is not in the {} static list; fetch it with: appraiser data refresh --realm {}",
@@ -1677,17 +1782,27 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                                         .as_deref()
                                         .and_then(|s| exchange::static_id(s, &base))
                                         .map(|e| e.id.clone());
-                                    let quote =
-                                        ninja::currency_quote(&ov, &base, p.item.stack_size)
-                                            .or_else(|| {
-                                                static_id.and_then(|id| {
-                                                    ninja::currency_quote(
-                                                        &ov,
-                                                        &id,
-                                                        p.item.stack_size,
-                                                    )
-                                                })
-                                            });
+                                    // B12a A4: by id, then the English name
+                                    let by_id = match &p.zh {
+                                        appraiser_core::zh_intl::ZhResolution::Stackable(s) => {
+                                            ninja::currency_quote_by(
+                                                &ov,
+                                                &s.id,
+                                                s.english.as_deref(),
+                                                p.item.stack_size,
+                                            )
+                                        }
+                                        _ => None,
+                                    };
+                                    let quote = by_id
+                                        .or_else(|| {
+                                            ninja::currency_quote(&ov, &base, p.item.stack_size)
+                                        })
+                                        .or_else(|| {
+                                            static_id.and_then(|id| {
+                                                ninja::currency_quote(&ov, &id, p.item.stack_size)
+                                            })
+                                        });
                                     match quote {
                                         Some(q) => {
                                             print_quote(&q, &base, &stale_note, json_mode, io);
@@ -1798,6 +1913,10 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
         }
         final_link = link;
     } else if matches!(plan, Plan::Trade | Plan::NinjaTrade) {
+        if let Err(c) = refuse_nameless(&p, io) {
+            sessions.close(io);
+            return Err(c);
+        }
         let result = if a.search_only {
             sessions
                 .trade()

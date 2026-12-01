@@ -391,6 +391,7 @@ impl<G: Gate> TradeClient<G> {
         let resp = sent.map_err(|e| match e {
             TransportError::Timeout => ApiError::Timeout,
             TransportError::Connect(m) | TransportError::Other(m) => ApiError::Network(m),
+            e @ TransportError::NetworkDisabled(_) => ApiError::Network(e.to_string()),
         })?;
         let url = req.url.clone();
         if resp
@@ -495,6 +496,7 @@ impl<G: Gate> TradeClient<G> {
                     self.persist();
                     return Err(match e {
                         TransportError::Timeout => ApiError::Timeout,
+                        e @ TransportError::NetworkDisabled(_) => ApiError::Network(e.to_string()),
                         TransportError::Connect(m) | TransportError::Other(m) => {
                             ApiError::Network(m)
                         }

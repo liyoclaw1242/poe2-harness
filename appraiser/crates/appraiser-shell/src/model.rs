@@ -106,6 +106,9 @@ pub enum ErrorState {
     },
     /// LG4: the trade site does not know the configured league.
     UnknownLeague(String),
+    /// B12c C2: Traditional Chinese text on the international realm that needs an English name
+    /// the tool does not have; the panel offers "Open the trade site" instead.
+    NeedsEnglishName(String),
 }
 
 impl ErrorState {
@@ -118,7 +121,9 @@ impl ErrorState {
             ErrorState::NoDataPack(cmd) => {
                 format!("No data pack was found. Generate one with: {cmd}")
             }
-            ErrorState::Unsupported(m) => format!("Not supported: {m}"),
+            ErrorState::Unsupported(m) | ErrorState::NeedsEnglishName(m) => {
+                format!("Not supported: {m}")
+            }
             ErrorState::Challenge { message, link } => {
                 format!("{message}. No retry; open the trade site in your browser: {link}")
             }
@@ -182,6 +187,25 @@ pub struct ItemFilters {
     pub item_corrupted: bool,
 }
 
+/// B12b U3–U5: what a zh unique on the international realm was resolved to, shown and
+/// reversible in the panel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZhUniqueView {
+    /// `identified`, `chosen`, `offered` or `none`.
+    pub state: String,
+    /// The English name and base searched (identified or chosen).
+    pub english: Option<(String, String)>,
+    pub agree: usize,
+    pub of: usize,
+    /// U3: the identified unique's own modifier count ("identified from N of its M modifiers").
+    pub own: usize,
+    /// U4: the candidates the user can choose from (`choose_unique{index}`); the index one past
+    /// the last is "none of these: search by its modifiers" (U5).
+    pub candidates: Vec<appraiser_core::identify::Candidate>,
+    /// U5: the name and base as copied, restored by "none of these".
+    pub as_copied: (Option<String>, Option<String>),
+}
+
 /// V1: the Search options block: everything the request sends besides the modifier rows and
 /// pseudo totals, read from the request body itself so nothing sent can be missing from it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -204,6 +228,12 @@ pub struct SearchOptionsView {
     pub base: Option<bool>,
     /// PF, IL, CQ: the item filters, for equipment checks only (V3).
     pub filters: Option<ItemFilters>,
+    /// B12c C2: the base tick is shown disabled (zh text on the international realm).
+    pub base_disabled: bool,
+    /// B12a A5: a stackable matched in the trade site's list (no id shown).
+    pub zh_matched: bool,
+    /// B12b: the unique resolution.
+    pub zh_unique: Option<ZhUniqueView>,
     /// `type_filters.category.option`.
     pub category: Option<String>,
     /// `query.type`.
@@ -273,6 +303,10 @@ pub struct PanelModel {
     pub inexact: bool,
     /// XR2: the expanded listing's age line.
     pub expanded_age: Option<Msg>,
+    /// B13 S1: the item waits for Search (no search sent, none automatic).
+    pub press_search: bool,
+    /// B12a: no item search can be sent (the English name is unknown); Search is not offered.
+    pub search_disabled: bool,
 }
 
 /// What the user did in the panel (UI1).
@@ -320,6 +354,8 @@ pub enum PanelAction {
     },
     /// CQ1: any, corrupted, not corrupted.
     SetCorrupted(Option<bool>),
+    /// U4: choose one of the offered (or alternative) uniques, by index.
+    ChooseUnique(usize),
 }
 
 /// What the application should do after an action.
@@ -420,6 +456,10 @@ pub struct PanelSession {
     /// PF, IL, CQ: the item filters of this check (never remembered, V2); `None` where they do
     /// not apply (exchange, basic and by-name checks, V3).
     filters: Option<ItemFilters>,
+    /// B12: the name line as copied (shown instead of the English one searched).
+    copied_name: Option<String>,
+    zh_matched: bool,
+    zh_unique: Option<ZhUniqueView>,
 }
 
 impl PanelSession {
@@ -430,8 +470,12 @@ impl PanelSession {
         opts: QueryOptions,
         league: String,
     ) -> Result<PanelSession, ErrorState> {
-        let built =
-            build_query(&item, &opts).map_err(|e| ErrorState::Unsupported(e.to_string()))?;
+        let built = build_query(&item, &opts).map_err(|e| match e {
+            appraiser_core::query::QueryError::NeedsEnglishName(_) => {
+                ErrorState::NeedsEnglishName(e.to_string())
+            }
+            e => ErrorState::Unsupported(e.to_string()),
+        })?;
         let selected = built.filters.iter().map(|f| f.index).collect();
         let body = built.body.clone();
         let mut s = PanelSession {
@@ -450,6 +494,9 @@ impl PanelSession {
             searched_status: None,
             last_total: None,
             filters: None,
+            copied_name: None,
+            zh_matched: false,
+            zh_unique: None,
         };
         s.filters = s.initial_filters();
         s.rebuild();
@@ -630,12 +677,25 @@ impl PanelSession {
             (None, None) => String::new(),
         };
         m.class_text = item.item_class_text.clone().or(item.item_class.clone());
+        if let Some(n) = &self.copied_name {
+            m.name_line = n.clone();
+        }
         m.request_preview = self.body.to_string();
         m.search_options = search_options(&self.body, item, &self.opts, self.exchange.as_ref());
         // UC1, UC2: the unknown class, and the base tick for rare and magic checks (not where
         // a Traditional Chinese base cannot be sent on the international realm)
         m.search_options.unknown_class = self.built.unknown_class.clone();
         m.search_options.filters = self.filters.clone().filter(|_| self.exchange.is_none());
+        m.search_options.zh_matched = self.zh_matched;
+        // B12a: an item search would name no item; Search is not offered, with the reason
+        m.search_disabled = self.built.needs_english_name;
+        m.search_options.zh_unique = self.zh_unique.clone();
+        // C2: the base tick is shown disabled with its reason instead of failing after a click
+        m.search_options.base_disabled = item.language
+            == Some(appraiser_core::lang::Language::ZhTw)
+            && self.opts.realm == Realm::Intl
+            && matches!(item.rarity.as_deref(), Some("Rare" | "Magic"))
+            && m.search_options.rarity_choice.is_some();
         if m.search_options.filters.is_some() {
             // IL1: every equipment check has the item-level row (the filters block shows it)
             m.search_options.ilvl = item.item_level.map(|l| IlvlView {
@@ -723,7 +783,51 @@ impl PanelSession {
                 self.rebuild();
                 PanelEffect::Nothing
             }
+            // U4: nothing is searched until a unique is chosen
+            PanelAction::Search
+                if self
+                    .zh_unique
+                    .as_ref()
+                    .is_some_and(|u| u.state == "offered") =>
+            {
+                PanelEffect::Nothing
+            }
             PanelAction::Search => self.search_effect(),
+            PanelAction::ChooseUnique(i) => {
+                let Some(u) = self.zh_unique.as_mut() else {
+                    return PanelEffect::Nothing;
+                };
+                match u.candidates.get(*i).cloned() {
+                    Some(c) => {
+                        appraiser_core::zh_intl::english_unique(&mut self.item, &mut self.opts, &c);
+                        u.state = "chosen".into();
+                        u.english = Some((c.name.clone(), c.base_type.clone()));
+                        u.agree = c.agree;
+                        u.of = c.of;
+                        u.own = c.own;
+                    }
+                    // U5: "none of these: search by its modifiers"
+                    None if *i == u.candidates.len() => {
+                        let (name, base) = u.as_copied.clone();
+                        appraiser_core::zh_intl::by_modifiers(
+                            &mut self.item,
+                            &mut self.opts,
+                            name,
+                            base,
+                        );
+                        u.state = "none".into();
+                        u.english = None;
+                    }
+                    None => return PanelEffect::Nothing,
+                }
+                // the old prices belong to the old choice; a unique is searched as on open (PM2)
+                self.model.prices.clear();
+                self.model.listing_rows.clear();
+                self.model.expanded = None;
+                self.last_total = None;
+                self.rebuild();
+                self.search_effect()
+            }
             PanelAction::SearchAs(status) => {
                 if !STATUS_OPTIONS.contains(&status.as_str()) || self.exchange.is_some() {
                     return PanelEffect::Nothing;
@@ -810,6 +914,10 @@ impl PanelSession {
 
     /// PM2: Search sends the body as shown; LT3 remembers the listing type it went with.
     fn search_effect(&mut self) -> PanelEffect {
+        // B12a: never send an item search that names no item (every search path comes here)
+        if self.built.needs_english_name {
+            return PanelEffect::Nothing;
+        }
         self.mark_searched();
         PanelEffect::Search {
             league: self.league.clone(),
@@ -934,6 +1042,30 @@ impl PanelSession {
         self.model.expanded_age = age;
     }
 
+    /// B12: the name line as copied, shown instead of the English one searched.
+    pub fn set_copied_name(&mut self, name: Option<String>) {
+        self.copied_name = name;
+        self.refresh_model();
+    }
+
+    /// B12a A5 / B12b U3–U5.
+    pub fn set_zh(&mut self, matched: bool, unique: Option<ZhUniqueView>) {
+        self.zh_matched = matched;
+        self.zh_unique = unique;
+        self.refresh_model();
+    }
+
+    /// B12a: the item search would name no item (Traditional Chinese stackable without its
+    /// English name); only the bulk exchange is run.
+    pub fn needs_english_name(&self) -> bool {
+        self.built.needs_english_name
+    }
+
+    /// B13 S1: the item waits for Search.
+    pub fn set_press_search(&mut self, on: bool) {
+        self.model.press_search = on;
+    }
+
     /// CL1: the link was copied.
     pub fn set_link_copied(&mut self) {
         self.model.link_copied = true;
@@ -955,6 +1087,7 @@ impl PanelSession {
 
     /// LT3: a search is being sent (by Search, by the wider-search button, or on open, PM2).
     pub fn mark_searched(&mut self) {
+        self.model.press_search = false;
         self.searched_status = Some(self.opts.status.clone());
         self.model.offer_available = false;
     }
@@ -1061,6 +1194,9 @@ fn search_options(
         unknown_class: None,
         base: None,
         filters: None,
+        base_disabled: false,
+        zh_matched: false,
+        zh_unique: None,
         rarity,
         category: s(&tf["category"]["option"]),
         base_type: s(&q["type"]),

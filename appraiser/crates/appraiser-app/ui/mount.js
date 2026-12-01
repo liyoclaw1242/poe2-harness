@@ -13,6 +13,7 @@ function build(doc, d, onAction) {
   if (d.cls) e.className = d.cls;
   if (d.title) e.setAttribute("title", d.title);
   if (d.readonly) e.setAttribute("readonly", "readonly");
+  if (d.disabled) e.setAttribute("disabled", "disabled");
   if (d.tag === "input") {
     e.setAttribute("type", d.type);
     if (d.type === "checkbox") e.checked = !!d.checked;

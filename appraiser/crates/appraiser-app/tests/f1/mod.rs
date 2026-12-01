@@ -5,7 +5,7 @@
 
 use appraiser_app::bridge;
 use appraiser_app::{AppConfig, AppState, TransportFactory};
-use appraiser_core::pack::{Meta, UniqueEntry, SCHEMA_VERSION};
+use appraiser_core::pack::{Meta, SCHEMA_VERSION};
 use appraiser_net::mock::{MockResponse, MockServer};
 use appraiser_net::{Clock, ReqwestTransport, SystemClock, Transport};
 use appraiser_shell::fake::FakePlatform;
@@ -53,12 +53,7 @@ fn data_dir() -> PathBuf {
             &appraiser_data::testpack::stats(),
             &appraiser_data::testpack::mods(),
             &appraiser_data::testpack::bases(),
-            &[UniqueEntry {
-                name: "Test Band".into(),
-                base_type: "Sapphire Ring".into(),
-                league: None,
-                source: None,
-            }],
+            &appraiser_data::testpack::uniques(),
             &Meta {
                 schema_version: SCHEMA_VERSION,
                 pob_commit: "0".repeat(40),
@@ -119,9 +114,28 @@ fn refreshed(cache: &Path, realm: &str) {
 }
 
 pub fn real_transport() -> TransportFactory {
+    // loopback only: a test never reaches a real site, whatever base it was given
+    struct LoopbackOnly(ReqwestTransport);
+    impl Transport for LoopbackOnly {
+        fn send(
+            &self,
+            req: &appraiser_net::transport::HttpRequest,
+        ) -> Result<appraiser_net::transport::HttpResponse, appraiser_net::transport::TransportError>
+        {
+            if req.url.starts_with("http://127.0.0.1:") || req.url.starts_with("http://localhost:")
+            {
+                self.0.send(req)
+            } else {
+                Err(appraiser_net::transport::TransportError::Connect(format!(
+                    "a test refused a request off loopback: {}",
+                    req.url
+                )))
+            }
+        }
+    }
     Arc::new(|| {
         ReqwestTransport::new(Duration::from_secs(5), Duration::from_secs(10))
-            .map(|t| Box::new(t) as Box<dyn Transport>)
+            .map(|t| Box::new(LoopbackOnly(t)) as Box<dyn Transport>)
             .map_err(|e| e.to_string())
     })
 }
@@ -163,6 +177,48 @@ fn app_in_ninja(name: &str, lang: &str, trade: Option<String>, ninja: Option<Str
         },
         Box::new(FakePlatform::default()),
     )
+}
+
+/// Phase 4.3: an intl app with both realms' lists refreshed, and test trade and poe.ninja sites.
+pub fn app_intl_both(
+    name: &str,
+    lang: &str,
+    trade: Option<String>,
+    ninja: Option<String>,
+) -> AppState {
+    let settings_dir = tmp(&format!("{name}-{lang}-settings"));
+    let cache = tmp(&format!("{name}-{lang}-cache"));
+    let mut s = Settings {
+        ui_language: lang.into(),
+        ..Settings::default()
+    };
+    s.leagues.insert("intl".into(), L.into());
+    settings::save(&settings_dir, &s).unwrap();
+    refreshed(&cache, "intl");
+    refreshed(&cache, "tw");
+    AppState::new(
+        AppConfig {
+            settings_dir,
+            cache_dir: Some(cache),
+            data_dir: Some(data_dir()),
+            // without a test trade site there is no network at all: a None trade base would
+            // otherwise mean the real site
+            transport: if trade.is_some() {
+                real_transport()
+            } else {
+                no_net()
+            },
+            clock: Arc::new(SystemClock),
+            trade_base: trade,
+            ninja_base: ninja,
+        },
+        Box::new(FakePlatform::default()),
+    )
+}
+
+/// The cache folder of an app made by [`app_intl_both`] or [`app_in`].
+pub fn cache_of(name: &str, lang: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("f1-{name}-{lang}-cache"))
 }
 
 /// An app in a language, with a realm and league (None: fresh settings), lists refreshed.

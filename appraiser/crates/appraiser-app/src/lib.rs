@@ -243,6 +243,8 @@ pub struct AppState {
     exchange_request: Option<serde_json::Value>,
     /// SC3: key skeletons already written to the log this run.
     skeletons_logged: std::collections::HashSet<String>,
+    /// B12a: the zh stackable of the open check (id route), for poe.ninja's lookup.
+    zh_stack: Option<appraiser_core::zh_intl::Stackable>,
     /// SC5: "site changed" answers in a row, per kind of response.
     site_changed_run: HashMap<String, u32>,
     /// UL3: the Data line's facts (pack date, PoB commit, per-realm stat fetch time), read once
@@ -319,6 +321,7 @@ impl AppState {
             exchange_request: None,
             skeletons_logged: std::collections::HashSet::new(),
             site_changed_run: HashMap::new(),
+            zh_stack: None,
             data_info: std::cell::RefCell::new(None),
         };
         app.leagues = app
@@ -1253,15 +1256,25 @@ impl AppState {
             (NinjaRequest::Exchange { kind: k, name }, true) if k == kind => {
                 appraiser_net::decode::decode_ninja_exchange(body)
                     .ok()
-                    .map(|ov| match ninja::currency_quote(&ov, name, None) {
-                        Some(q) => match q.rate_exalted {
-                            Some(e) => Msg::new("price.ninja_quote_exalted").p("exalted", fmt(e.0)),
-                            None => Msg::new("price.ninja_quote"),
+                    .map(|ov| {
+                        match self.zh_stack.as_ref().map_or_else(
+                            || ninja::currency_quote(&ov, name, None),
+                            |s| {
+                                // B12a A4: by id, then the English name; the block names it as copied
+                                ninja::currency_quote_by(&ov, &s.id, s.english.as_deref(), None)
+                            },
+                        ) {
+                            Some(q) => match q.rate_exalted {
+                                Some(e) => {
+                                    Msg::new("price.ninja_quote_exalted").p("exalted", fmt(e.0))
+                                }
+                                None => Msg::new("price.ninja_quote"),
+                            }
+                            .p("name", name)
+                            .p("rate", fmt(q.rate_primary.0))
+                            .p("primary", &q.primary),
+                            None => Msg::new("price.ninja_none_currency").p("name", name),
                         }
-                        .p("name", name)
-                        .p("rate", fmt(q.rate_primary.0))
-                        .p("primary", &q.primary),
-                        None => Msg::new("price.ninja_none_currency").p("name", name),
                     })
             }
             _ => None,
@@ -1596,6 +1609,33 @@ impl AppState {
         Ok(&self.catalogs[key])
     }
 
+    /// U4/U5: the unique was changed in the panel: what was in flight for the old choice is
+    /// dropped, and poe.ninja is asked for the new one as on open (PM2); the trade search
+    /// follows from the panel's own effect.
+    fn unique_changed(&mut self) {
+        if let Some(w) = &self.worker {
+            w.cancel(self.session_id);
+        }
+        self.session_id += 1;
+        self.last_listings = None;
+        let Some(item) = self.session.as_ref().map(|s| s.item().clone()) else {
+            return;
+        };
+        let plan = appraiser_shell::model::open_plan(&item, self.realm(), None);
+        // by modifiers there is no English name for poe.ninja
+        let by_name = item.name.as_deref().is_some_and(|n| n.is_ascii());
+        self.ninja_request = plan.ninja.filter(|_| by_name && self.ninja_ok());
+        if let Some(NinjaRequest::Items { kind, .. }) = self.ninja_request.clone() {
+            let league = self.usable_league().unwrap_or_default();
+            self.submit(Job::Ninja {
+                session: self.session_id,
+                league,
+                kind,
+                exchange: false,
+            });
+        }
+    }
+
     fn close_session(&mut self) {
         if let Some(w) = &self.worker {
             w.cancel(self.session_id);
@@ -1752,10 +1792,78 @@ impl AppState {
             self.settings.pseudo,
             self.settings.price_currency.clone(),
         );
+        // B12a A3: the TW static list the zh path already asks for (no new request path)
+        let now_ms = self.cfg.clock.now_ms();
+        let tw_static = self
+            .cfg
+            .cache_dir
+            .as_deref()
+            .and_then(|c| appraiser_data::refresh::load_static(c, "tw", now_ms).0)
+            .map(|l| l.value);
+        let auto_search = self.settings.auto_search;
         let catalog = self.catalog(realm)?;
         let item =
             parse(text, &catalog.pack).map_err(|e| ErrorState::Unsupported(e.to_string()))?;
         let tiers = appraiser_core::tiers::infer_tiers(&item, &catalog.pack);
+        // B12: zh text on the international realm, resolved from the official lists and the pack
+        let zh_res = appraiser_core::zh_intl::resolve(
+            &item,
+            &catalog.pack,
+            realm == Realm::Intl,
+            tw_static.as_deref(),
+            catalog.static_entries.as_deref(),
+        );
+        let copied_name = match (&item.name, &item.base_type) {
+            (Some(n), Some(b)) => format!("{n}, {b}"),
+            (None, Some(b)) => b.clone(),
+            (Some(n), None) => n.clone(),
+            (None, None) => String::new(),
+        };
+        let zh_view = match &zh_res {
+            appraiser_core::zh_intl::ZhResolution::Unique(m) => {
+                let ids: Vec<&str> = item
+                    .modifiers
+                    .iter()
+                    .filter_map(|x| x.stat.as_ref().map(|s| s.id.as_str()))
+                    .collect();
+                let cands = appraiser_core::identify::candidates(
+                    item.item_class.as_deref().unwrap_or(""),
+                    &ids,
+                    &catalog.pack,
+                );
+                use appraiser_core::identify::UniqueMatch;
+                let as_copied = (item.name.clone(), item.base_type.clone());
+                Some(match m {
+                    UniqueMatch::Identified(c) => appraiser_shell::model::ZhUniqueView {
+                        state: "identified".into(),
+                        english: Some((c.name.clone(), c.base_type.clone())),
+                        agree: c.agree,
+                        of: c.of,
+                        own: c.own,
+                        candidates: cands,
+                        as_copied,
+                    },
+                    UniqueMatch::Offered(cs) => appraiser_shell::model::ZhUniqueView {
+                        state: "offered".into(),
+                        candidates: cs.clone(),
+                        as_copied,
+                        ..Default::default()
+                    },
+                    UniqueMatch::None => appraiser_shell::model::ZhUniqueView {
+                        state: "none".into(),
+                        as_copied,
+                        ..Default::default()
+                    },
+                })
+            }
+            _ => None,
+        };
+        let zh_stack = match &zh_res {
+            appraiser_core::zh_intl::ZhResolution::Stackable(s) => Some(s.clone()),
+            _ => None,
+        };
+        let (item, opts_zh) =
+            appraiser_core::zh_intl::apply(&item, &QueryOptions::default(), &zh_res);
         // LT1, PC2: the saved listing type and buyout currency start every check; the rarity
         // always starts from the item (RR3)
         let opts = QueryOptions {
@@ -1767,6 +1875,9 @@ impl AppState {
             price_currency,
             // IL2: the base's cap from the pack
             ilvl_cap: appraiser_core::tiers::ilvl_cap(&item, &catalog.pack),
+            zh_resolved: opts_zh.zh_resolved,
+            english_type: opts_zh.english_type.clone(),
+            unique_by_mods: opts_zh.unique_by_mods,
             ..QueryOptions::default()
         };
         let group = item
@@ -1778,8 +1889,54 @@ impl AppState {
                     .as_deref()
                     .and_then(|s| exchange::static_id(s, b))
             })
-            .map(|e| (e.id.clone(), e.group.clone()));
-        let mut session = PanelSession::new(text.to_string(), item, tiers, opts, league.clone())?;
+            .map(|e| (e.id.clone(), e.group.clone()))
+            // B12a: a zh name matched in the TW list carries its id and group
+            .or(zh_stack.as_ref().map(|s| (s.id.clone(), s.group.clone())));
+        let mut session =
+            match PanelSession::new(text.to_string(), item, tiers, opts, league.clone()) {
+                Ok(s) => s,
+                // B12c C2: what still needs an English name opens a clear state with "Open the trade
+                // site" (the league's search page, no query) instead of failing
+                Err(ErrorState::NeedsEnglishName(m)) if zh && realm == Realm::Intl => {
+                    let link = if league.is_empty() {
+                        format!("{}/trade2", appraiser_core::link::site_for(realm))
+                    } else {
+                        format!(
+                            "{}/trade2/search/poe2/{}",
+                            appraiser_core::link::site_for(realm),
+                            appraiser_core::link::percent_encode(&league)
+                        )
+                    };
+                    let model = PanelModel {
+                        header: copied_name.clone(),
+                        name_line: copied_name.clone(),
+                        realm: realm.name().into(),
+                        language: Some("zh-TW".into()),
+                        error: Some(ErrorState::NeedsEnglishName(m)),
+                        trade_link: link,
+                        ..PanelModel::default()
+                    };
+                    self.close_session();
+                    self.session_id += 1;
+                    let cursor = self.platform.cursor();
+                    let work = self.platform.work_area_at(cursor);
+                    let width = self.settings.panel_width as i32;
+                    if !self.overlay.is_locked() {
+                        self.overlay.open(place(cursor, width, PANEL_HEIGHT, work));
+                    }
+                    self.placeholder = Some((model, text.to_string()));
+                    self.log(
+                        LogCategory::Price,
+                        "panel opened: the item needs its English name",
+                    );
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            };
+        if zh_stack.is_some() || zh_view.is_some() {
+            session.set_copied_name(Some(copied_name.clone()));
+            session.set_zh(zh_stack.is_some(), zh_view);
+        }
         // UL2: half or more of the counted lines not understood: the patch-day note with the
         // age of each list in use, and Update the lists for this realm
         if session.item().line_counts().patch_day() {
@@ -1811,7 +1968,50 @@ impl AppState {
         for n in self.notes.clone() {
             session.add_note(n);
         }
-        let plan = open_plan(session.item(), realm, group.as_ref().map(|g| g.1.as_str()));
+        let mut plan = open_plan(session.item(), realm, group.as_ref().map(|g| g.1.as_str()));
+        // B12a A2/A4: a zh stackable on the international realm: the bulk exchange by id (when
+        // the international list does not lack it), poe.ninja by id then English name
+        if let Some(s) = &zh_stack {
+            plan.exchange = s.on_intl != Some(false);
+            if let Some(appraiser_shell::model::NinjaRequest::Exchange { name, .. }) =
+                plan.ninja.as_mut()
+            {
+                *name = copied_name.clone();
+            }
+            match s.on_intl {
+                Some(false) => session.add_note(Msg::new("note.zh_not_on_exchange")),
+                None => session.add_note(Msg::new("note.zh_intl_list_missing")),
+                Some(true) => {}
+            }
+        }
+        self.zh_stack = zh_stack.clone();
+        // B12a: an item search that would name no item is never sent
+        if session.needs_english_name() {
+            plan.search = false;
+        }
+        // U4: an offered unique is not searched until the user chooses one
+        if session
+            .model()
+            .search_options
+            .zh_unique
+            .as_ref()
+            .is_some_and(|u| u.state == "offered")
+        {
+            plan.search = false;
+            plan.ninja = None;
+        }
+        // B13 S3: with auto_search on, a rare or magic item searches at once, as uniques do
+        let waits = !plan.search
+            && matches!(
+                session.item().rarity.as_deref(),
+                Some("Rare" | "Magic" | "Normal")
+            )
+            && session.model().search_options.filters.is_some();
+        if waits && auto_search {
+            plan.search = true;
+        }
+        // B13 S1: an item that waits for Search says so
+        session.set_press_search(waits && !auto_search);
         self.close_session();
         self.session_id += 1;
         let width = self.settings.panel_width as i32;
@@ -1893,8 +2093,19 @@ impl AppState {
                 // LT4, PC3: an exchange check: no listing-status or currency control, and the
                 // exchange's own request is shown
                 session.set_exchange(Some(appraiser_shell::model::ExchangeView {
-                    want: want.clone(),
-                    have: have.to_string(),
+                    // A5: a zh item matched by id is named as copied, never by its id
+                    want: if self.zh_stack.is_some() {
+                        session.model().name_line.clone()
+                    } else {
+                        want.clone()
+                    },
+                    // A5: and so is what it is priced in (the TW list's name for the id)
+                    have: self
+                        .zh_stack
+                        .as_ref()
+                        .and(tw_static.as_deref())
+                        .and_then(|l| l.iter().find(|e| e.id == have))
+                        .map_or_else(|| have.to_string(), |e| e.text.clone()),
                     status: status.clone(),
                 }));
                 self.exchange_request = Some(request.clone());
@@ -1916,14 +2127,31 @@ impl AppState {
     pub fn act(&mut self, a: PanelAction) {
         let usable = self.usable_league();
         let Some(s) = self.session.as_mut() else {
-            // a placeholder panel (B2-2) can only be closed
+            // a placeholder panel (B2-2) can only be closed, or (C2) open the trade site
             if a == PanelAction::Close && self.placeholder.is_some() {
                 self.overlay.close();
                 self.close_session();
             }
+            if a == PanelAction::Trade {
+                if let Some(url) = self.placeholder.as_ref().map(|p| p.0.trade_link.clone()) {
+                    if !url.is_empty()
+                        && appraiser_shell::opener::url_openable(&url)
+                        && self.platform.open_url(&url).is_ok()
+                    {
+                        self.opened.push(url);
+                    }
+                }
+            }
             return;
         };
-        match s.apply(&a) {
+        let effect = s.apply(&a);
+        if matches!(a, PanelAction::ChooseUnique(_)) && effect != PanelEffect::Nothing {
+            self.unique_changed();
+        }
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        match effect {
             PanelEffect::Nothing => {}
             PanelEffect::Search { .. } if usable.is_none() => {
                 // B1-2: Search without a usable league asks for one; the worker is not asked

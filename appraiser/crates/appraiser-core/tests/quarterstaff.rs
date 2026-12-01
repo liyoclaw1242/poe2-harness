@@ -14,6 +14,7 @@ fn base(name: &str, sub: Option<&str>, tags: &[&str]) -> BaseEntry {
         tags: tags.iter().map(|t| t.to_string()).collect(),
         implicit: None,
         level: 1,
+        sig: None,
     }
 }
 

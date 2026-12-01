@@ -321,6 +321,20 @@ fn exalted_per_primary(ov: &ExchangeOverview) -> Option<f64> {
 }
 
 /// Finds the line for an item by its name (or id) and quotes it.
+/// B12a A4: by the static id first; when poe.ninja has no line under it, by the English name
+/// (the international static list's text for the same id).
+pub fn currency_quote_by(
+    ov: &ExchangeOverview,
+    id: &str,
+    english: Option<&str>,
+    stack: Option<u32>,
+) -> Option<CurrencyQuote> {
+    if ov.lines.iter().any(|l| l.id == id) {
+        return currency_quote(ov, id, stack);
+    }
+    english.and_then(|n| currency_quote(ov, n, stack))
+}
+
 pub fn currency_quote(
     ov: &ExchangeOverview,
     name: &str,

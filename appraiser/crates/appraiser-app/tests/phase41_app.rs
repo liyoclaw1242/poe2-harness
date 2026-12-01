@@ -56,6 +56,8 @@ fn data_dir() -> PathBuf {
                 base_type: "Sapphire Ring".into(),
                 league: None,
                 source: None,
+                lines: Vec::new(),
+                implicits: 0,
             }],
             &Meta {
                 schema_version: SCHEMA_VERSION,
@@ -115,9 +117,28 @@ fn now() -> u64 {
 }
 
 fn real_transport() -> TransportFactory {
+    // loopback only: a test never reaches a real site, whatever base it was given
+    struct LoopbackOnly(ReqwestTransport);
+    impl Transport for LoopbackOnly {
+        fn send(
+            &self,
+            req: &appraiser_net::transport::HttpRequest,
+        ) -> Result<appraiser_net::transport::HttpResponse, appraiser_net::transport::TransportError>
+        {
+            if req.url.starts_with("http://127.0.0.1:") || req.url.starts_with("http://localhost:")
+            {
+                self.0.send(req)
+            } else {
+                Err(appraiser_net::transport::TransportError::Connect(format!(
+                    "a test refused a request off loopback: {}",
+                    req.url
+                )))
+            }
+        }
+    }
     Arc::new(|| {
         ReqwestTransport::new(Duration::from_secs(5), Duration::from_secs(10))
-            .map(|t| Box::new(t) as Box<dyn Transport>)
+            .map(|t| Box::new(LoopbackOnly(t)) as Box<dyn Transport>)
             .map_err(|e| e.to_string())
     })
 }

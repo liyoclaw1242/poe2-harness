@@ -322,12 +322,16 @@ fn g2_5_no_environment_variable_redirects_a_client() {
     for p in files() {
         let r = rel(&p);
         if r.contains("/src/") && r.ends_with(".rs") && !r.ends_with("main.rs") {
-            assert!(
-                !std::fs::read_to_string(&p)
-                    .unwrap()
-                    .contains("std::env::var"),
-                "{r} reads the environment"
-            );
+            // the one exception: the network kill switch, which can only refuse requests, never
+            // redirect them (read once, by name, in the transport)
+            let src = std::fs::read_to_string(&p).unwrap();
+            let reads = src.matches("std::env::var").count();
+            let kill = if r.ends_with("appraiser-net/src/transport.rs") {
+                src.matches("std::env::var(NO_NETWORK_ENV)").count()
+            } else {
+                0
+            };
+            assert!(reads == kill && kill <= 1, "{r} reads the environment");
         }
     }
 }

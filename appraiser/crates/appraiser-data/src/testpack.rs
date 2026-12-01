@@ -164,6 +164,7 @@ fn base(
         tags: tags.iter().map(|t| t.to_string()).collect(),
         implicit: implicit.map(str::to_string),
         level,
+        sig: None,
     }
 }
 
@@ -246,6 +247,51 @@ pub fn bases() -> Vec<BaseEntry> {
 /// The mini pack, indexed.
 pub fn mini_pack() -> Pack {
     Pack::new(stats(), mods(), bases())
+}
+
+/// B12b test uniques: the phase-2 amulet twin with its lines, a ring, and a decoy amulet that
+/// shares one line with it (synthetic; written for these tests).
+pub fn uniques() -> Vec<appraiser_core::pack::UniqueEntry> {
+    let u = |name: &str, base: &str, implicits: usize, lines: &[&str]| {
+        appraiser_core::pack::UniqueEntry {
+            name: name.into(),
+            base_type: base.into(),
+            league: None,
+            source: None,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+            implicits,
+        }
+    };
+    vec![
+        u(
+            "Hollow Choir",
+            "Gold Amulet",
+            1,
+            &[
+                "(12-20)% increased Rarity of Items found",
+                "+(15-25) to Intelligence",
+                "+(30-50) to maximum Mana",
+                "+(20-30)% to Lightning Resistance",
+            ],
+        ),
+        u(
+            "Decoy Choir",
+            "Gold Amulet",
+            0,
+            &["+(30-50) to maximum Mana", "+(40-60) to maximum Life"],
+        ),
+        u(
+            "Test Band",
+            "Sapphire Ring",
+            0,
+            &["+(40-60) to maximum Life"],
+        ),
+    ]
+}
+
+/// The mini pack with [`uniques`].
+pub fn mini_pack_with_uniques() -> Pack {
+    mini_pack().with_uniques(uniques())
 }
 
 /// Traditional Chinese stat list for the zh fixtures: ids and texts as the TW site's public stat

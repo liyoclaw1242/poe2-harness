@@ -14,6 +14,8 @@ fn u(name: &str, base: &str, source: Option<&str>) -> UniqueEntry {
         base_type: base.into(),
         league: None,
         source: source.map(str::to_string),
+        lines: Vec::new(),
+        implicits: 0,
     }
 }
 

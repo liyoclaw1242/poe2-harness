@@ -5,6 +5,7 @@
 
 pub mod detail;
 pub mod exchange;
+pub mod identify;
 pub mod item;
 pub mod lang;
 pub mod link;
@@ -20,6 +21,7 @@ pub mod stats;
 pub mod text;
 pub mod tiers;
 pub mod uniques;
+pub mod zh_intl;
 
 pub use item::{parse, Item, Modifier, ParseError};
 pub use num::Num;

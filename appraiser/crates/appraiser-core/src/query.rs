@@ -142,6 +142,14 @@ pub struct QueryOptions {
     pub prop_mins: Vec<(String, f64)>,
     /// IL2: the base's item-level cap; RR2's Normal minimum is the smaller of level and cap.
     pub ilvl_cap: Option<u32>,
+    /// B12: zh text on the international realm whose names were resolved (a unique identified,
+    /// or a stackable matched by id): RL3's refusal does not apply.
+    pub zh_resolved: bool,
+    /// B12a: the English name of a stackable matched by id, for its base-type search.
+    pub english_type: Option<String>,
+    /// B12b U5: a unique not recognised: searched by `rarity: unique`, its class's category and
+    /// its matched modifiers (no name, no base).
+    pub unique_by_mods: bool,
 }
 
 impl Default for QueryOptions {
@@ -166,6 +174,9 @@ impl Default for QueryOptions {
             sockets_min: None,
             prop_mins: Vec::new(),
             ilvl_cap: None,
+            zh_resolved: false,
+            english_type: None,
+            unique_by_mods: false,
         }
     }
 }
@@ -404,6 +415,10 @@ pub struct BuiltQuery {
     pub unknown_class: Option<String>,
     /// Property filters sent (PF1).
     pub props: Vec<PropRow>,
+    /// B12a: a Traditional Chinese stackable matched by id whose English name is unknown (the
+    /// international static list is not cached): the body names no item, so it must never be
+    /// sent as an item search. The bulk exchange (by id) is unaffected.
+    pub needs_english_name: bool,
 }
 
 /// One pseudo filter.
@@ -649,6 +664,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     // RL3
     match (opts.realm, zh) {
         (Realm::Tw, false) => return Err(QueryError::EnglishOnTw),
+        (Realm::Intl, true) if opts.zh_resolved || opts.unique_by_mods => {}
         (Realm::Intl, true) => {
             let what = if unique && item.unidentified {
                 Some("an unidentified unique")
@@ -685,8 +701,15 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     let mut map_filters = Map::new();
     let mut equipment_filters = Map::new();
     let mut basic = false;
+    let mut needs_english_name = false;
 
-    if unique {
+    if unique && opts.unique_by_mods {
+        // U5: rarity unique, the class's category, and the modifiers below
+        type_filters.insert("rarity".into(), json!({ "option": "unique" }));
+        if let Some(cat) = category {
+            type_filters.insert("category".into(), json!({ "option": cat }));
+        }
+    } else if unique {
         if !item.unidentified {
             if let Some(n) = &item.name {
                 query.insert("name".into(), json!(n));
@@ -726,7 +749,13 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         }
     } else {
         basic = true;
-        if let Some(b) = &item.base_type {
+        needs_english_name = opts.zh_resolved && opts.english_type.is_none();
+        // B12a: a stackable matched by id searches by its English name
+        if let Some(b) = opts
+            .english_type
+            .as_ref()
+            .or(item.base_type.as_ref().filter(|_| !opts.zh_resolved))
+        {
             query.insert("type".into(), json!(b));
         }
         if rarity == "Gem" {
@@ -811,7 +840,9 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             let index = i + 1;
             let is_absorbed = absorbed.iter().any(|(a, _)| *a == index);
             let selected = match &opts.mods {
-                ModSelection::Default => !unique && default_selected(m.kind) && !is_absorbed,
+                ModSelection::Default => {
+                    (!unique || opts.unique_by_mods) && default_selected(m.kind) && !is_absorbed
+                }
                 ModSelection::All => true,
                 ModSelection::None => false,
                 ModSelection::Indices(ix) => ix.contains(&index),
@@ -1031,5 +1062,6 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         count_groups,
         props,
         unknown_class: unknown_class.filter(|_| equipment),
+        needs_english_name,
     })
 }

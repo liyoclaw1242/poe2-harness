@@ -85,6 +85,8 @@ pub struct Settings {
     /// PC1: buyout currency of item searches: `any` (default, no filter), `exalted_divine`,
     /// `exalted`, `divine` or `chaos`.
     pub price_currency: String,
+    /// B13 S3: search rare and magic items at once on open (off by default).
+    pub auto_search: bool,
     /// Remembered panel position per mode (LK4).
     pub panel_pos: BTreeMap<String, (i32, i32)>,
     /// Keys this version does not know, kept on rewrite.
@@ -119,6 +121,7 @@ impl Default for Settings {
             detected_language: "en".into(),
             display_currency: "exalted".into(),
             price_currency: "any".into(),
+            auto_search: false,
             panel_pos: BTreeMap::new(),
             extra: Map::new(),
         }
