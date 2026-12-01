@@ -56,6 +56,58 @@ pub struct Item {
     pub modifiers: Vec<Modifier>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<Unmatched>,
+    /// UL2: the section index of each modifier (parallel to `modifiers`); not serialised.
+    #[serde(skip)]
+    pub modifier_sections: Vec<usize>,
+    /// UL2: the section that holds the `Item Level:` line; not serialised.
+    #[serde(skip)]
+    pub item_level_section: Option<usize>,
+}
+
+/// UL1/UL2: how many modifier-section lines were understood, of how many counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LineCounts {
+    pub understood: usize,
+    pub total: usize,
+}
+
+impl LineCounts {
+    pub fn unmatched(&self) -> usize {
+        self.total - self.understood
+    }
+
+    /// UL2: at least two lines, and at least half of the counted lines, unmatched.
+    pub fn patch_day(&self) -> bool {
+        let u = self.unmatched();
+        u >= 2 && u * 2 >= self.total
+    }
+}
+
+impl Item {
+    /// UL1/UL2: counts only lines of sections that hold at least one matched modifier, or of a
+    /// rare or magic item's sections after the item-level line, so flavour text does not count.
+    pub fn line_counts(&self) -> LineCounts {
+        let rare_or_magic = matches!(self.rarity.as_deref(), Some("Rare" | "Magic"));
+        let counted = |section: usize| {
+            self.modifiers
+                .iter()
+                .zip(&self.modifier_sections)
+                .any(|(m, s)| *s == section && m.stat.is_some())
+                || (rare_or_magic && self.item_level_section.is_some_and(|l| section > l))
+        };
+        let understood: usize = self
+            .modifiers
+            .iter()
+            .zip(&self.modifier_sections)
+            .filter(|(_, s)| counted(**s))
+            .map(|(m, _)| m.lines.len())
+            .sum();
+        let unmatched = self.unmatched.iter().filter(|u| counted(u.section)).count();
+        LineCounts {
+            understood,
+            total: understood + unmatched,
+        }
+    }
 }
 
 /// A numeric property such as `Armour: 612 (augmented)`.
@@ -458,6 +510,7 @@ fn parse_mod_section(index: usize, lines: &[String], ctx: &Ctx, item: &mut Item)
                     ),
                     None => (Vec::new(), Vec::new()),
                 };
+                item.modifier_sections.push(index);
                 item.modifiers.push(Modifier {
                     kind,
                     lines: used,
@@ -556,7 +609,11 @@ pub fn parse(text: &str, pack: &Pack) -> Result<Item, ParseError> {
         } else if let Some(n) = after(&lines[0], s.note) {
             item.note = Some(n.to_string());
         } else if is_data_section(s, lines) {
+            let had_level = item.item_level.is_some();
             parse_data(s, lines, &mut item);
+            if !had_level && item.item_level.is_some() {
+                item.item_level_section = Some(i);
+            }
         } else {
             parse_mod_section(i, lines, &ctx, &mut item);
         }

@@ -116,3 +116,7 @@ textarea.log { min-height: 420px; }
 .buttons.small { margin-top: 4px; }
 .hint { overflow-wrap: anywhere; }
 .searched-as { margin: 2px 0; opacity: 0.85; overflow-wrap: anywhere; }
+/* (m) round 2: counts, the patch-day note and its list ages, the Data line; B10-3 rules hold */
+.lines-count, .patch-day, .ages li, .unreadable, .data-line, .typed .help { overflow-wrap: anywhere; }
+.typed { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.typed input.text { flex: 1 1 10em; min-width: 0; max-width: 100%; }

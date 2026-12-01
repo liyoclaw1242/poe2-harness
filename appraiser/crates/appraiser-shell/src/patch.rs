@@ -152,6 +152,35 @@ pub fn apply_patch(
     patch: &Value,
     leagues: &BTreeMap<String, Vec<String>>,
 ) -> Result<Applied, Vec<FieldError>> {
+    apply_patch_typed(current, patch, leagues, &[])
+}
+
+/// LG2: a typed league (1 to 64 characters, no control characters, trimmed); empty clears it.
+pub fn typed_league(l: &str) -> Result<String, Msg> {
+    let t = l.trim();
+    // a league of dots only would be a dot segment of the request path (URL parsing removes
+    // `.`/`..` even percent-encoded); format characters (bidi overrides, zero-width) hide text
+    let format = |c: char| {
+        matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{00AD}' | '\u{061C}' | '\u{180E}')
+    };
+    if t.chars().count() > 64
+        || t.chars().any(|c| c.is_control() || format(c))
+        || (!t.is_empty() && t.chars().all(|c| c == '.'))
+    {
+        return Err(Msg::new("field.league_text"));
+    }
+    Ok(t.to_string())
+}
+
+/// The same, where `typed_realms` may take a league typed by hand (LG2: no stored list, or the
+/// last fetch failed).
+pub fn apply_patch_typed(
+    current: &Settings,
+    patch: &Value,
+    leagues: &BTreeMap<String, Vec<String>>,
+    typed_realms: &[&str],
+) -> Result<Applied, Vec<FieldError>> {
     let Some(obj) = patch.as_object() else {
         return Err(vec![err("patch", Msg::new("field.patch"))]);
     };
@@ -170,12 +199,19 @@ pub fn apply_patch(
                             return Err(Msg::new("field.unknown_realm").p("realm", realm));
                         }
                         let l = l.as_str().ok_or_else(|| Msg::new("field.text"))?;
+                        let typed = typed_realms.contains(&realm.as_str());
+                        let owned = if typed {
+                            typed_league(l)?
+                        } else {
+                            l.to_string()
+                        };
+                        let l = owned.as_str();
                         let known = leagues
                             .get(realm)
                             .is_some_and(|ls| ls.iter().any(|x| x == l));
                         // B8-3: the league already configured is never an error
                         let unchanged = current.leagues.get(realm).is_some_and(|x| x == l);
-                        if !l.is_empty() && !known && !unchanged {
+                        if !typed && !l.is_empty() && !known && !unchanged {
                             return Err(Msg::new("field.league_not_stored")
                                 .p("league", l)
                                 .p("realm", realm));

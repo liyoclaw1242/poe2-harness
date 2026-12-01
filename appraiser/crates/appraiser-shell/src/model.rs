@@ -96,6 +96,16 @@ pub enum ErrorState {
         repeat: bool,
         link: String,
     },
+    /// SC1: the site answered in a form this version does not understand; what was being read,
+    /// and the answer's key skeleton (names only) for Report. The filters stay; Trade, Copy link
+    /// and Report still work.
+    SiteChanged {
+        what: String,
+        skeleton: String,
+        link: String,
+    },
+    /// LG4: the trade site does not know the configured league.
+    UnknownLeague(String),
 }
 
 impl ErrorState {
@@ -114,6 +124,12 @@ impl ErrorState {
             }
             ErrorState::InvalidLimit(m) => format!("Stopped: {m}"),
             ErrorState::Network(m) => format!("Network error: {m}"),
+            ErrorState::SiteChanged { what, link, .. } => format!(
+                "The trade site answered in a form this version does not understand (reading {what}). The Trade link still works: {link}"
+            ),
+            ErrorState::UnknownLeague(l) => format!(
+                "The league '{l}' is not known to the trade site; check its spelling or refresh the league list"
+            ),
             ErrorState::TooComplex { link, .. } => format!(
                 "The trade site refused the search as too complex. Untick some modifiers, or prefer the totals to their separate lines. The Trade link may still work: {link}"
             ),
@@ -157,6 +173,10 @@ pub struct SearchOptionsView {
     pub copied_rarity: Option<String>,
     /// LT4: the exchange request of an exchange check.
     pub exchange: Option<ExchangeView>,
+    /// UC1: the copied class when it is not in the category table (no category is sent).
+    pub unknown_class: Option<String>,
+    /// UC2: the "search this base type" tick, offered for rare and magic checks.
+    pub base: Option<bool>,
     /// `type_filters.category.option`.
     pub category: Option<String>,
     /// `query.type`.
@@ -208,6 +228,15 @@ pub struct PanelModel {
     pub offer_available: bool,
     /// CL1: "Link copied." until the selection changes.
     pub link_copied: bool,
+    /// UL1: (understood, counted) modifier-section lines, when some were not understood.
+    pub lines: Option<(usize, usize)>,
+    /// UL2: the patch-day note: one line per list in use with its age, and the realm whose
+    /// lists the "Update the lists" button refreshes.
+    pub patch_day: Option<(Vec<Msg>, String)>,
+    /// TD3: (unreadable, all) entries of the last result, when some could not be read.
+    pub unreadable: Option<(usize, usize)>,
+    /// SC5: three "site changed" answers in a row: a newer version may be needed.
+    pub newer_version: bool,
 }
 
 /// What the user did in the panel (UI1).
@@ -241,6 +270,8 @@ pub enum PanelAction {
     ClearAll,
     /// LT2: one search with another listing type, by the user's press.
     SearchAs(String),
+    /// UC2: the base type on or off for this check.
+    SetBase(bool),
 }
 
 /// What the application should do after an action.
@@ -336,6 +367,8 @@ pub struct PanelSession {
     exchange: Option<ExchangeView>,
     /// LT3: the listing type of the last search sent.
     searched_status: Option<String>,
+    /// LT2/JS1: the total of the last result.
+    last_total: Option<u64>,
 }
 
 impl PanelSession {
@@ -364,6 +397,7 @@ impl PanelSession {
             model: PanelModel::default(),
             exchange: None,
             searched_status: None,
+            last_total: None,
         };
         s.rebuild();
         Ok(s)
@@ -452,27 +486,37 @@ impl PanelSession {
                     },
                 };
                 let tier = self.tiers.iter().find(|t| t.index == index);
-                let tier_label = tier.map(|t| match t.candidates.first() {
-                    Some(c) => {
-                        let range = c
-                            .range
-                            .iter()
-                            .map(|r| {
-                                if r[0] == r[1] {
-                                    fmt_num(r[0])
-                                } else {
-                                    format!("{}–{}", fmt_num(r[0]), fmt_num(r[1]))
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        Msg::new("tier.label")
-                            .p("tier", c.tier)
-                            .p("count", c.tier_count)
-                            .p("range", range)
-                    }
-                    None => Msg::new("tier.unknown"),
-                });
+                // UC4: an unknown class never blocks tiers silently
+                // UC4: an unknown class keeps the candidates inference found, and says "unknown
+                // for this class" only where it found none
+                let unknown = self.built.unknown_class.is_some()
+                    && md.stat.is_some()
+                    && tier.is_none_or(|t| t.candidates.is_empty());
+                let tier_label = if unknown {
+                    Some(Msg::new("tier.unknown_class"))
+                } else {
+                    tier.map(|t| match t.candidates.first() {
+                        Some(c) => {
+                            let range = c
+                                .range
+                                .iter()
+                                .map(|r| {
+                                    if r[0] == r[1] {
+                                        fmt_num(r[0])
+                                    } else {
+                                        format!("{}–{}", fmt_num(r[0]), fmt_num(r[1]))
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            Msg::new("tier.label")
+                                .p("tier", c.tier)
+                                .p("count", c.tier_count)
+                                .p("range", range)
+                        }
+                        None => Msg::new("tier.unknown"),
+                    })
+                };
                 let tier_title = tier
                     .and_then(|t| t.candidates.first())
                     .map(|c| format!("{} ({}, {})", c.key, c.affix_name, c.affix_type));
@@ -515,6 +559,18 @@ impl PanelSession {
         m.class_text = item.item_class_text.clone().or(item.item_class.clone());
         m.request_preview = self.body.to_string();
         m.search_options = search_options(&self.body, item, &self.opts, self.exchange.as_ref());
+        // UC1, UC2: the unknown class, and the base tick for rare and magic checks (not where
+        // a Traditional Chinese base cannot be sent on the international realm)
+        m.search_options.unknown_class = self.built.unknown_class.clone();
+        let zh_on_intl = item.language == Some(appraiser_core::lang::Language::ZhTw)
+            && self.opts.realm == Realm::Intl;
+        m.search_options.base = (matches!(item.rarity.as_deref(), Some("Rare" | "Magic"))
+            && m.search_options.rarity_choice.is_some()
+            && !zh_on_intl)
+            .then_some(self.opts.include_base);
+        // UL1: how many modifier lines were understood, when not all
+        let c = item.line_counts();
+        m.lines = (c.unmatched() > 0).then_some((c.understood, c.total));
         // LT3: `result_status` is set only when a result arrives (set_result_total)
         m.trade_link = match &m.search_id {
             Some(id) => search_link_realm(self.opts.realm, &self.league, id),
@@ -643,6 +699,13 @@ impl PanelSession {
             PanelAction::Trade => PanelEffect::Open(self.model.trade_link.clone()),
             PanelAction::Report => PanelEffect::Report,
             PanelAction::Close => PanelEffect::Close,
+            PanelAction::SetBase(on) => {
+                if self.model.search_options.base.is_some() {
+                    self.opts.include_base = *on;
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
         }
     }
 
@@ -666,6 +729,27 @@ impl PanelSession {
         self.rebuild();
     }
 
+    /// UL2: the patch-day note (set by the application, which knows the lists' ages).
+    pub fn set_patch_day(&mut self, note: Option<(Vec<Msg>, String)>) {
+        self.model.patch_day = note;
+    }
+
+    /// TD3: how many entries of the last result could not be read.
+    pub fn set_unreadable(&mut self, skipped: usize, all: usize) {
+        self.model.unreadable = (skipped > 0).then_some((skipped, all));
+    }
+
+    /// SC5: a newer version may be needed.
+    pub fn set_newer_version(&mut self, on: bool) {
+        self.model.newer_version = on;
+    }
+
+    /// JS1: the listing status the result was searched with, from the job.
+    pub fn set_result_status(&mut self, status: &str) {
+        self.model.result_status = Some(status.to_string());
+        self.model.offer_available = self.last_total == Some(0) && status == "securable";
+    }
+
     /// CL1: the link was copied.
     pub fn set_link_copied(&mut self) {
         self.model.link_copied = true;
@@ -679,6 +763,7 @@ impl PanelSession {
     /// LT2: the search result arrived with this total; an empty `securable` result offers one
     /// wider search (never run by itself).
     pub fn set_result_total(&mut self, total: u64) {
+        self.last_total = Some(total);
         self.model.result_status = self.searched_status.clone();
         self.model.offer_available =
             total == 0 && self.searched_status.as_deref() == Some("securable");
@@ -789,6 +874,8 @@ fn search_options(
         rarity_choice,
         copied_rarity,
         exchange: exchange.cloned(),
+        unknown_class: None,
+        base: None,
         rarity,
         category: s(&tf["category"]["option"]),
         base_type: s(&q["type"]),

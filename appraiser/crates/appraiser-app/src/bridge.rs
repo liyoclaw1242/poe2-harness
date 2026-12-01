@@ -101,6 +101,10 @@ pub enum UiAction {
     SearchAs {
         status: String,
     },
+    /// UC2: search this base type (rare and magic checks).
+    SetBase {
+        on: bool,
+    },
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -172,6 +176,10 @@ pub fn error_msg(e: &ErrorState) -> Msg {
         ErrorState::Challenge { link, .. } => Msg::new("err.challenge").p("link", link),
         ErrorState::InvalidLimit(_) => Msg::new("err.invalid_limit"),
         ErrorState::Network(_) => Msg::new("err.network"),
+        ErrorState::SiteChanged { what, .. } => {
+            Msg::new("err.site_changed").k("what", what_key(what))
+        }
+        ErrorState::UnknownLeague(l) => Msg::new("err.unknown_league").p("league", l),
         ErrorState::TooComplex { repeat: false, .. } => Msg::new("err.too_complex"),
         ErrorState::TooComplex { repeat: true, .. } => Msg::new("err.too_complex_repeat"),
     }
@@ -180,6 +188,18 @@ pub fn error_msg(e: &ErrorState) -> Msg {
 /// Renders one message in a language (falling back to English).
 fn t(lang: &str, m: &Msg) -> String {
     i18n::text(lang, m).0
+}
+
+/// SC1: what was being read, as a label.
+fn what_key(what: &str) -> &'static str {
+    match what {
+        "search" => "what.search",
+        "fetch" => "what.fetch",
+        "exchange" => "what.exchange",
+        "leagues" => "what.leagues",
+        w if w.starts_with("data") => "what.data",
+        _ => "what.ninja",
+    }
 }
 
 /// LT1: the label of a listing type (the TW site's words in zh-TW, Z4).
@@ -283,6 +303,13 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
             lang,
             &Msg::new("search.category").p("category", class_text.unwrap_or(c)),
         ));
+    } else if let Some(u) = &so.unknown_class {
+        // UC1: no category is sent, and the panel says why
+        lines.push(t(lang, &Msg::new("search.category_unknown").p("class", u)));
+    }
+    if let Some(on) = so.base {
+        // UC2: the base-type tick for rare and magic checks
+        v["base"] = json!({ "text": i18n::key(lang, "search.base_toggle"), "on": on });
     }
     if let Some(n) = &so.name {
         lines.push(t(lang, &Msg::new("search.name").p("name", n)));
@@ -450,6 +477,18 @@ fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
             .as_deref()
             .map(|s| t(lang, &Msg::new("price.searched_as").k("status", status_key(s)))),
         "offer_available": m.offer_available,
+        // UL1, UL2, TD3, SC5
+        "lines_line": m.lines.map(|(u, n)| t(lang, &Msg::new("ul.understood").p("understood", u).p("total", n))),
+        "patch_day": m.patch_day.as_ref().map(|(ages, realm)| json!({
+            "text": i18n::key(lang, "ul.patch_day"),
+            "ages": ages.iter().map(|a| t(lang, a)).collect::<Vec<_>>(),
+            "realm": realm,
+        })),
+        "unreadable": m.unreadable.map(|(s, n)| t(lang, &Msg::new("td.unreadable").p("skipped", s).p("all", n))),
+        "newer_version": m.newer_version.then(|| t(
+            lang,
+            &Msg::new("sc.newer_version").p("url", appraiser_shell::opener::RELEASES_URL),
+        )),
     })
 }
 
@@ -520,6 +559,9 @@ pub fn get_view(app: &AppState) -> Value {
         "rate_state": t(lang, &rate),
         "rate": t(lang, &app.cached_divine_rate().unwrap_or_else(|| Msg::new("menu.divine_rate_none"))),
         "ui_language": s.ui_language,
+        // UL3, UL4
+        "data_line": app.data_line(),
+        "update_lists": i18n::key(lang, "menu.update_lists"),
     });
     v
 }
@@ -587,6 +629,7 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("clear_all", &[]),
             ("copy_link", &[]),
             ("search_as", &["status"]),
+            ("set_base", &["on"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -676,6 +719,7 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::ClearAll => app.act(PanelAction::ClearAll),
         UiAction::CopyLink => app.copy_link()?,
         UiAction::SearchAs { status } => app.act(PanelAction::SearchAs(status)),
+        UiAction::SetBase { on } => app.act(PanelAction::SetBase(on)),
     }
     Ok(get_view(app))
 }

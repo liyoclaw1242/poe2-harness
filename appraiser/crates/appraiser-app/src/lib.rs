@@ -68,6 +68,41 @@ impl appraiser_shell::platform::Clock for ShellClock {
 /// The display units' table keys (listed so every key is visibly used).
 pub const UNIT_KEYS: [&str; 3] = ["unit.chaos", "unit.exalted", "unit.divine"];
 
+/// UL3: (pack date, PoB commit, intl stat fetch time, TW stat fetch time).
+type DataInfo = (String, String, Option<u64>, Option<u64>);
+
+/// JS1: the listing status a search body sends.
+fn status_of(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["query"]["status"]["option"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// UL2/UL5: the label key of a data list.
+fn list_key(kind: &str) -> &'static str {
+    match kind {
+        "stats" => "list.stats",
+        "items" => "list.items",
+        _ => "list.static",
+    }
+}
+
+/// `YYYY-MM-DD` (UTC) of a time in milliseconds.
+pub fn ymd(ms: u64) -> String {
+    let days = (ms / 86_400_000) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// CL1: how many copied links the state keeps (tests read them).
 const COPIED_KEPT: usize = 16;
 /// B6-3: the key of what the panel says when the copy key could not be sent.
@@ -185,6 +220,13 @@ pub struct AppState {
     copied: Vec<String>,
     /// LT4: the bulk-exchange request of the open check (shown and walked).
     exchange_request: Option<serde_json::Value>,
+    /// SC3: key skeletons already written to the log this run.
+    skeletons_logged: std::collections::HashSet<String>,
+    /// SC5: "site changed" answers in a row, per kind of response.
+    site_changed_run: HashMap<String, u32>,
+    /// UL3: the Data line's facts (pack date, PoB commit, per-realm stat fetch time), read once
+    /// and again after a refresh, not on every view build.
+    data_info: std::cell::RefCell<Option<DataInfo>>,
 }
 
 impl AppState {
@@ -254,6 +296,9 @@ impl AppState {
             opened: Vec::new(),
             copied: Vec::new(),
             exchange_request: None,
+            skeletons_logged: std::collections::HashSet::new(),
+            site_changed_run: HashMap::new(),
+            data_info: std::cell::RefCell::new(None),
         };
         app.leagues = app
             .hub
@@ -383,7 +428,60 @@ impl AppState {
     pub fn settings_view(&self) -> serde_json::Value {
         let mut v = self.hub.view(&self.notes);
         v["first_launch"] = serde_json::json!(self.first_launch);
+        v["data_line"] = serde_json::json!(self.data_line());
         v
+    }
+
+    /// UL3: the pack's date and PoB commit, and per realm the fetch date of the refreshed
+    /// lists or "not refreshed". Reads files only; no request.
+    pub fn data_line(&self) -> String {
+        let cached = self.data_info.borrow().clone();
+        let info = match cached {
+            Some(i) => i,
+            None => {
+                let i = self.read_data_info();
+                *self.data_info.borrow_mut() = Some(i.clone());
+                i
+            }
+        };
+        let (date, commit, intl, tw) = info;
+        let mut m = Msg::new("data.line")
+            .p("pack_date", date)
+            .p("commit", commit);
+        for (realm, t) in [("intl", intl), ("tw", tw)] {
+            m = match t {
+                Some(t) => m.p(realm, ymd(t)),
+                None => m.k(realm, "data.not_refreshed"),
+            };
+        }
+        i18n::text(self.language(), &m).0
+    }
+
+    fn read_data_info(&self) -> DataInfo {
+        let (date, commit) = self
+            .cfg
+            .data_dir
+            .as_ref()
+            .and_then(|d| std::fs::read_to_string(d.join("meta.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .map(|v| {
+                let s = |k: &str, n: usize| {
+                    v[k].as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(n)
+                        .collect::<String>()
+                };
+                (s("generated_at", 10), s("pob_commit", 8))
+            })
+            .unwrap_or_default();
+        let fetched = |realm: &str| {
+            self.cfg
+                .cache_dir
+                .as_deref()
+                .and_then(|c| appraiser_data::refresh::fetched_at(c, realm, "stats"))
+        };
+        (date, commit, fetched("intl"), fetched("tw"))
     }
 
     /// Stored league lists per realm.
@@ -623,9 +721,17 @@ impl AppState {
             .clone()
             .unwrap_or_else(|| site_for(r).to_string());
         self.log(LogCategory::Net, &format!("refresh data for {realm}"));
+        // UL5: a first intl refresh is measured against the pack's stat count; the TW realm has
+        // no list in the pack, so a first TW refresh is measured by "parses and is not empty"
+        let pack_stats = if r == Realm::Intl {
+            self.catalog(r).map(|c| c.pack_stats).unwrap_or(0)
+        } else {
+            0
+        };
         self.submit(Job::RefreshData {
             base,
             realm: realm.to_string(),
+            pack_stats,
         });
         Ok(())
     }
@@ -690,7 +796,7 @@ impl AppState {
             .join(appraiser_core::link::percent_encode(league))
             .join("Currency.json");
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-        let ov = ninja::parse_exchange_overview(&v["response"].to_string()).ok()?;
+        let ov = appraiser_net::decode::decode_ninja_exchange(&v["response"].to_string()).ok()?;
         let q = ninja::currency_quote(&ov, "divine", None)?;
         // in the display unit (exalted when the unit is divine itself)
         let unit = match self.display_currency() {
@@ -844,12 +950,30 @@ impl AppState {
         let current = self.session_id;
         match ev {
             Event::Done { .. } => self.pending = self.pending.saturating_sub(1),
-            Event::DataRefreshed { realm, error } => match error {
+            Event::DataRefreshed {
+                realm,
+                error,
+                rejected,
+            } => match error {
                 None => {
                     self.log(LogCategory::Net, &format!("data for {realm} refreshed"));
-                    // B3-1: the catalog is rebuilt before the next parse
+                    // UL5: a broken list was kept aside; the old one stays, and we say so
+                    for (kind, reason) in &rejected {
+                        self.log(
+                            LogCategory::Error,
+                            &format!("{kind} list for {realm} rejected: {reason}"),
+                        );
+                    }
+                    let rejected_msg = rejected
+                        .first()
+                        .map(|(kind, _)| Msg::new("msg.list_rejected").k("list", list_key(kind)));
+                    // B3-1: the catalog is rebuilt before the next parse; UL3's facts too
                     self.catalogs.clear();
+                    *self.data_info.borrow_mut() = None;
                     self.reparse_open_item();
+                    if rejected_msg.is_some() {
+                        self.message = rejected_msg;
+                    }
                 }
                 Some(e) => {
                     self.log(
@@ -866,8 +990,22 @@ impl AppState {
             Event::Leagues(l) => {
                 self.log(LogCategory::Net, &format!("{} leagues fetched", l.len()));
                 let realm = self.realm_at_start.clone();
-                self.hub.store_leagues(&realm, l.clone());
-                self.leagues = l;
+                // LG3: an empty answer never empties a stored list
+                if l.is_empty() {
+                    self.hub.set_leagues_error(Some("lg.reason.site_changed"));
+                } else {
+                    self.hub.store_leagues(&realm, l.clone());
+                    self.hub.set_leagues_error(None);
+                    self.leagues = l;
+                }
+            }
+            Event::LeaguesFailed { reason, detail } => {
+                // LG1, LG3: nothing is blocked or emptied; the settings window says why
+                self.log(
+                    LogCategory::Net,
+                    &format!("league list not fetched: {detail}"),
+                );
+                self.hub.set_leagues_error(Some(reason));
             }
             Event::Request { line, headers } => {
                 self.log(LogCategory::Net, &line);
@@ -897,7 +1035,12 @@ impl AppState {
                 id,
                 total,
                 listings,
+                status,
+                skipped,
             } if session == current => {
+                // SC5: a readable search and fetch end their runs
+                self.site_changed_run.remove("search");
+                self.site_changed_run.remove("fetch");
                 self.log(
                     LogCategory::Price,
                     &format!(
@@ -905,10 +1048,16 @@ impl AppState {
                         listings.len()
                     ),
                 );
+                let listings_len = listings.len();
                 self.last_listings = Some((listings, total));
                 if let Some(s) = self.session.as_mut() {
                     s.set_search_id(id);
                     s.set_result_total(total);
+                    // JS1: labelled by what the job sent, not by the controls now
+                    s.set_result_status(&status);
+                    // TD3: entries that could not be read, of all the result held
+                    s.set_unreadable(skipped, listings_len + skipped);
+                    s.set_newer_version(false);
                     s.set_error(None);
                 }
                 self.push_listing_blocks();
@@ -926,7 +1075,7 @@ impl AppState {
                 exchange,
             } => {
                 if exchange && kind == "Currency" {
-                    self.currency = ninja::parse_exchange_overview(&body).ok();
+                    self.currency = appraiser_net::decode::decode_ninja_exchange(&body).ok();
                     self.currency_at = Some(self.now());
                     // the rate arrived after the listings: convert them now
                     if self.last_listings.is_some() {
@@ -946,7 +1095,17 @@ impl AppState {
                 kind,
                 retry_after_s,
                 ninja,
+                site,
             } if session == current => {
+                // SC3: the key skeleton once per distinct skeleton per run
+                if let Some((what, skeleton)) = &site {
+                    if self.skeletons_logged.insert(skeleton.clone()) {
+                        self.log(
+                            LogCategory::Net,
+                            &format!("site changed ({what}): keys {skeleton}"),
+                        );
+                    }
+                }
                 if ninja {
                     self.log(LogCategory::Net, &format!("poe.ninja: {error}"));
                     if let Some(s) = self.session.as_mut() {
@@ -966,6 +1125,24 @@ impl AppState {
                     }),
                     FailKind::InvalidLimit => Some(ErrorState::InvalidLimit(error)),
                     // QC3/QC5: the filters stay as they are; the Trade link is offered
+                    FailKind::SiteChanged => {
+                        // SC5: three in a row suggest a newer version
+                        let (what, skeleton) = site.clone().unwrap_or_default();
+                        let run = self.site_changed_run.entry(what.clone()).or_insert(0);
+                        *run += 1;
+                        let newer = *run >= 3;
+                        if let Some(s) = self.session.as_mut() {
+                            s.set_newer_version(newer);
+                        }
+                        Some(ErrorState::SiteChanged {
+                            what,
+                            skeleton,
+                            link: link.clone(),
+                        })
+                    }
+                    FailKind::UnknownLeague => Some(ErrorState::UnknownLeague(
+                        self.usable_league().unwrap_or_default(),
+                    )),
                     FailKind::TooComplex(repeat) => Some(ErrorState::TooComplex {
                         message: error,
                         repeat,
@@ -993,6 +1170,22 @@ impl AppState {
         let Some(req) = self.ninja_request.clone() else {
             return;
         };
+        // SC4: an unreadable poe.ninja body fails its own block only, with this wording
+        let unreadable = if exchange {
+            appraiser_net::decode::decode_ninja_exchange(body).is_err()
+        } else {
+            appraiser_net::decode::decode_ninja_items(body).is_err()
+        };
+        if unreadable {
+            self.log(LogCategory::Net, "poe.ninja answered in an unknown form");
+            if let Some(s) = self.session.as_mut() {
+                s.push_price(PriceBlock {
+                    kind: PriceKind::Ninja,
+                    lines: vec![Msg::new("price.site_changed").k("what", "what.ninja")],
+                });
+            }
+            return;
+        }
         let line = match (&req, exchange) {
             (
                 NinjaRequest::Items {
@@ -1003,33 +1196,36 @@ impl AppState {
                 false,
             ) if k == kind => {
                 let primary = ninja::overview_primary(body).unwrap_or_else(|| "divine".into());
-                ninja::parse_item_overview(body).ok().map(|items| {
-                    match items
-                        .iter()
-                        .find(|i| &i.name == name && (base.is_none() || i.base_type == *base))
-                    {
-                        Some(i) => {
-                            let m = match i.count {
-                                Some(c) => Msg::new("price.ninja_item_count").p("count", c),
-                                None => Msg::new("price.ninja_item"),
+                appraiser_net::decode::decode_ninja_items(body)
+                    .ok()
+                    .map(|items| {
+                        match items
+                            .iter()
+                            .find(|i| &i.name == name && (base.is_none() || i.base_type == *base))
+                        {
+                            Some(i) => {
+                                let m = match i.count {
+                                    Some(c) => Msg::new("price.ninja_item_count").p("count", c),
+                                    None => Msg::new("price.ninja_item"),
+                                }
+                                .p("price", fmt(i.price))
+                                .p("primary", &primary);
+                                if i.low_confidence {
+                                    Msg::new("price.ninja_item_low")
+                                        .p("price", fmt(i.price))
+                                        .p("primary", &primary)
+                                } else {
+                                    m
+                                }
                             }
-                            .p("price", fmt(i.price))
-                            .p("primary", &primary);
-                            if i.low_confidence {
-                                Msg::new("price.ninja_item_low")
-                                    .p("price", fmt(i.price))
-                                    .p("primary", &primary)
-                            } else {
-                                m
-                            }
+                            None => Msg::new("price.ninja_none"),
                         }
-                        None => Msg::new("price.ninja_none"),
-                    }
-                })
+                    })
             }
             (NinjaRequest::Exchange { kind: k, name }, true) if k == kind => {
-                ninja::parse_exchange_overview(body).ok().map(|ov| {
-                    match ninja::currency_quote(&ov, name, None) {
+                appraiser_net::decode::decode_ninja_exchange(body)
+                    .ok()
+                    .map(|ov| match ninja::currency_quote(&ov, name, None) {
                         Some(q) => match q.rate_exalted {
                             Some(e) => Msg::new("price.ninja_quote_exalted").p("exalted", fmt(e.0)),
                             None => Msg::new("price.ninja_quote"),
@@ -1038,8 +1234,7 @@ impl AppState {
                         .p("rate", fmt(q.rate_primary.0))
                         .p("primary", &q.primary),
                         None => Msg::new("price.ninja_none_currency").p("name", name),
-                    }
-                })
+                    })
             }
             _ => None,
         };
@@ -1245,9 +1440,12 @@ impl AppState {
                 lines,
             });
             if !conv_lines.is_empty() {
+                // JS2: the unit toggle re-renders by design, so the block says what it shows in
+                let mut lines = vec![Msg::new("price.shown_in").k("unit", &unit_key)];
+                lines.extend(conv_lines);
                 s.push_price(PriceBlock {
                     kind: PriceKind::Converted,
-                    lines: conv_lines,
+                    lines,
                 });
             }
         }
@@ -1257,8 +1455,18 @@ impl AppState {
         let Some(body) = &self.exchange_body else {
             return;
         };
-        let Ok((_, offers)) = exchange::parse_exchange_response(body) else {
-            return;
+        let offers = match appraiser_net::decode::decode_exchange(body) {
+            Ok((_, offers)) => offers,
+            Err(_) => {
+                // SC4: the exchange block fails on its own, with the site-changed wording
+                if let Some(s) = self.session.as_mut() {
+                    s.push_price(PriceBlock {
+                        kind: PriceKind::Exchange,
+                        lines: vec![Msg::new("price.site_changed").k("what", "what.exchange")],
+                    });
+                }
+                return;
+            }
         };
         // CF3 reference: poe.ninja's rate for the pair (have per want), when known
         let reference = match (&self.currency, &self.exchange_pair) {
@@ -1280,6 +1488,17 @@ impl AppState {
             line.push(Msg::new("price.exchange_median").p("median", fmt(m.0)));
         } else if s.label.is_some() {
             line.push(Msg::new("price.exchange_thin"));
+        }
+        // JS2: the exchange block names the status its request was sent with
+        if let Some(st) = self
+            .exchange_request
+            .as_ref()
+            .and_then(|r| r["query"]["status"]["option"].as_str())
+        {
+            line.insert(
+                0,
+                Msg::new("price.exchange_status").k("status", crate::bridge::status_key(st)),
+            );
         }
         if let Some(sess) = self.session.as_mut() {
             sess.push_price(PriceBlock {
@@ -1490,6 +1709,34 @@ impl AppState {
             })
             .map(|e| (e.id.clone(), e.group.clone()));
         let mut session = PanelSession::new(text.to_string(), item, tiers, opts, league.clone())?;
+        // UL2: half or more of the counted lines not understood: the patch-day note with the
+        // age of each list in use, and Update the lists for this realm
+        if session.item().line_counts().patch_day() {
+            let pack_date = self
+                .catalogs
+                .get(realm.name())
+                .map(|c| c.pack_date.clone())
+                .unwrap_or_default();
+            let ages = ["stats", "items", "static"]
+                .iter()
+                .map(|kind| {
+                    let t =
+                        self.cfg.cache_dir.as_deref().and_then(|c| {
+                            appraiser_data::refresh::fetched_at(c, realm.name(), kind)
+                        });
+                    match t {
+                        Some(t) => Msg::new("ul.age_fetched")
+                            .k("list", list_key(kind))
+                            .p("date", ymd(t)),
+                        None if *kind == "stats" => Msg::new("ul.age_pack")
+                            .k("list", list_key(kind))
+                            .p("date", &pack_date),
+                        None => Msg::new("ul.age_none").k("list", list_key(kind)),
+                    }
+                })
+                .collect();
+            session.set_patch_day(Some((ages, realm.name().to_string())));
+        }
         for n in self.notes.clone() {
             session.add_note(n);
         }
@@ -1561,6 +1808,7 @@ impl AppState {
                 league: league.clone(),
                 body: session.body(),
                 fetch: 10,
+                status: status_of(&session.body()),
             });
         }
         if plan.exchange {
@@ -1627,12 +1875,14 @@ impl AppState {
                         exchange: true,
                     });
                 }
+                let status = status_of(&body);
                 self.submit(Job::Search {
                     session: id,
                     base,
                     league,
                     body,
                     fetch: 10,
+                    status,
                 });
             }
             PanelEffect::Open(url) => {
@@ -1644,12 +1894,18 @@ impl AppState {
             }
             PanelEffect::Report => {
                 let lang = s.model().language.clone().unwrap_or_else(|| "en".into());
-                let url = appraiser_shell::report::report_url(
+                // SC2: a "site changed" state adds the answer's key names, never values
+                let skeleton = match &s.model().error {
+                    Some(ErrorState::SiteChanged { skeleton, .. }) => Some(skeleton.as_str()),
+                    _ => None,
+                };
+                let url = appraiser_shell::report::report_url_with_skeleton(
                     env!("CARGO_PKG_VERSION"),
                     &s.model().realm,
                     &lang,
                     s.item_text(),
                     s.body_json(),
+                    skeleton,
                 );
                 if appraiser_shell::opener::url_openable(&url)
                     && self.platform.open_url(&url).is_ok()
@@ -1925,6 +2181,21 @@ pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
     if let Some(sess) = app.session.as_mut() {
         let long = "a".repeat(60);
         sess.add_note(Msg::new("note.not_in_static"));
+        // (m) C2: the round-2 notes in the fixture too
+        sess.set_patch_day(Some((
+            vec![
+                Msg::new("ul.age_fetched")
+                    .k("list", "list.stats")
+                    .p("date", "2026-12-01"),
+                Msg::new("ul.age_pack")
+                    .k("list", "list.items")
+                    .p("date", "2026-11-30"),
+                Msg::new("ul.age_none").k("list", "list.static"),
+            ],
+            "intl".to_string(),
+        )));
+        sess.set_unreadable(3, 10);
+        sess.set_newer_version(true);
         sess.push_price(PriceBlock {
             kind: PriceKind::Listings,
             lines: vec![

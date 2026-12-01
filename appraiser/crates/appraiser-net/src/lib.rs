@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod clock;
+pub mod decode;
 pub mod limiter;
 #[cfg(feature = "mock")]
 pub mod mock;

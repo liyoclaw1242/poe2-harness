@@ -9,6 +9,9 @@ static LOCAL_PAGE: Mutex<Option<(u16, String)>> = Mutex::new(None);
 pub const OPENABLE_HOSTS: [&str; 3] = ["www.pathofexile.com", "pathofexile.tw", "poe.ninja"];
 pub const GITHUB_HOST: &str = "github.com";
 pub const GITHUB_ISSUE_PATH: &str = "/liyoclaw1242/poe2-harness/issues/new";
+/// SC5: the project's releases page, shown as text (nothing opens it, so the opener does not
+/// allow it).
+pub const RELEASES_URL: &str = "https://github.com/liyoclaw1242/poe2-harness/releases";
 
 pub fn url_openable(url: &str) -> bool {
     if is_local_page_url(url) {

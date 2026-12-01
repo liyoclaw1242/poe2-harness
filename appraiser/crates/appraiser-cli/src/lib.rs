@@ -255,6 +255,9 @@ struct RefreshArgs {
     /// Realm: intl or tw
     #[arg(long, default_value = "intl")]
     realm: String,
+    /// Data-pack directory, whose stat count measures a first refresh (UL5)
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
     #[arg(long, hide = true)]
     base_url: Option<String>,
 }
@@ -575,7 +578,21 @@ fn cmd_parse(a: ParseArgs, io: &mut Io, env: &Env) -> i32 {
     } else {
         print_modifiers(&item, io);
         // R3: the tier section, tier 1 = best
-        print_tiers(&infer_tiers(&item, &catalog.pack), &item, io);
+        // UC4/UC5: an unknown class says so instead of an empty tier section
+        match build_query(&item, &QueryOptions::default())
+            .ok()
+            .and_then(|b| b.unknown_class)
+        {
+            Some(c) => {
+                // inferred candidates are kept where inference found some
+                say!(
+                    io.out,
+                    "Tiers: unknown for item class '{c}' where none were inferred"
+                );
+                print_tiers(&infer_tiers(&item, &catalog.pack), &item, io)
+            }
+            None => print_tiers(&infer_tiers(&item, &catalog.pack), &item, io),
+        }
     }
     exit::OK
 }
@@ -1051,6 +1068,25 @@ fn trade_base(realm: Realm, override_url: Option<String>) -> String {
     })
 }
 
+/// SC6: `--json` carries `site_changed` with the key skeleton (names only).
+fn site_changed_json(e: &ApiError, json_mode: bool, io: &mut Io) {
+    if let (
+        true,
+        ApiError::SiteChanged {
+            what,
+            field,
+            skeleton,
+        },
+    ) = (json_mode, e)
+    {
+        say!(
+            io.out,
+            "{}",
+            json!({ "site_changed": { "what": what, "field": field, "skeleton": skeleton } })
+        );
+    }
+}
+
 fn api_error(e: &ApiError, browser_link: &str, io: &mut Io) -> i32 {
     say!(io.err, "error: {e}");
     match e {
@@ -1407,7 +1443,17 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
 
     if !json_mode {
         print_filters(&p, exchange_parts.as_ref(), io);
-        print_tiers(&tiers, &p.item, io);
+        match &p.built.unknown_class {
+            // UC4/UC5: never silently: tiers are unknown for an unknown class
+            Some(c) => {
+                say!(
+                    io.out,
+                    "Tiers: unknown for item class '{c}' where none were inferred"
+                );
+                print_tiers(&tiers, &p.item, io)
+            }
+            None => print_tiers(&tiers, &p.item, io),
+        }
         if !cands.is_empty() {
             say!(io.out, "Candidates ({}):", cands.len());
             for c in &cands {
@@ -1496,7 +1542,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                             .map(|age| format!(" (stale, {} old)", age_text(age)))
                             .unwrap_or_default();
                         if exchange_kind {
-                            match ninja::parse_exchange_overview(&body) {
+                            match appraiser_net::decode::decode_ninja_exchange(&body) {
                                 Ok(ov) => {
                                     let static_id = p
                                         .catalog
@@ -1534,7 +1580,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                         } else {
                             let primary =
                                 ninja::overview_primary(&body).unwrap_or_else(|| "divine".into());
-                            match ninja::parse_item_overview(&body) {
+                            match appraiser_net::decode::decode_ninja_items(&body) {
                                 Ok(items) => match find_ninja_item(
                                     &items,
                                     p.item.name.as_deref().unwrap_or(""),
@@ -1575,7 +1621,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             &exchange::exchange_link_query(want, have, status),
         );
         match sessions.trade().exchange(&league, &body) {
-            Ok(resp) => match exchange::parse_exchange_response(&resp) {
+            Ok(resp) => match appraiser_net::decode::decode_exchange(&resp) {
                 Ok((_, offers)) => {
                     // CF3 reference: poe.ninja's rate for the pair (have per want) when available
                     let reference = if ninja_ok {
@@ -1583,7 +1629,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                             if let NinjaData::Fresh(b) | NinjaData::Stale(b, _) =
                                 ninja_get(&mut sessions, true, &league, "Currency", max_age, env)
                             {
-                                currency_ov = ninja::parse_exchange_overview(&b).ok();
+                                currency_ov = appraiser_net::decode::decode_ninja_exchange(&b).ok();
                             }
                         }
                         currency_ov.as_ref().and_then(|ov| {
@@ -1619,6 +1665,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             },
             Err(e) => {
                 sessions.close(io);
+                site_changed_json(&e, json_mode, io);
                 return Err(api_error(&e, &link, io));
             }
         }
@@ -1638,6 +1685,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             Ok(r) => r,
             Err(e) => {
                 sessions.close(io);
+                site_changed_json(&e, json_mode, io);
                 return Err(api_error(&e, &p.link, io));
             }
         };
@@ -1664,7 +1712,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             if let NinjaData::Fresh(b) | NinjaData::Stale(b, _) =
                 ninja_get(&mut sessions, true, &league, "Currency", max_age, env)
             {
-                currency_ov = ninja::parse_exchange_overview(&b).ok();
+                currency_ov = appraiser_net::decode::decode_ninja_exchange(&b).ok();
             }
         }
         if let Some(c) = currency_ov
@@ -1751,7 +1799,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                     ninja_get(&mut sessions, exchange_kind, &league, &k, max_age, env)
                 {
                     if exchange_kind {
-                        if let Ok(ov) = ninja::parse_exchange_overview(&b) {
+                        if let Ok(ov) = appraiser_net::decode::decode_ninja_exchange(&b) {
                             for l in &ov.lines {
                                 if let Some(n) = &l.name {
                                     prices
@@ -1759,7 +1807,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                                 }
                             }
                         }
-                    } else if let Ok(items) = ninja::parse_item_overview(&b) {
+                    } else if let Ok(items) = appraiser_net::decode::decode_ninja_items(&b) {
                         let primary =
                             ninja::overview_primary(&b).unwrap_or_else(|| "divine".into());
                         for i in &items {
@@ -2010,7 +2058,7 @@ fn cmd_candidates(a: CandidatesArgs, io: &mut Io, env: &Env) -> i32 {
                     NinjaData::Fresh(b) | NinjaData::Stale(b, _) => {
                         candidate_primary =
                             ninja::overview_primary(&b).unwrap_or_else(|| "divine".into());
-                        if let Ok(items) = ninja::parse_item_overview(&b) {
+                        if let Ok(items) = appraiser_net::decode::decode_ninja_items(&b) {
                             for (i, c) in list.iter().enumerate() {
                                 prices[i] =
                                     find_ninja_item(&items, &c.name, Some(&c.base_type)).cloned();
@@ -2075,11 +2123,33 @@ fn cmd_refresh(a: RefreshArgs, io: &mut Io, env: &Env) -> i32 {
             Ok(s) => s,
             Err(c) => return c,
         };
+    // UL5: a first intl refresh is measured against the pack's stat count, as in the tray. The
+    // TW realm has no list in the pack (its stats come only from a refresh), so a first TW
+    // refresh is measured only by "parses and is not empty"; later ones by the previous refresh.
+    let pack_stats = if realm == Realm::Intl {
+        let checkout = checkout_default_dir();
+        let envdir = env.vars.get("APPRAISER_DATA_DIR").map(OsStr::new);
+        resolve_data_dir(a.data_dir.as_deref(), envdir, checkout.as_deref())
+            .and_then(|d| load_pack(&d).ok())
+            .map(|(p, _)| p.stats().len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
     for kind in refresh::KINDS {
         match sessions.trade().data(kind) {
             Ok(body) => {
-                match refresh::save(&cache, realm.name(), kind, &body, env.clock.now_ms()) {
-                    Ok(p) => say!(io.out, "saved {kind} to {}", p.display()),
+                // UL5: a list under half the size of the one in use is kept aside
+                let pack = if kind == "stats" { pack_stats } else { 0 };
+                match refresh::save_guarded(&cache, realm.name(), kind, &body, env.clock.now_ms(), pack) {
+                    Ok(refresh::SaveOutcome::Saved(p)) => {
+                        say!(io.out, "saved {kind} to {}", p.display())
+                    }
+                    Ok(refresh::SaveOutcome::Rejected { path, reason }) => say!(
+                        io.err,
+                        "warning: {kind} rejected ({reason}); kept aside as {}; the previous list stays in use",
+                        path.display()
+                    ),
                     Err(e) => say!(io.err, "warning: {kind} not saved ({e})"),
                 }
             }

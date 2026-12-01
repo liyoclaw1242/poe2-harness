@@ -74,6 +74,15 @@ export function searchOptions(s) {
   if (s.status) kids.push(choice(s.status, "set_status", "status"));
   if (s.rarity) kids.push(choice(s.rarity, "set_rarity", "rarity"));
   if (s.price_currency) kids.push(choice(s.price_currency, "set_price_currency", "currency"));
+  if (s.base) {
+    // UC2: search this base type (off by default)
+    kids.push(
+      el("label", "opt", [
+        el("input", "check", [], { type: "checkbox", checked: !!s.base.on, action: { action: "set_base", on: !s.base.on } }),
+        el("span", "text", [t(s.base.text)]),
+      ]),
+    );
+  }
   if (s.ilvl) {
     const line = [el("span", "text", [t(s.ilvl.text)])];
     if (s.ilvl.toggle) {
@@ -126,13 +135,25 @@ export function render(view) {
     out.push(el("div", "rows", view.rows.map(rowView)));
   }
   out.push(...list("sec.absorbed", view.absorbed));
+  // UL1: how many lines were understood, above the lines that were not
+  if (view.lines_line) out.push(el("p", "lines-count", [t(view.lines_line)]));
   out.push(...list("sec.unmatched", view.unmatched));
+  // UL2: the patch-day note, the age of each list, and one button (only when pressed)
+  if (view.patch_day) {
+    out.push(el("p", "hint patch-day", [t(view.patch_day.text)]));
+    out.push(el("ul", "lines ages", (view.patch_day.ages || []).map((a) => el("li", "", [t(a)]))));
+    out.push(el("div", "buttons", [button("btn.update_lists", "refresh_data", { realm: view.patch_day.realm })]));
+  }
   if ((view.prices || []).length > 0) out.push(unitToggle(view));
   for (const p of view.prices || []) {
     // LT3: the listing block names the listing type it was searched with
     const head = p.kind === "listings" && view.result_status ? [el("p", "searched-as", [t(view.result_status)])] : [];
+    // TD3: entries of the result that could not be read
+    if (p.kind === "listings" && view.unreadable) head.push(el("p", "unreadable", [t(view.unreadable)]));
     out.push(el("div", `price ${p.kind}`, [el("h2", "section", [t(p.title)]), ...head, ...p.lines.map((l) => el("p", "", [t(l)]))]));
   }
+  // SC5: three "site changed" answers in a row
+  if (view.newer_version) out.push(el("p", "hint", [t(view.newer_version)]));
   // LT2: an empty Instant Buyout result offers one wider search, pressed by the user
   if (view.offer_available) {
     out.push(el("p", "hint", [t(S("lt.empty_securable"))]));
@@ -160,6 +181,7 @@ export const MENU_ENTRIES = [
   ["menu.settings", "open_settings"],
   ["menu.log", "open_log"],
   ["menu.refresh", "refresh_leagues"],
+  ["menu.update_lists", "refresh_data"],
 ];
 
 /** Up, Down, Enter and Esc in the menu (FM5). */
@@ -197,8 +219,15 @@ export function renderMenu(menu, selected) {
     el(
       "ul",
       "entries",
-      MENU_ENTRIES.map(([label, action], i) => el("li", i === selected ? "entry selected" : "entry", [button(label, action)])),
+      MENU_ENTRIES.map(([label, action], i) =>
+        el("li", i === selected ? "entry selected" : "entry", [
+          // UL4: Update the lists is for the current realm
+          action === "refresh_data" ? button(label, action, { realm: m.realm || "intl" }) : button(label, action),
+        ]),
+      ),
     ),
+    // UL3: the Data line (no request)
+    el("p", "data-line", [t(m.data_line || "")]),
     el("p", "menu-language", [t(S("menu.language"))]),
     language,
   ]);
@@ -293,6 +322,15 @@ export const SETTINGS_FIELDS = [
 
 function control(f, s, v, web) {
   const realm = v.realm || "intl";
+  if (f.kind === "league" && s && s.league_typed) {
+    // LG2: no stored list, or the last fetch failed: the league typed by hand
+    const current = (v.leagues || {})[realm] || "";
+    return el("span", "typed", [
+      el("span", "label", [t(S("set.league_typed"))]),
+      el("input", "text", [], { type: "text", value: current, field: "league" }),
+      el("span", "help", [t(S("help.league_typed"))]),
+    ]);
+  }
   if (f.kind === "league") {
     const current = (v.leagues || {})[realm] || "";
     const opts = leagueOptions(s, realm, current);
@@ -352,8 +390,12 @@ export function renderSettings(s, edited, status, opts = {}) {
     const f = SETTINGS_FIELDS.find((x) => x.name === p);
     return f ? S(f.label) : p;
   });
+  // UL3, LG1: the Data line, and why the league list could not be fetched
+  const status1 = [el("p", "data-line", [t((s && s.data_line) || "")])];
+  if (s && s.leagues_error) status1.push(el("p", "error", [t(s.leagues_error)]));
   return el("div", "settings", [
     el("h1", "header", [t(S("set.title"))]),
+    ...status1,
     ...welcome,
     el("p", "path", [t((s && s.path) || "")]),
     ...rows,

@@ -40,6 +40,19 @@ pub fn strip_note(text: &str) -> String {
     kept.join("\n--------\n").trim_end().to_string()
 }
 
+/// SC2: the same, with the key skeleton of a response this version did not understand (key
+/// names only, never values).
+pub fn report_url_with_skeleton(
+    version: &str,
+    realm: &str,
+    language: &str,
+    item_text: &str,
+    request: &Value,
+    skeleton: Option<&str>,
+) -> String {
+    report_body_url(version, realm, language, item_text, request, skeleton)
+}
+
 pub fn report_url(
     version: &str,
     realm: &str,
@@ -47,15 +60,32 @@ pub fn report_url(
     item_text: &str,
     request: &Value,
 ) -> String {
+    report_body_url(version, realm, language, item_text, request, None)
+}
+
+fn report_body_url(
+    version: &str,
+    realm: &str,
+    language: &str,
+    item_text: &str,
+    request: &Value,
+    skeleton: Option<&str>,
+) -> String {
     use appraiser_core::link::percent_encode;
     let mut req = request.clone();
     redact(&mut req);
     let req = serde_json::to_string_pretty(&req).unwrap_or_default();
     let title = percent_encode("appraiser: price check report");
-    let body = format!(
+    let mut body = format!(
         "Tool version: {version}\nRealm: {realm}\nLanguage: {language}\n\nItem text:\n```\n{}\n```\n\nRequest:\n```json\n{req}\n```\n",
         strip_note(item_text)
     );
+    // SC2: the key names of an answer this version did not understand; never values
+    if let Some(s) = skeleton {
+        body.push_str(&format!(
+            "\nThe site's answer was not understood. Its key names:\n```\n{s}\n```\n"
+        ));
+    }
     let url_for = |b: &str| format!("{REPORT_URL}?title={title}&body={}", percent_encode(b));
     let full = url_for(&body);
     if full.len() <= MAX_URL_LEN {

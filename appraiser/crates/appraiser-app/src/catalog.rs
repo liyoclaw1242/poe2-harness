@@ -18,6 +18,11 @@ pub struct Catalog {
     pub notes: Vec<Msg>,
     /// (realm, kind, fetch time) of every list file this catalog read, for B3-2.
     pub fetched: Vec<(String, String, Option<u64>)>,
+    /// UL5: the data pack's own stat count (the measure for a first refresh).
+    pub pack_stats: usize,
+    /// UL2/UL3: the data pack's date and PoB commit.
+    pub pack_date: String,
+    pub pob_commit: String,
 }
 
 impl Catalog {
@@ -51,8 +56,9 @@ pub fn load(
     now_ms: u64,
 ) -> Result<Catalog, ErrorState> {
     let dir = data_dir.ok_or_else(|| ErrorState::NoDataPack(DATAGEN_COMMAND.to_string()))?;
-    let (pob, _) =
+    let (pob, meta) =
         load_pack(dir).map_err(|_| ErrorState::NoDataPack(DATAGEN_COMMAND.to_string()))?;
+    let pack_stats = pob.stats().len();
     let mut notes = Vec::new();
     let mut stats = |r: &str| -> Option<Vec<appraiser_core::pack::StatEntry>> {
         let c = cache?;
@@ -117,5 +123,8 @@ pub fn load(
         static_entries,
         notes,
         fetched,
+        pack_stats,
+        pack_date: meta.generated_at.chars().take(10).collect(),
+        pob_commit: meta.pob_commit.chars().take(8).collect(),
     })
 }

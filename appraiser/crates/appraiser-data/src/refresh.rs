@@ -37,6 +37,61 @@ pub fn save(
     Ok(path)
 }
 
+/// UL5: what became of a downloaded list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveOutcome {
+    Saved(PathBuf),
+    /// Kept aside under `<kind>.json.rejected`; the old list stays in use.
+    Rejected {
+        path: PathBuf,
+        reason: String,
+    },
+}
+
+/// TD7/UL5: the usable entries of a list response (`stats`, `items`, `static`).
+pub fn usable_count(kind: &str, body: &str) -> Result<usize, String> {
+    match kind {
+        "stats" => stats_from_response(body).map(|v| v.len()),
+        "items" => appraiser_core::uniques::parse_trade_items(body).map(|v| v.len()),
+        _ => appraiser_core::exchange::parse_static(body).map(|v| v.len()),
+    }
+}
+
+/// UL5: stores a downloaded list only if it parses and has at least half as many usable
+/// entries as the list it would replace (the previous refresh, or `pack_count` from the data
+/// pack); otherwise keeps it aside and leaves the old list in use.
+pub fn save_guarded(
+    cache: &Path,
+    realm: &str,
+    kind: &str,
+    body: &str,
+    now_ms: u64,
+    pack_count: usize,
+) -> std::io::Result<SaveOutcome> {
+    let old = match read_stored(cache, realm, kind) {
+        Ok(Some((v, _))) => usable_count(kind, &v.to_string()).unwrap_or(0),
+        _ => pack_count,
+    };
+    let reason = match usable_count(kind, body) {
+        Err(e) => Some(format!("it does not parse ({e})")),
+        Ok(n) if n * 2 < old => Some(format!(
+            "it has {n} usable entries, under half of the {old} of the list in use"
+        )),
+        Ok(0) => Some("it has no usable entries".to_string()),
+        Ok(_) => None,
+    };
+    match reason {
+        None => save(cache, realm, kind, body, now_ms).map(SaveOutcome::Saved),
+        Some(reason) => {
+            let dir = realm_dir(cache, realm);
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join(format!("{kind}.json.rejected"));
+            std::fs::write(&path, body)?;
+            Ok(SaveOutcome::Rejected { path, reason })
+        }
+    }
+}
+
 /// The stored fetch time of a list file, if it exists and is readable (B3-2).
 pub fn fetched_at(cache: &Path, realm: &str, kind: &str) -> Option<u64> {
     read_stored(cache, realm, kind)

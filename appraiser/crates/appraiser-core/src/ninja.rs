@@ -106,6 +106,15 @@ fn round9(x: f64) -> f64 {
     (x * 1e9).round() / 1e9
 }
 
+/// TD2: a number, or a number sent as a numeric string (poe.ninja prices, rates, counts).
+fn num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|x| x.is_finite()),
+        _ => None,
+    }
+}
+
 pub fn parse_exchange_overview(body: &str) -> Result<ExchangeOverview, String> {
     let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let mut ov = ExchangeOverview {
@@ -114,7 +123,7 @@ pub fn parse_exchange_overview(body: &str) -> Result<ExchangeOverview, String> {
     };
     if let Some(rates) = v["core"]["rates"].as_object() {
         for (k, r) in rates {
-            if let Some(r) = r.as_f64() {
+            if let Some(r) = num(r) {
                 ov.rates.insert(k.clone(), r);
             }
         }
@@ -132,7 +141,7 @@ pub fn parse_exchange_overview(body: &str) -> Result<ExchangeOverview, String> {
         }
     }
     for l in v["lines"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        let (Some(id), Some(value)) = (id_of(&l["id"]), l["primaryValue"].as_f64()) else {
+        let (Some(id), Some(value)) = (id_of(&l["id"]), num(&l["primaryValue"])) else {
             continue;
         };
         let (name, category) = items.get(&id).cloned().unwrap_or((None, None));
@@ -141,13 +150,13 @@ pub fn parse_exchange_overview(body: &str) -> Result<ExchangeOverview, String> {
             name,
             category,
             value,
-            volume: l["volumePrimaryValue"].as_f64(),
+            volume: num(&l["volumePrimaryValue"]),
             max_volume_currency: l["maxVolumeCurrency"].as_str().map(str::to_string),
-            max_volume_rate: l["maxVolumeRate"].as_f64(),
-            change: l["sparkline"]["totalChange"].as_f64(),
+            max_volume_rate: num(&l["maxVolumeRate"]),
+            change: num(&l["sparkline"]["totalChange"]),
             sparkline: l["sparkline"]["data"]
                 .as_array()
-                .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                .map(|a| a.iter().filter_map(num).collect())
                 .unwrap_or_default(),
         });
     }
@@ -186,11 +195,14 @@ pub fn parse_item_overview(body: &str) -> Result<Vec<NinjaItem>, String> {
     for l in v["lines"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
         let (Some(name), Some(price)) = (
             first_key(l, k.name).and_then(Value::as_str),
-            first_key(l, k.price).and_then(Value::as_f64),
+            first_key(l, k.price).and_then(num),
         ) else {
             continue;
         };
-        let count = first_key(l, k.count).and_then(Value::as_u64);
+        let count = first_key(l, k.count)
+            .and_then(num)
+            .filter(|c| *c >= 0.0)
+            .map(|c| c as u64);
         let item = NinjaItem {
             name: name.to_string(),
             base_type: first_key(l, k.base)
@@ -198,7 +210,7 @@ pub fn parse_item_overview(body: &str) -> Result<Vec<NinjaItem>, String> {
                 .map(str::to_string),
             price,
             count,
-            change: first_key(l, k.change).and_then(Value::as_f64),
+            change: first_key(l, k.change).and_then(num),
             low_confidence: count.is_some_and(|c| (1..=LOW_CONFIDENCE_MAX).contains(&c)),
         };
         match out

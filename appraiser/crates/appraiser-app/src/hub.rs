@@ -3,7 +3,7 @@
 
 use appraiser_core::msg::Msg;
 use appraiser_shell::localhost::{ServedFile, SettingsApi};
-use appraiser_shell::patch::{apply_patch, commit, FieldError, RESTART_FIELDS, THEMES};
+use appraiser_shell::patch::{apply_patch_typed, commit, FieldError, RESTART_FIELDS, THEMES};
 use appraiser_shell::settings::Settings;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +25,8 @@ pub struct Hub {
     /// Field names changed since the app last looked, for its log and its rebinds.
     pub changed: Vec<String>,
     pub generation: u64,
+    /// LG1: why the last league fetch failed (a reason key), until one succeeds.
+    pub leagues_error: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -43,6 +45,7 @@ impl SharedHub {
             settings,
             leagues,
             restart_pending: BTreeSet::new(),
+            leagues_error: None,
             changed: Vec::new(),
             generation: 0,
         })))
@@ -70,7 +73,12 @@ impl SharedHub {
                 list.push(l.clone());
             }
         }
-        let applied = apply_patch(&h.settings, patch, &leagues)?;
+        // LG2: a realm with no stored list, or after a failed fetch, takes a typed league
+        let typed: Vec<&str> = ["intl", "tw"]
+            .into_iter()
+            .filter(|r| h.leagues.get(*r).is_none_or(Vec::is_empty) || h.leagues_error.is_some())
+            .collect();
+        let applied = apply_patch_typed(&h.settings, patch, &leagues, &typed)?;
         let (changed, restart) = (applied.changed.clone(), applied.restart.clone());
         let dir = h.dir.clone();
         commit(&dir, &mut h.settings, applied).map_err(|m| {
@@ -87,6 +95,13 @@ impl SharedHub {
     }
 
     /// Stores a fetched league list for a realm.
+    /// LG1: records (or clears) why the last league fetch failed.
+    pub fn set_leagues_error(&self, reason: Option<&'static str>) {
+        let mut h = self.lock();
+        h.leagues_error = reason;
+        h.generation += 1;
+    }
+
     pub fn store_leagues(&self, realm: &str, list: Vec<String>) {
         let mut h = self.lock();
         h.leagues.insert(realm.to_string(), list);
@@ -162,6 +177,13 @@ impl SharedHub {
             "restart_pending": h.restart_pending,
             "themes": THEMES,
             "notes": notes,
+            // LG1, LG2: why the list could not be fetched; the typed field while none is stored
+            "leagues_error": h.leagues_error.map(|k| crate::i18n::text(
+                lang,
+                &Msg::new("lg.fetch_failed").k("reason", k),
+            ).0),
+            "league_typed": h.leagues.get(&h.settings.realm).is_none_or(Vec::is_empty)
+                || h.leagues_error.is_some(),
         })
     }
 }

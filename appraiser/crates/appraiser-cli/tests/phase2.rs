@@ -239,12 +239,17 @@ const L: &str = "Test League";
 fn dr1_refresh_makes_three_gets_into_the_cache() {
     let trade = trade_mock();
     let cache = tmp("dr1");
+    // (m) deliberate update: a first refresh is measured against the pack's stat count (UL5);
+    // an empty pack folder stands for "no pack", so the six-entry fixture list is accepted
+    let no_pack = tmp("dr1-no-pack");
     let o = run_net(
         &[
             "data",
             "refresh",
             "--realm",
             "intl",
+            "--data-dir",
+            &no_pack.to_string_lossy(),
             "--base-url",
             &trade.url(),
         ],

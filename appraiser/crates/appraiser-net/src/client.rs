@@ -80,6 +80,15 @@ pub enum ApiError {
         message: String,
         repeat: bool,
     },
+    /// TD4/SC1: the site answered in a form this version does not understand: what was being
+    /// read, the missing required field, and the response's key skeleton (names only).
+    SiteChanged {
+        what: String,
+        field: String,
+        skeleton: String,
+    },
+    /// LG4: the trade site does not know the league (a 4xx saying so); not retried.
+    UnknownLeague(String),
 }
 
 impl std::fmt::Display for ApiError {
@@ -110,6 +119,14 @@ impl std::fmt::Display for ApiError {
             ApiError::Server { status } => write!(f, "the trade site had an error ({status})"),
             ApiError::Refused(m) => write!(f, "request not sent: {m}"),
             ApiError::Decode(m) => write!(f, "unexpected response: {m}"),
+            ApiError::SiteChanged { what, field, .. } => write!(
+                f,
+                "the trade site answered in a form this version does not understand ({what}: {field} is missing); the Trade link still works in the browser, and Report sends the answer's key names"
+            ),
+            ApiError::UnknownLeague(l) => write!(
+                f,
+                "the league '{l}' is not known to the trade site; check its spelling or refresh the league list"
+            ),
             ApiError::TooComplex { message, repeat } => {
                 if *repeat {
                     write!(f, "the same search was refused as too complex less than five minutes ago, so it was not sent again")?;
@@ -129,6 +146,8 @@ pub struct SearchResult {
     pub id: String,
     pub result: Vec<String>,
     pub total: u64,
+    /// TD3: entries of this result (ids, then fetched listings) that could not be read.
+    pub skipped: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -496,6 +515,25 @@ impl<G: Gate> TradeClient<G> {
                     if looks_like_html(&resp) {
                         return Err(ApiError::Challenge { url });
                     }
+                    // TD5: a 200 whose body is `{"error": …}` is that error, by the 4xx rules
+                    // for its message, but not an invalid request
+                    if let Some(message) = error_message(&resp.body) {
+                        if message.to_lowercase().contains("too complex") {
+                            self.too_complex.push((now, print));
+                            self.persist();
+                            return Err(ApiError::TooComplex {
+                                message,
+                                repeat: false,
+                            });
+                        }
+                        if is_unknown_league(&message) {
+                            return Err(ApiError::UnknownLeague(String::new()));
+                        }
+                        return Err(ApiError::BadRequest {
+                            status: resp.status,
+                            message,
+                        });
+                    }
                     return Ok(resp);
                 }
                 300..=399 => {
@@ -538,6 +576,10 @@ impl<G: Gate> TradeClient<G> {
                     }
                     self.invalid.push(now);
                     self.persist();
+                    // LG4: the league is not known to the site; not retried
+                    if is_unknown_league(&message) {
+                        return Err(ApiError::UnknownLeague(String::new()));
+                    }
                     return Err(ApiError::BadRequest {
                         status: resp.status,
                         message,
@@ -564,32 +606,27 @@ impl<G: Gate> TradeClient<G> {
             percent_encode(league)
         );
         let req = self.request(Method::Post, url, Some(body.to_string()));
-        let resp = self.execute("search", req)?;
-        let v: Value =
-            serde_json::from_str(&resp.body).map_err(|e| ApiError::Decode(e.to_string()))?;
-        let id = v["id"]
-            .as_str()
-            .ok_or_else(|| ApiError::Decode("search response without id".into()))?;
-        let result = v["result"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let r = SearchResult {
-            id: id.to_string(),
-            result,
-            total: v["total"].as_u64().unwrap_or(0),
-        };
+        let resp = self
+            .execute("search", req)
+            .map_err(|e| with_league(e, league))?;
+        let r = crate::decode::decode_search(&resp.body)?;
         self.cache.insert(cache_key, (now, r.clone()));
         Ok(r)
     }
 
     /// `GET /api/trade2/fetch/{ids}?query={id}`, in chunks of 10.
     pub fn fetch(&mut self, ids: &[String], query_id: &str) -> Result<Vec<Listing>, ApiError> {
+        self.fetch_counted(ids, query_id).map(|(l, _)| l)
+    }
+
+    /// The listings and how many fetched entries could not be read (TD3).
+    pub fn fetch_counted(
+        &mut self,
+        ids: &[String],
+        query_id: &str,
+    ) -> Result<(Vec<Listing>, usize), ApiError> {
         let mut out = Vec::new();
+        let mut skipped = 0;
         for chunk in ids.chunks(FETCH_CHUNK) {
             let joined: Vec<String> = chunk.iter().map(|i| percent_encode(i)).collect();
             let url = format!(
@@ -600,9 +637,11 @@ impl<G: Gate> TradeClient<G> {
             );
             let req = self.request(Method::Get, url, None);
             let resp = self.execute("fetch", req)?;
-            out.extend(listings_from_fetch(&resp.body)?);
+            let (l, s) = crate::decode::decode_fetch(&resp.body)?;
+            out.extend(l);
+            skipped += s;
         }
-        Ok(out)
+        Ok((out, skipped))
     }
 
     /// One search, then fetches for the first `n` results (at most 20). No fetch on zero results.
@@ -613,12 +652,14 @@ impl<G: Gate> TradeClient<G> {
         n: usize,
     ) -> Result<(SearchResult, Vec<Listing>), ApiError> {
         need_league(league)?;
-        let s = self.search(league, body)?;
+        let mut s = self.search(league, body)?;
         let take = n.clamp(1, MAX_LISTINGS).min(s.result.len());
         let listings = if take == 0 {
             Vec::new()
         } else {
-            self.fetch(&s.result[..take], &s.id)?
+            let (l, skipped) = self.fetch_counted(&s.result[..take], &s.id)?;
+            s.skipped += skipped;
+            l
         };
         Ok((s, listings))
     }
@@ -643,7 +684,10 @@ impl<G: Gate> TradeClient<G> {
             percent_encode(league)
         );
         let req = self.request(Method::Post, url, Some(body.to_string()));
-        Ok(self.execute("exchange", req)?.body)
+        Ok(self
+            .execute("exchange", req)
+            .map_err(|e| with_league(e, league))?
+            .body)
     }
 
     /// `GET /api/trade2/data/{kind}` for `stats`, `items` or `static`, each under its own policy
@@ -688,42 +732,36 @@ impl<G: Gate> TradeClient<G> {
         let url = format!("{}/api/trade2/data/leagues", self.base);
         let req = self.request(Method::Get, url, None);
         let resp = self.execute("leagues", req)?;
-        let v: Value =
-            serde_json::from_str(&resp.body).map_err(|e| ApiError::Decode(e.to_string()))?;
-        Ok(v["result"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|l| {
-                        let id = l["id"].as_str()?.to_string();
-                        let text = l["text"].as_str().unwrap_or(&id).to_string();
-                        Some(League { id, text })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
+        crate::decode::decode_leagues(&resp.body).map(|(l, _)| l)
     }
 }
 
 /// Reduces a fetch response to listings, dropping every account field (S3).
 pub fn listings_from_fetch(body: &str) -> Result<Vec<Listing>, ApiError> {
-    let v: Value = serde_json::from_str(body).map_err(|e| ApiError::Decode(e.to_string()))?;
-    let arr = v["result"]
-        .as_array()
-        .ok_or_else(|| ApiError::Decode("fetch response without result".into()))?;
-    Ok(arr
-        .iter()
-        .filter(|e| !e.is_null())
-        .map(|e| {
-            let listing = &e["listing"];
-            let price = &listing["price"];
-            Listing {
-                amount: price["amount"].as_f64(),
-                currency: price["currency"].as_str().map(str::to_string),
-                indexed: listing["indexed"].as_str().map(str::to_string),
-            }
-        })
-        .collect())
+    crate::decode::decode_fetch(body).map(|(l, _)| l)
+}
+
+/// The site's error message of a JSON body `{"error": {"message": …}}` (or `{"error": "…"}`).
+fn error_message(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let e = v.get("error")?;
+    e["message"]
+        .as_str()
+        .or_else(|| e.as_str())
+        .map(str::to_string)
+}
+
+/// LG4: matched loosely; the exact wording is not verified.
+fn is_unknown_league(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("unknown league") || (m.contains("league") && m.contains("not found"))
+}
+
+fn with_league(e: ApiError, league: &str) -> ApiError {
+    match e {
+        ApiError::UnknownLeague(_) => ApiError::UnknownLeague(league.to_string()),
+        e => e,
+    }
 }
 
 /// QC2: a stable 64-bit FNV-1a fingerprint of a request's URL and body (stable across runs, unlike

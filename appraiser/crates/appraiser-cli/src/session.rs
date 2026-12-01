@@ -80,45 +80,8 @@ fn save_all(
 /// keys are all 16 or more hexadecimal characters, prints as `{<N keys>: <its first value>}`
 /// (CF1), so listing hashes never reach the log.
 pub fn skeleton(v: &Value, depth: usize) -> String {
-    if depth == 0 {
-        return String::new();
-    }
-    match v {
-        Value::Object(m) => {
-            let hashed = !m.is_empty()
-                && m.keys()
-                    .all(|k| k.len() >= 16 && k.chars().all(|c| c.is_ascii_hexdigit()));
-            if hashed || m.len() > 8 {
-                let inner = m
-                    .values()
-                    .next()
-                    .map(|x| skeleton(x, depth - 1))
-                    .unwrap_or_default();
-                return if inner.is_empty() {
-                    format!("{{<{} keys>}}", m.len())
-                } else {
-                    format!("{{<{} keys>: {inner}}}", m.len())
-                };
-            }
-            let parts: Vec<String> = m
-                .iter()
-                .map(|(k, x)| {
-                    let inner = skeleton(x, depth - 1);
-                    if inner.is_empty() {
-                        k.clone()
-                    } else {
-                        format!("{k}: {inner}")
-                    }
-                })
-                .collect();
-            format!("{{{}}}", parts.join(", "))
-        }
-        Value::Array(a) => match a.iter().find(|x| x.is_object() || x.is_array()) {
-            Some(first) => format!("[{}]", skeleton(first, depth)),
-            None => String::new(),
-        },
-        _ => String::new(),
-    }
+    // shared with the tray's SiteChanged report (SC2)
+    appraiser_net::decode::key_skeleton(v, depth)
 }
 
 /// `APPRAISER_HTTP_LOG=1`: one line per request on standard error (method, host, path, status

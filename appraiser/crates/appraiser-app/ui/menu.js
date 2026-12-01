@@ -37,7 +37,11 @@ document.addEventListener("keydown", (ev) => {
   const r = menuKey(selected, MENU_ENTRIES.length, ev.key);
   selected = r.index;
   if (r.close) send({ action: "close" });
-  else if (r.activate) send({ action: MENU_ENTRIES[selected][1] });
+  else if (r.activate) {
+    // UL4: Update the lists names the current realm, as the button does
+    const action = MENU_ENTRIES[selected][1];
+    send(action === "refresh_data" ? { action, realm: (view && view.menu && view.menu.realm) || "intl" } : { action });
+  }
   else if (view) show(view);
 });
 window.addEventListener("blur", () => send({ action: "close" }));

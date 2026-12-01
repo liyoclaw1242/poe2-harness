@@ -2423,3 +2423,165 @@ tool.
   no mechanism control, so the mechanism clause is kept for the CLI and network error text only (independent
   review, accepted). The self dev-dependency `test-support` features in appraiser-app and appraiser-shell are
   test-only manifest changes, not new dependencies.
+
+---
+
+## (m) Improvement loop, round 2 gates: failing soft on patch day (registered 2026-12-02, before implementation; base d757828)
+
+Source as in round 1: `docs/research/2026-12-01-appraiser-user-needs.md`.
+
+**Scope, and why.** Backlog rank 5 alone, plus one reviewer nit. Rank 5 carries the largest evidence in the
+research (N13 and F1: over 130 parser reports across four trackers; EE2#976, where every lookup failed after a
+patch until a release; EE2#585, a user who uninstalled over slow updates) and F2 beside it (EE2#910, 35 comments:
+"failed to load leagues", tool unusable). It is also the one item where appraiser's own rules cut against it:
+there is no auto-update, so the tool has to keep working, degraded and honest about it, with what the user can
+refresh at run time. Ranks 6, 7, 12 and 14 are panel features; each is a round of its own and none of them
+matters on a day the tool cannot search. Mixing a robustness round with a feature round would also make the
+review harder to keep honest, which is the lesson of round 1.
+
+**Rules of the round.** No new dependency, no plugin, no new Windows API, no new command (eleven), no live
+request. i18n in both tables; a help line for the one setting-like control (the typed league). Both CI jobs green
+after the push.
+
+**Test discipline, from round 1's review.**
+- T1. Red against real stubs for every new behaviour. The hand-off has a table: gate → test name → the red
+  line from the run on d757828 plus stubs. A behaviour whose test cannot be red (because the old code already
+  satisfied it) is listed separately with the reason, and the independent reviewer decides whether that gate was
+  needed.
+- T2. Every new note, state, control and line is asserted **through the rendered view**: the test builds the
+  view from the application state, renders it with `render.js` under Node, and finds the text or control in the
+  element tree, in both languages. An assertion on the Rust model alone does not satisfy a gate that says
+  "shown".
+- T3. The round-1 visibility walk (V2) runs over every new request shape of this round, exchange checks
+  included, and walks the rendered tree, not the fields that produced the request.
+- T4. Chinese terms that the TW site itself uses are taken from the cached TW data files (stats, items, static,
+  filters labels) and the test names the file and entry each was checked against; other wording is plain
+  Traditional Chinese and listed for the reviewer.
+
+### UC — an item class the tool does not know (N13: EE2#595, EE2#1019, EE2#980, EE2#975 and the class of about 27 EE2 issues in the window)
+
+Today a rare or magic item of an unknown English class falls to a base-type-only search with no stat filters.
+
+- UC1. A rare or magic item whose class is not in the category table is searched like any other: rarity by RR1
+  and its matched modifiers as stat filters, with **no category** and no base type. The panel's Search options
+  block shows "category: none (unknown item class '…')" and a note says results may include other item kinds.
+  Both languages; the zh path already behaves this way and the two now share one rule. Red on old with a
+  synthetic rare of class `Brand New Things`.
+- UC2. The user may tick "search this base type" in the same block (the existing base option, now a panel
+  control for every non-unique check), which adds the copied base line as `type`. Off by default. One closed-set
+  tag, `set_base{on}`.
+- UC3. A Normal item of an unknown class keeps the RR2 search (base, `normal`, item level); it needs no category.
+- UC4. An unknown class never blocks tiers silently: the tier line says tiers are unknown for this class.
+- UC5. CLI: the same request and the same note; `--base` unchanged.
+
+### UL — unmatched lines and lists that may be out of date (N13; F1; EE2#585; SK#996, SK#997 for marking what was not understood)
+
+- UL1. When an item has unmatched modifier-section lines, the panel says how many of how many lines were
+  understood, above the existing list of unmatched lines.
+- UL2. When at least two lines and at least half of an item's modifier-section lines are unmatched, the panel adds
+  the patch-day note: the game may have changed since the lists were made, with the age of each list in use (the
+  refreshed stat list's fetch time, or "from the data pack" with the pack's date) and one button, "Update the
+  lists", which is the existing `refresh_data` for the current realm (three requests, only when pressed). After a
+  successful update the item is parsed again (B3-1). Flavour text does not trigger it: the rule counts only lines
+  of sections that contain at least one matched modifier, or sections of a rare or magic item after the item-level
+  line. Tests for a unique with four flavour lines (no note) and a rare with three of four lines unknown (note).
+- UL3. The settings window and the floating menu show one "Data" line: the pack's date and PoB commit (first
+  eight characters), and per realm the fetch time of the refreshed lists or "not refreshed". No request.
+- UL4. A refreshed stat list replaces the pack's list for matching (DR2, unchanged); what this round adds is that
+  the international realm's lists can be refreshed from the tray like the TW ones (the menu entry "Update the
+  lists" for the current realm), so a new stat wording can work on patch day without a new build.
+- UL5. Guard against a broken refresh: a downloaded list is used only if it parses and has at least half as many
+  usable entries as the list it would replace (the previous refresh, or the pack's). Otherwise it is kept beside
+  the old one under a `.rejected` name, the old list stays in use, and the panel and log say so. Test with a
+  truncated and with an empty-but-valid response.
+- UL6. README, "after a game patch": press Update the lists; if modifiers still do not match, regenerate the data
+  pack (the two commands), and what still works meanwhile (search by the modifiers that did match, Trade link,
+  Report).
+
+### TD — decoding that tolerates change (F1: EE2#976 with 10 comments and a 15-reaction maintainer note, EE2#997 with 14 comments, SK#1143, SK#1145)
+
+- TD1. For each response the tool reads (search, fetch, exchange, leagues, the three data lists, both poe.ninja
+  overviews) the code states, in one table per response, which fields are **required** and which are optional.
+  Required are only: search `id`; fetch `result` as a list; leagues `result` as a list with an `id` per entry;
+  data lists `result` as a list of groups. Everything else is optional.
+- TD2. Unknown extra fields anywhere are ignored. A missing or wrongly typed optional field loses only that
+  field (a listing without a readable price counts as unpriced; an entry that is not an object is skipped). A
+  number sent as a numeric string is read as that number for prices, amounts, counts and totals. An `id` sent as a
+  number is read as text.
+- TD3. One bad entry never discards the rest of a response, and the result says how many entries were skipped;
+  the panel shows that count when it is not zero ("3 of 10 listings could not be read").
+- TD4. A missing required field is the typed outcome `SiteChanged { what, field }`, never a panic and never a
+  generic network error.
+- TD5. A 200 response whose body is `{"error": …}` is treated as that error, by the existing 4xx rules for its
+  message (including "too complex"), without counting as an invalid request unless the status was 4xx.
+- TD6. Mutation test, seeded, over every synthetic HTTP fixture: 2,000 mutations each that delete a key, set it
+  to null, change its type (string, number, list, object), rename it, or add unknown keys at random depth. The
+  decoder must never panic, and every outcome is either a successful result or `SiteChanged` (or, for data
+  lists, UL5's rejection). The test prints how many of each.
+- TD7. The same tolerance for the three data lists' entries: a stat entry without `id` or `text` is skipped, new
+  group ids and new `type` values are accepted, an `option` sub-object is ignored.
+
+### SC — the "site changed" state (F1, W8 no interruptions, W5 no project server)
+
+- SC1. `SiteChanged` is a panel state in both languages: the trade site answered in a form this version does not
+  understand; what was being read; what still works: the Trade link (the browser is unaffected), Copy link, and
+  Report. No retry is made; the user's filters stay as they are.
+- SC2. The Report body for this state includes the response's key skeleton (key names only, hash-keyed maps
+  collapsed, the CF1 code) so a fix can be written from a report without anyone sending data. No values, ids or
+  account fields. Test: the body of a report made from a mutated fetch fixture contains key names and none of the
+  fixture's values.
+- SC3. The skeleton is also written to the log (category `net`), once per distinct skeleton per run.
+- SC4. `SiteChanged` on a poe.ninja response does not hide trade listings, and the reverse: each price block
+  fails on its own (the existing rule), now with this state's wording.
+- SC5. It does not count toward the invalid-request stop (the request was valid). Three `SiteChanged` in a row
+  for the same kind of response add one line telling the user a newer version may be needed, with the releases
+  page as a link the opener allows only if it is the project's GitHub path (RP5's list gains that one path).
+- SC6. CLI: the same message, exit code 4, and `--json` carries `site_changed` with the skeleton.
+
+### LG — leagues, failing soft (F2: EE2#910 with 35 comments and reopened, EE2#911, EE2#1024, EE2#897, EE2#569, APT#1840)
+
+- LG1. The league list is never needed to start, to parse or to show a panel (already so). This gate pins it:
+  with the leagues endpoint answering 500, `SiteChanged` or a challenge, every non-network function of the tray
+  works and the settings window says the list could not be fetched, with the reason.
+- LG2. A league can be typed by hand in the settings window when no list is stored or the last fetch failed:
+  a text field (1 to 64 characters, no control characters, trimmed), through `apply_patch`, with an SH1 help line
+  saying it must be the league's name exactly as the trade site shows it. Once a list is stored the chooser
+  returns and B8's rules apply. This is the one free-text setting; it reaches the site only percent-encoded in
+  the URL path, as any league does. Tests: accepted; refused when too long or with control characters; the
+  request path for a typed league with spaces and non-ASCII characters.
+- LG3. A stored league list is kept when a later fetch fails; it is never emptied by an error.
+- LG4. A league that the site answers with "unknown league" (a 4xx with that message, matched loosely) is the
+  state "this league is not known to the trade site; check its spelling or refresh the list", and is not retried.
+
+### JS — the reviewer's nit: a result is labelled with the status it was searched with
+
+- JS1. A search job carries its status, rarity and currency filter; the result block's "searched as …" line is
+  built from what the job sent, not from the panel's current controls. Test, through the rendered view: start a
+  search as Instant Buyout against a slow mock, change the control to Any before the answer arrives, and the
+  result still says Instant Buyout; a second press then searches as Any and says so.
+- JS2. The same for the exchange block's status and the converted block's display unit at the time of the
+  search (the unit toggle re-renders by design and is stated as "shown in").
+
+### C — bridge and layout
+
+- C1. Commands unchanged (eleven). New `act` tags: `set_base{on}`; the typed league travels in the existing
+  `set_settings` patch. `refresh_data` is unchanged and now also offered from UL2 and the menu for `intl`.
+- C2. The panel stays within 420 px with the new notes in both languages (the layout check's numbers in the
+  hand-off).
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. Start with T1's table and TD6's printed counts; then try to write a response the decoder mishandles.
+- Z3. No request is sent that the user did not press for: Update the lists, Refresh leagues and Search remain the
+  only senders, and PM8 (nothing at start-up) still passes.
+- Z4. No new place where a value from a response reaches the page except as text.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. An unknown item class searches by modifiers without a category, and says so; the base type is an opt-in tick.
+2. "Half or more of the lines unmatched" is the trigger for the patch-day note.
+3. A refreshed list with under half the entries of the one it replaces is rejected and kept aside.
+4. `SiteChanged` puts key names (never values) into the Report body and the log.
+5. A league may be typed by hand only while no list is stored or the last fetch failed.
+6. No live request this round; the fixtures and their mutations stand in for a changed site.

@@ -101,7 +101,10 @@ test("mount wires clicks to actions and builds nothing from markup", () => {
   const search = buttons.find((b) => b.textContent === "Search");
   search.dispatch("click");
   assert.deepEqual(sent, [{ action: "search" }]);
-  const box = doc.elements.find((e) => e.tagName === "input" && e.attrs.type === "checkbox");
+  // (m) deliberate update: the Search options block now has a checkbox of its own (UC2) above
+  // the rows, so the first row's box is found among the last ones
+  const boxes = doc.elements.filter((e) => e.tagName === "input" && e.attrs.type === "checkbox");
+  const box = boxes[boxes.length - v.rows.length];
   box.dispatch("change");
   assert.equal(sent[1].action, "toggle");
   assert.equal(sent[1].index, v.rows[0].index);

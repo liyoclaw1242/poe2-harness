@@ -55,6 +55,24 @@ pub const CATEGORY_TABLE: &[(&str, &str)] = &[
     ("Charms", "flask.charm"),
 ];
 
+/// UC1: classes that are not equipment and keep their base-type search.
+pub const BASIC_CLASSES: &[&str] = &[
+    "Stackable Currency",
+    "Waystones",
+    "Skill Gems",
+    "Support Gems",
+    "Uncut Skill Gems",
+    "Uncut Support Gems",
+    "Uncut Spirit Gems",
+    "Socketable",
+    "Omen",
+    "Distilled Emotions",
+    "Expedition Logbooks",
+    "Map Fragments",
+    "Pinnacle Keys",
+    "Trial Coins",
+];
+
 /// Which modifiers become stat filters (Q5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModSelection {
@@ -370,6 +388,8 @@ pub struct BuiltQuery {
     pub absorbed: Vec<(usize, String)>,
     /// `count` groups for `--mechanism any` (ME3).
     pub count_groups: Vec<CountGroup>,
+    /// UC1: the copied class when it is not in the category table (searched without one).
+    pub unknown_class: Option<String>,
     /// Property filters sent (PF1).
     pub props: Vec<PropRow>,
 }
@@ -593,10 +613,25 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     let category = category_for_class(class);
     let unique = rarity == "Unique";
     // RR2: a Normal item of an equipment class is searched by its base, rarity and level
-    let normal = rarity == "Normal" && category.is_some();
+    // UC1: an English class the table does not know, on an item with modifiers, is searched by
+    // its modifiers without a category (the zh path already did; one rule for both now)
+    let english_unknown = category.is_none()
+        && item.item_class.is_some()
+        && !BASIC_CLASSES.contains(&class)
+        && item.waystone_tier.is_none()
+        && matches!(rarity, "Rare" | "Magic" | "Normal");
+    let zh_unknown = zh && item.item_class.is_none();
+    let unknown_class = if english_unknown {
+        Some(class.to_string())
+    } else if zh_unknown && matches!(rarity, "Rare" | "Magic" | "Normal") {
+        Some(item.item_class_text.clone().unwrap_or_else(|| "?".into()))
+    } else {
+        None
+    };
+    let normal = rarity == "Normal" && (category.is_some() || english_unknown);
     let equipment = normal
         || (matches!(rarity, "Rare" | "Magic")
-            && (category.is_some() || (zh && item.item_class.is_none())));
+            && (category.is_some() || english_unknown || zh_unknown));
     let mut notes = Vec::new();
 
     // RL3
@@ -623,10 +658,9 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         _ => {}
     }
     let mut messages: Vec<Msg> = Vec::new();
-    if zh && item.item_class.is_none() {
-        let class = item.item_class_text.as_deref().unwrap_or("?");
+    if let Some(class) = unknown_class.as_deref().filter(|_| equipment || zh_unknown) {
         notes.push(format!(
-            "unknown item class '{class}'; searching without a category"
+            "unknown item class '{class}': searched without a category, so results may include other item kinds"
         ));
         messages.push(Msg::new("note.unknown_class").p("class", class));
     }
@@ -971,5 +1005,6 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         absorbed,
         count_groups,
         props,
+        unknown_class: unknown_class.filter(|_| equipment),
     })
 }

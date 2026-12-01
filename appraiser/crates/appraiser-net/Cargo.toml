@@ -18,4 +18,5 @@ serde_json.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "rustls-tls-native-roots"] }
 
 [dev-dependencies]
+appraiser-data = { path = "../appraiser-data" }
 appraiser-net = { path = ".", features = ["mock"] }

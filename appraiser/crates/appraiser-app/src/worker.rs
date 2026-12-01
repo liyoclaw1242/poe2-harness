@@ -35,6 +35,8 @@ pub enum Job {
         league: String,
         body: String,
         fetch: usize,
+        /// JS1: the listing status this search sends, so its result is labelled by it.
+        status: String,
     },
     Exchange {
         session: u64,
@@ -55,6 +57,8 @@ pub enum Job {
     RefreshData {
         base: String,
         realm: String,
+        /// UL5: the pack's stat count, the measure when no list was refreshed before.
+        pack_stats: usize,
     },
 }
 
@@ -82,6 +86,10 @@ pub enum Event {
         id: String,
         total: u64,
         listings: Vec<Listing>,
+        /// JS1: the status the job sent.
+        status: String,
+        /// TD3: entries that could not be read.
+        skipped: usize,
     },
     ExchangeBody {
         session: u64,
@@ -94,10 +102,17 @@ pub enum Event {
         exchange: bool,
     },
     Leagues(Vec<String>),
-    /// B2-3: the lists of a realm were fetched and saved, or the error.
+    /// LG1: the league list could not be fetched: a reason key and the detail for the log.
+    LeaguesFailed {
+        reason: &'static str,
+        detail: String,
+    },
+    /// B2-3: the lists of a realm were fetched and saved, or the error; UL5: the kinds kept
+    /// aside as broken, with the reason.
     DataRefreshed {
         realm: String,
         error: Option<String>,
+        rejected: Vec<(String, String)>,
     },
     Failed {
         session: u64,
@@ -105,6 +120,8 @@ pub enum Event {
         kind: FailKind,
         retry_after_s: Option<u64>,
         ninja: bool,
+        /// SC1: (what was read, key skeleton) of an answer this version does not understand.
+        site: Option<(String, String)>,
     },
     /// One request went out (for the log).
     Request {
@@ -125,6 +142,10 @@ pub enum FailKind {
     Network,
     /// QC1/QC2: refused as too complex; `true` when the unchanged body was not sent again.
     TooComplex(bool),
+    /// SC1.
+    SiteChanged,
+    /// LG4.
+    UnknownLeague,
     Other,
 }
 
@@ -138,6 +159,8 @@ fn fail_kind(e: &ApiError) -> (FailKind, Option<u64>) {
             (FailKind::InvalidLimit, None)
         }
         ApiError::TooComplex { repeat, .. } => (FailKind::TooComplex(*repeat), None),
+        ApiError::SiteChanged { .. } => (FailKind::SiteChanged, None),
+        ApiError::UnknownLeague(_) => (FailKind::UnknownLeague, None),
         ApiError::Timeout | ApiError::Network(_) => (FailKind::Network, None),
         _ => (FailKind::Other, None),
     }
@@ -241,7 +264,7 @@ impl Gate for SharedGate {
 
 type Clients = HashMap<String, TradeClient<SharedGate>>;
 /// (site, league, body) to (time, search id, total, listings).
-type SearchCache = HashMap<(String, String, String), (u64, String, u64, Vec<Listing>)>;
+type SearchCache = HashMap<(String, String, String), (u64, String, u64, Vec<Listing>, usize)>;
 
 struct State {
     transport: TransportFactory,
@@ -332,12 +355,19 @@ impl State {
         self.session.store(session, Ordering::SeqCst);
         let fail = |e: &ApiError, ninja: bool| {
             let (kind, retry_after_s) = fail_kind(e);
+            let site = match e {
+                ApiError::SiteChanged { what, skeleton, .. } => {
+                    Some((what.clone(), skeleton.clone()))
+                }
+                _ => None,
+            };
             Event::Failed {
                 session,
                 error: e.to_string(),
                 kind,
                 retry_after_s,
                 ninja,
+                site,
             }
         };
         match job {
@@ -346,16 +376,19 @@ impl State {
                 league,
                 body,
                 fetch,
+                status,
                 ..
             } => {
                 let key = (base.clone(), league.clone(), body.clone());
-                if let Some((t, id, total, listings)) = self.search_cache.get(&key) {
+                if let Some((t, id, total, listings, skipped)) = self.search_cache.get(&key) {
                     if now < t + SEARCH_CACHE_MS {
                         let _ = self.events.send(Event::Searched {
                             session,
                             id: id.clone(),
                             total: *total,
                             listings: listings.clone(),
+                            status,
+                            skipped: *skipped,
                         });
                         return;
                     }
@@ -365,13 +398,17 @@ impl State {
                     .and_then(|c| c.price(&league, &body, fetch));
                 match r {
                     Ok((s, listings)) => {
-                        self.search_cache
-                            .insert(key, (now, s.id.clone(), s.total, listings.clone()));
+                        self.search_cache.insert(
+                            key,
+                            (now, s.id.clone(), s.total, listings.clone(), s.skipped),
+                        );
                         let _ = self.events.send(Event::Searched {
                             session,
                             id: s.id,
                             total: s.total,
                             listings,
+                            status,
+                            skipped: s.skipped,
                         });
                     }
                     Err(e) => {
@@ -454,18 +491,34 @@ impl State {
                     }
                 }
             }
-            Job::RefreshData { base, realm } => {
+            Job::RefreshData {
+                base,
+                realm,
+                pack_stats,
+            } => {
                 let mut error = None;
+                let mut rejected = Vec::new();
                 for kind in appraiser_data::refresh::KINDS {
                     let r = self.client(&base, false).and_then(|c| c.data(kind));
                     match r {
                         Ok(body) => {
+                            // UL5: a list under half the size of the one in use is kept aside
+                            let pack = if kind == "stats" { pack_stats } else { 0 };
                             let saved = self.cache_dir.as_ref().map(|c| {
-                                appraiser_data::refresh::save(c, &realm, kind, &body, now)
+                                appraiser_data::refresh::save_guarded(
+                                    c, &realm, kind, &body, now, pack,
+                                )
                             });
-                            if let Some(Err(e)) = saved {
-                                error = Some(format!("{kind} not saved: {e}"));
-                                break;
+                            match saved {
+                                Some(Err(e)) => {
+                                    error = Some(format!("{kind} not saved: {e}"));
+                                    break;
+                                }
+                                Some(Ok(appraiser_data::refresh::SaveOutcome::Rejected {
+                                    reason,
+                                    ..
+                                })) => rejected.push((kind.to_string(), reason)),
+                                _ => {}
                             }
                         }
                         Err(e) => {
@@ -474,7 +527,11 @@ impl State {
                         }
                     }
                 }
-                let _ = self.events.send(Event::DataRefreshed { realm, error });
+                let _ = self.events.send(Event::DataRefreshed {
+                    realm,
+                    error,
+                    rejected,
+                });
             }
             Job::Leagues { base } => match self.client(&base, false).and_then(|c| c.leagues()) {
                 Ok(l) => {
@@ -483,7 +540,20 @@ impl State {
                         .send(Event::Leagues(l.into_iter().map(|x| x.id).collect()));
                 }
                 Err(e) => {
-                    let _ = self.events.send(fail(&e, false));
+                    // LG1: the list stays as it is; the settings window says why
+                    let reason = match &e {
+                        ApiError::Server { .. } => "lg.reason.server",
+                        ApiError::SiteChanged { .. } => "lg.reason.site_changed",
+                        ApiError::Challenge { .. } | ApiError::Blocked { .. } => {
+                            "lg.reason.challenge"
+                        }
+                        ApiError::Timeout | ApiError::Network(_) => "lg.reason.network",
+                        _ => "lg.reason.other",
+                    };
+                    let _ = self.events.send(Event::LeaguesFailed {
+                        reason,
+                        detail: e.to_string(),
+                    });
                 }
             },
         }

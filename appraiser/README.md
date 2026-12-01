@@ -307,6 +307,25 @@ panel, menu, settings, log and tray menu show no English interface text and noth
 switching language in the menu changes everything at once; the unit control and the background
 upload work in WebView2.
 
+## After a game patch
+
+The tool has no automatic update; it keeps working, degraded and honest about it, with what can be
+refreshed at run time:
+
+1. Press **Update the lists** (in the panel's patch-day note, or in the floating menu) for the
+   current realm, or run `appraiser data refresh --realm intl` (or `tw`). This fetches the trade
+   site's stat, item and static lists (three requests, only when pressed). A list that does not
+   parse, or has under half the usable entries of the one in use, is kept aside as
+   `<kind>.json.rejected` and the previous list stays in use; the panel and the log say so.
+2. If modifiers still do not match, regenerate the data pack:
+   `git -C ../vendor/PathOfBuilding-PoE2 pull` and
+   `cargo run -p appraiser-datagen -- --pob ../vendor/PathOfBuilding-PoE2 --out data/generated`.
+3. Meanwhile: the search uses the modifiers that did match (the panel says how many of how many
+   lines it understood), an unknown item class is searched without a category, the Trade link and
+   Copy link work, and Report sends the item text and, when the site answered in an unknown form,
+   that answer's key names (never its values). The settings window and the menu show a Data line
+   with the pack's date and the lists' fetch dates.
+
 ## Commands
 
 Run from `appraiser/`:
