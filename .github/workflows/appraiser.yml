@@ -34,6 +34,10 @@ jobs:
         run: |
           rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
           rustup default 1.95.0
+      # cr1 runs `cargo tree --target all --offline`, which needs every target's crates in the
+      # local registry; a plain build only downloads the host's
+      - name: Fetch
+        run: cargo fetch --locked
       - name: Format
         run: cargo fmt --check
       - name: Clippy
