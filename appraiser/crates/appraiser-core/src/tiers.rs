@@ -55,6 +55,14 @@ pub fn class_for_base_type(base_type: &str) -> Option<&'static str> {
         .map(|(_, c)| *c)
 }
 
+/// CF2: the item class of a base, using its sub-type (`Staff` + `Warstaff` → Quarterstaves).
+pub fn class_for_base(b: &crate::pack::BaseEntry) -> Option<&'static str> {
+    if b.item_type == "Staff" && b.sub_type.as_deref() == Some("Warstaff") {
+        return Some("Quarterstaves");
+    }
+    class_for_base_type(&b.item_type)
+}
+
 /// TI2: reading the mod's spawn tags in PoB's order, the first tag the base carries decides;
 /// it must have a weight above zero.
 pub fn can_spawn(m: &ModEntry, base_tags: &[String]) -> bool {
@@ -163,7 +171,7 @@ pub fn infer_tiers(item: &Item, pack: &Pack) -> Vec<TierInference> {
     let class_bases: Vec<&crate::pack::BaseEntry> = pack
         .bases()
         .iter()
-        .filter(|b| class_for_base_type(&b.item_type) == Some(class))
+        .filter(|b| class_for_base(b) == Some(class))
         .collect();
     let spawnable = |m: &ModEntry| -> bool {
         match base {

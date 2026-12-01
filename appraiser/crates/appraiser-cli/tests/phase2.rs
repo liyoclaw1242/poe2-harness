@@ -1274,3 +1274,56 @@ fn zh6_unknown_class_note_and_rl4_invalid_times_by_host() {
     );
     assert_eq!(ok.code, 0, "{}", ok.err);
 }
+
+/// LS3-1 with S3: the exchange `--json` carries per-offer amounts, stock and currency ids, and no
+/// account, listing id or whisper text.
+#[test]
+fn s3_exchange_offers_detail_has_amounts_and_no_ids() {
+    let cache = tmp("bx-detail");
+    refreshed(&cache, "intl", SystemClock.now_ms());
+    let t = trade_mock();
+    let dd = data_dir();
+    let o = run_net(
+        &[
+            "price",
+            &item("currency_stack"),
+            "--league",
+            L,
+            "--data-dir",
+            &dd,
+            "--source",
+            "trade",
+            "--base-url",
+            &t.url(),
+            "--json",
+        ],
+        &cache,
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    let v: Value = serde_json::from_str(&o.out).unwrap();
+    let d = v["exchange"]["offers_detail"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no offers_detail: {}", o.out));
+    assert!(!d.is_empty());
+    for e in d {
+        let keys: Vec<&str> = e.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        for k in &keys {
+            assert!(
+                [
+                    "pay_amount",
+                    "get_amount",
+                    "stock",
+                    "pay_currency",
+                    "get_currency"
+                ]
+                .contains(k),
+                "unexpected field {k}"
+            );
+        }
+        assert!(e["pay_amount"].is_number() && e["get_amount"].is_number());
+        assert!(e["pay_currency"].is_string() && e["get_currency"].is_string());
+    }
+    for bad in ["tester_", "aaa1", "whisper", "account", "indexed"] {
+        assert!(!o.out.contains(bad), "{bad} in {}", o.out);
+    }
+}

@@ -274,7 +274,9 @@ fn lua_state_has_only_table_string_math() {
 use appraiser_core::item::{Item, Modifier};
 use appraiser_core::num::Num;
 use appraiser_core::stats::StatMatch;
-use appraiser_core::tiers::{can_spawn, class_for_base_type, infer_tiers, NO_CLASS_TYPES};
+use appraiser_core::tiers::{
+    can_spawn, class_for_base, class_for_base_type, infer_tiers, NO_CLASS_TYPES,
+};
 
 fn loaded() -> &'static Pack {
     static P: OnceLock<Pack> = OnceLock::new();
@@ -346,7 +348,8 @@ fn ti8_round_trip_mid_range_finds_each_tier() {
     let mut bases: Vec<_> = pack
         .bases()
         .iter()
-        .filter(|b| class_for_base_type(&b.item_type).is_some())
+        // CF2 (deliberate update): classes from the sub-type as well
+        .filter(|b| class_for_base(b).is_some())
         .collect();
     bases.sort_by(|a, b| a.name.cmp(&b.name));
     let (mut total, mut found) = (0usize, 0usize);
@@ -370,7 +373,7 @@ fn ti8_round_trip_mid_range_finds_each_tier() {
         let values: Vec<f64> = m.lines[0].ranges.iter().map(midpoint).collect();
         let t = tokenize(&m.lines[0].text);
         let item = Item {
-            item_class: class_for_base_type(&base.item_type).map(str::to_string),
+            item_class: class_for_base(base).map(str::to_string),
             rarity: Some("Rare".into()),
             base_type: Some(base.name.clone()),
             item_level: Some(100),
@@ -518,7 +521,7 @@ fn ti9_d8_production_local_rule_agrees_with_d7() {
             .bases()
             .iter()
             .filter(|b| can_spawn(m, &b.tags))
-            .filter_map(|b| class_for_base_type(&b.item_type))
+            .filter_map(class_for_base)
             .collect();
         if classes.is_empty() {
             continue;
@@ -600,4 +603,17 @@ fn ti9_d8_production_local_rule_agrees_with_d7() {
         d8.pct(d8.hit + d8.amb) >= d7.pct(d7.hit + d7.amb) - 2.0,
         "D8 hit+ambiguous too far below D7"
     );
+}
+
+#[test]
+fn cf2_bases_export_sub_type_and_quarterstaves_map() {
+    let v = read_json("bases.json");
+    let arr = v.as_array().unwrap();
+    assert!(
+        arr.iter().any(|b| b["sub_type"] == "Warstaff"),
+        "Warstaff sub-type exported"
+    );
+    let pack = loaded();
+    let classes: HashSet<&str> = pack.bases().iter().filter_map(class_for_base).collect();
+    assert!(classes.contains("Quarterstaves") && classes.contains("Staves"));
 }

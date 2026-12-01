@@ -44,15 +44,98 @@ There is no GUI, no hotkey and no screen reading.
 - **Mechanism per modifier**: `--mechanism <index>=fractured|explicit|desecrated|crafted|rune|any`
   (`any` sends a `count` group over the groups the realm lists).
 - **Bulk exchange** for stackable currency (`--have <id>` overrides what you pay with). The
-  response shape is confirmed live, but which side of an offer is paid and which received is
-  unverified against live data (the one live check gave implausible 1:1 ratios with
-  `--status any`), so the output labels exchange ratios as unverified.
+  offer fields were checked against a live response (phase 3): the buyer pays `exchange.amount`
+  and receives `item.amount`, and the summary's median landed near poe.ninja's rate. Since phase 3
+  the summary resists price fixing: an offer counts only when its amounts are positive and its
+  stock (when given) covers its get amount; the reference ratio is poe.ninja's rate for the pair
+  on intl (cached or fetched under the usual rules), otherwise the plain median of the counted
+  offers; offers below half or above twice the reference are set aside as outliers. The line shows
+  offers counted, outliers set aside, the lowest and median ratio of the rest, their total stock,
+  the reference used, and `few` when fewer than 3 remain. Stock never weights the median.
 - **Tiers** inferred from PoB's mod tables, labelled `inferred` (tier 1 = lowest; a stated tier
   from advanced copy is shown as stated and a disagreement is noted).
 - **Unidentified uniques**: `appraiser candidates <item>` lists every unique on the base;
   `price --name <unique>` searches one of them by name.
 - **Related items**: pricing a Calamity Fragment lists the other fragments of the set and the
   uniques its boss drops (derived from PoB's source lines).
+
+## Phase 3: the Windows tray application
+
+`appraiser-tray` (crate `appraiser-app`) is a tray application for PoE2 on Windows, built on
+Tauri 2 with a hand-written HTML, CSS and JavaScript front end embedded in the binary (no npm, no
+bundler, no dev server):
+
+- **Ctrl+D over an item** (only while the game is in front; the hotkey is released for every other
+  program) sends the game's own copy keys, waits for the clipboard to change (up to 300 ms), reads
+  the item once, and puts your previous clipboard text back. A second press during a capture is
+  dropped. Plain copy is the default; `copy_mode: "advanced"` in the settings file uses
+  Ctrl+Alt+C.
+- **The panel** opens 12 px right of and below the cursor, kept inside the monitor's work area. It
+  is a borderless, always-on-top window that is never focused and works by mouse: tick filters,
+  change bounds (the number fields' arrows step them), Search, Trade (opens the trade site),
+  Report (opens a pre-filled GitHub issue with the item text, the request body, version and realm;
+  nothing private), Close. It closes when Ctrl is up and the cursor has left it, on Close, or when
+  a new capture replaces it.
+- **Pricing**: uniques and currency stacks price at once (poe.ninja, the bulk exchange); rares
+  wait for Search. A worker thread owns the network clients, so the interface never waits on the
+  network; the panel shows a countdown while the rate limiter waits, and the error states (no
+  data pack, unsupported item, Cloudflare challenge with the browser link, invalid-request stop,
+  network). Searches are reused for 5 minutes and poe.ninja data for 30. Closing the panel drops
+  requests not yet sent; one already on the wire finishes and its result is cached.
+- **Tray menu**: Paste an item… (a window with a text box and Parse, the entry point on macOS),
+  Settings… (shows the current values and the path of the settings file; edit `settings.json`
+  and restart), Refresh leagues, the version, Quit. The icon is drawn by our own code: `build.rs`
+  writes it into the git-ignored `crates/appraiser-app/icons/`.
+- **Settings** live in `settings.json` under `%APPDATA%\poe2-harness-appraiser` (realm, league per
+  realm, status, tolerance, pseudo, copy mode, hotkey, panel width, font size). A broken file is
+  kept aside as `settings.json.bad` and defaults are used, with a note.
+- **Traditional Chinese** uses the system webview's own font fallback; no font is shipped.
+- **Data pack**: `--data-dir`, then `data` beside the executable, then `APPRAISER_DATA_DIR`, then
+  the checkout's `data/generated`.
+- **Rate-limit state** is the command line's own file (`limiter.json` in the user cache folder,
+  under the same lock), so a block or a spent window seen by one is respected by the other.
+- **Front-end safety.** The page can call exactly five commands (`get_view`, `act`,
+  `paste_parse`, `get_settings`, `refresh_leagues`) and listen to one event (`view`); it has no
+  file, shell, HTTP, clipboard or opener permission. Actions are a closed set checked in Rust
+  (indices in range, finite numbers, no URL, path, host or league from the page); Trade and Report
+  links are built in Rust. Text reaches the page only as text nodes (no `innerHTML`). A strict
+  Content-Security-Policy allows only the app's own files and its IPC, and the webview refuses to
+  navigate anywhere else or open new windows.
+- The tool never reads game files, game memory or the screen. Windows APIs used: listed at the top
+  of `crates/appraiser-win/src/lib.rs`.
+
+`appraiser-tray --self-test` builds the application state without a window or webview, builds
+and serialises the view of an embedded synthetic item, runs the `get_view` and `act` commands,
+and exits 0 without any request. The front end's tests run with the installed Node's built-in
+runner (`node --test`, Node 20 or later), started by `cargo test`.
+
+**What has been verified, and what has not.** Phase 3 was built and reviewed on macOS. The
+capture flow, key plan, overlay rules, pricing jobs, links, settings and the command bridge are
+tested there with a fake platform and mock HTTP; the front end's rendering is tested in Node
+against a stand-in DOM; the app builds and runs on macOS with the system WebKit view. The
+Windows crate has **not** been compiled for Windows yet (the local Windows type-check is pending);
+CI compiles it once the workflow runs. **Nothing has been run on Windows, in WebView2, or seen
+working with the game.** Until the owner's checks below are done, treat the tray application as
+untested on Windows.
+
+Owner's checks on Windows, with the game (build with `cargo build --release -p appraiser-app` and
+put a data pack beside the executable; PoE2 windowed or borderless):
+
+1. The tray icon appears; no window opens; no network traffic at start.
+2. Ctrl+D over an item opens the panel next to the cursor within about 150 ms (the line
+   `hotkey to panel shown: N ms` in `tray.log` in the settings folder is the measurement), and
+   the game keeps keyboard focus.
+3. The panel closes when Ctrl is released and the cursor has left it, and stays while either holds.
+4. Ctrl+D in another program (a browser) does what that program does.
+5. The clipboard holds its previous text after a price check.
+6. A rare waits for Search; a unique and a currency stack price at once; Trade and Report open the
+   browser with the right page; the countdown shows when requests are made quickly.
+7. Advanced copy mode on a few items, and the same items saved as text through
+   `parse --check-dir`, including the tier-convention count of TI4.
+8. A Traditional Chinese client, if used: text displays, and the class names match.
+9. Exclusive fullscreen: the panel is expected not to show; this is a stated limit.
+10. The page looks right in WebView2: Chinese text displays, nothing is cut off at the panel's
+    width, and the panel shows no white flash when it appears.
 
 ## Commands
 
@@ -115,8 +198,10 @@ challenge or block.
   stop is kept in the cache folder (`invalid.json`) so it also holds for the next runs.
 - Set `APPRAISER_HTTP_LOG=1` to print one line per request on standard error: method, host, path,
   status and the `X-Rate-Limit-*`, `Retry-After` and `cf-mitigated` headers. `APPRAISER_HTTP_LOG=2`
-  adds the response's JSON key names (to depth 3, no values). Bodies and other headers are never
-  logged.
+  adds the response's JSON key names (to depth 3, no values; `APPRAISER_HTTP_LOG_DEPTH=1..8`
+  changes the depth). An object with more than 8 keys, or whose keys are all hexadecimal hashes,
+  is shown as `{<N keys>: <first value>}`, so listing hashes never reach the log. Bodies and other
+  headers are never logged.
 - On a Cloudflare challenge or block page the tool stops, does not retry and does not work around
   it, and prints the browser link so you can open the trade site in your browser instead.
 

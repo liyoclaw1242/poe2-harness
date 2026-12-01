@@ -1,0 +1,149 @@
+//! The platform traits (SH). Windows implements them in `appraiser-win`; tests use `fake`.
+
+use serde::{Deserialize, Serialize};
+
+/// The foreground window: its title and its process image file name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForegroundWindow {
+    pub title: String,
+    pub process_image: String,
+}
+
+/// Modifier keys physically held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+/// The only keys a key plan may contain (KP3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Ctrl,
+    Alt,
+    Shift,
+    C,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub down: bool,
+}
+
+impl KeyEvent {
+    pub fn down(key: Key) -> KeyEvent {
+        KeyEvent { key, down: true }
+    }
+    pub fn up(key: Key) -> KeyEvent {
+        KeyEvent { key, down: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// A rectangle in screen pixels; `right` and `bottom` are exclusive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    pub fn new(left: i32, top: i32, width: i32, height: i32) -> Rect {
+        Rect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+    pub fn width(&self) -> i32 {
+        self.right - self.left
+    }
+    pub fn height(&self) -> i32 {
+        self.bottom - self.top
+    }
+    pub fn contains(&self, p: Point) -> bool {
+        p.x >= self.left && p.x < self.right && p.y >= self.top && p.y < self.bottom
+    }
+}
+
+/// A global hotkey: at least one modifier and one other key (ST4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hotkey {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The non-modifier key, e.g. `D`, `F5`.
+    pub key: String,
+}
+
+impl std::fmt::Display for Hotkey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut parts = Vec::new();
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        parts.push(&self.key);
+        write!(f, "{}", parts.join("+"))
+    }
+}
+
+/// Operating-system services the shell uses. Nothing else of the system is touched.
+pub trait Platform: Send {
+    fn foreground(&self) -> Option<ForegroundWindow>;
+    /// Whether one of this application's own windows is in front.
+    fn own_window_in_front(&self) -> bool;
+    fn register_hotkey(&mut self, hotkey: &Hotkey) -> Result<(), String>;
+    fn unregister_hotkey(&mut self);
+    fn modifiers(&self) -> Modifiers;
+    /// Sends one plan of key events in a single call.
+    fn send_keys(&mut self, plan: &[KeyEvent]) -> Result<(), String>;
+    fn clipboard_sequence(&self) -> u32;
+    /// The clipboard text before a capture, to put back afterwards (SH3 "remember").
+    fn remember_clipboard(&mut self) -> Option<String>;
+    /// Reads the copied item text (SH3 "read once").
+    fn read_clipboard_text(&mut self) -> Option<String>;
+    fn write_clipboard_text(&mut self, text: &str) -> Result<(), String>;
+    fn cursor(&self) -> Point;
+    /// Work area of the monitor that contains the point.
+    fn work_area_at(&self, p: Point) -> Rect;
+    /// Opens a URL that passed `opener::url_openable`.
+    fn open_url(&mut self, url: &str) -> Result<(), String>;
+}
+
+/// Time source of the shell.
+pub trait Clock: Send + Sync {
+    fn now_ms(&self) -> u64;
+    fn sleep_ms(&self, ms: u64);
+}
+
+/// The real clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+    fn sleep_ms(&self, ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}

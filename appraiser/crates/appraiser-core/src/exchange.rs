@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 /// Status options the exchange accepts, default first.
 pub const EXCHANGE_STATUS: [&str; 3] = ["online", "onlineleague", "any"];
 pub const DEFAULT_EXCHANGE_STATUS: &str = "online";
-/// Offers the median runs over.
-pub const MEDIAN_OF: usize = 10;
+/// Offers outside [reference / OUTLIER_FACTOR, reference × OUTLIER_FACTOR] are outliers (CF3).
+pub const OUTLIER_FACTOR: f64 = 2.0;
 
 /// One entry of the realm's `data/static` list.
 #[derive(Clone, Debug, PartialEq)]
@@ -146,46 +146,88 @@ pub fn parse_exchange_response(body: &str) -> Result<(Option<String>, Vec<Offer>
     Ok((id, out))
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// CF3: a summary that resists price fixing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ExchangeSummary {
-    pub count: usize,
+    /// Offers in the response.
+    pub offers: usize,
+    /// Offers that pass the checks (positive amounts, stock at least the get amount).
+    pub counted: usize,
+    /// Counted offers below half or above twice the reference: set aside, never averaged.
+    pub outliers: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pay_currency: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub best_ratio: Option<Num>,
+    pub lowest_ratio: Option<Num>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub median_ratio: Option<Num>,
+    /// Stock of the offers kept (never a weight).
     pub total_stock: Num,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<Num>,
+    /// `poe.ninja` or `median of counted offers`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_source: Option<String>,
+    /// `few` when fewer than 3 offers remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
-/// Count, best ratio, median of the cheapest 10, total stock, `few` below 3 (BX3).
-pub fn summarize_exchange(offers: &[Offer]) -> ExchangeSummary {
-    let mut ratios: Vec<f64> = offers
-        .iter()
-        .map(Offer::ratio)
-        .filter(|r| r.is_finite())
-        .collect();
-    ratios.sort_by(f64::total_cmp);
-    let few = ratios.len() < 3;
-    let cheapest = &ratios[..ratios.len().min(MEDIAN_OF)];
-    let median = if few || cheapest.is_empty() {
-        None
-    } else {
-        let n = cheapest.len();
+/// CF3. `reference` is the poe.ninja ratio for the pair (have per want) when known.
+pub fn summarize_exchange(offers: &[Offer], reference: Option<f64>) -> ExchangeSummary {
+    let median = |v: &mut Vec<f64>| -> Option<f64> {
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_by(f64::total_cmp);
+        let n = v.len();
         Some(if n % 2 == 1 {
-            cheapest[n / 2]
+            v[n / 2]
         } else {
-            (cheapest[n / 2 - 1] + cheapest[n / 2]) / 2.0
+            (v[n / 2 - 1] + v[n / 2]) / 2.0
         })
     };
+    let counted: Vec<&Offer> = offers
+        .iter()
+        .filter(|o| {
+            o.pay_amount > 0.0 && o.get_amount > 0.0 && o.stock.is_none_or(|s| s >= o.get_amount)
+        })
+        .collect();
+    let (reference, source) = match reference.filter(|r| *r > 0.0) {
+        Some(r) => (Some(r), Some("poe.ninja")),
+        None => {
+            let mut all: Vec<f64> = counted.iter().map(|o| o.ratio()).collect();
+            (median(&mut all), Some("median of counted offers"))
+        }
+    };
+    let kept: Vec<&Offer> = match reference {
+        Some(r) => counted
+            .iter()
+            .copied()
+            .filter(|o| {
+                let x = o.ratio();
+                x >= r / OUTLIER_FACTOR && x <= r * OUTLIER_FACTOR
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut ratios: Vec<f64> = kept.iter().map(|o| o.ratio()).collect();
+    let few = ratios.len() < 3;
+    let lowest = ratios
+        .iter()
+        .copied()
+        .fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))));
+    let med = if few { None } else { median(&mut ratios) };
     ExchangeSummary {
-        count: offers.len(),
+        offers: offers.len(),
+        counted: counted.len(),
+        outliers: counted.len() - kept.len(),
         pay_currency: offers.first().map(|o| o.pay_currency.clone()),
-        best_ratio: ratios.first().map(|r| Num(*r)),
-        median_ratio: median.map(Num),
-        total_stock: Num(offers.iter().filter_map(|o| o.stock).sum()),
-        label: (few && !ratios.is_empty()).then(|| "few".to_string()),
+        lowest_ratio: lowest.map(Num),
+        median_ratio: med.map(Num),
+        total_stock: Num(kept.iter().filter_map(|o| o.stock).sum()),
+        reference: reference.map(Num),
+        reference_source: reference.and(source).map(str::to_string),
+        label: (few && !offers.is_empty()).then(|| "few".to_string()),
     }
 }

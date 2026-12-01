@@ -1,0 +1,447 @@
+//! The pricing worker: a thread that owns the network clients (PM5). The interface thread only
+//! sends jobs and polls events; it never waits on the network.
+
+use crate::TransportFactory;
+use appraiser_core::price::Listing;
+use appraiser_net::client::NINJA_BASE;
+use appraiser_net::limiter::{Acquire, Gate, Verdict};
+use appraiser_net::{
+    ApiError, Clock, HttpRequest, HttpResponse, RateLimiter, TradeClient, Transport, TransportError,
+};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+
+/// Search results are reused this long (PM2).
+pub const SEARCH_CACHE_MS: u64 = 5 * 60 * 1000;
+/// poe.ninja data is reused this long (N4).
+pub const NINJA_CACHE_MS: u64 = 30 * 60 * 1000;
+/// The command line's state file and lock, shared so that neither can spend a window the other
+/// has used or ignore a block the other has seen (gate edit 2026-12-01).
+const STATE_FILE: &str = "limiter.json";
+const LOCK_FILE: &str = "limiter.lock";
+
+/// A job for the worker.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Job {
+    Search {
+        session: u64,
+        base: String,
+        league: String,
+        body: String,
+        fetch: usize,
+    },
+    Exchange {
+        session: u64,
+        base: String,
+        league: String,
+        body: String,
+    },
+    Ninja {
+        session: u64,
+        league: String,
+        kind: String,
+        exchange: bool,
+    },
+    Leagues {
+        base: String,
+    },
+}
+
+impl Job {
+    fn session(&self) -> u64 {
+        match self {
+            Job::Search { session, .. }
+            | Job::Exchange { session, .. }
+            | Job::Ninja { session, .. } => *session,
+            Job::Leagues { .. } => 0,
+        }
+    }
+}
+
+/// What the worker reports back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Waiting {
+        session: u64,
+        until_ms: u64,
+        sent: usize,
+    },
+    Searched {
+        session: u64,
+        id: String,
+        total: u64,
+        listings: Vec<Listing>,
+    },
+    ExchangeBody {
+        session: u64,
+        body: String,
+    },
+    NinjaBody {
+        session: u64,
+        kind: String,
+        body: String,
+        exchange: bool,
+    },
+    Leagues(Vec<String>),
+    Failed {
+        session: u64,
+        error: String,
+        kind: FailKind,
+        retry_after_s: Option<u64>,
+        ninja: bool,
+    },
+    /// One job finished (or was dropped).
+    Done {
+        session: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailKind {
+    Challenge,
+    RateLimited,
+    InvalidLimit,
+    Network,
+    Other,
+}
+
+fn fail_kind(e: &ApiError) -> (FailKind, Option<u64>) {
+    match e {
+        ApiError::Challenge { .. } | ApiError::Blocked { .. } => (FailKind::Challenge, None),
+        ApiError::RateLimited { retry_after_s } => (FailKind::RateLimited, Some(*retry_after_s)),
+        ApiError::Refused(m) if m.contains("invalid requests") => (FailKind::InvalidLimit, None),
+        ApiError::Timeout | ApiError::Network(_) => (FailKind::Network, None),
+        _ => (FailKind::Other, None),
+    }
+}
+
+/// Counts what reaches the transport.
+struct Counting {
+    inner: Box<dyn Transport>,
+    sent: Arc<AtomicUsize>,
+}
+
+impl Transport for Counting {
+    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        self.inner.send(req)
+    }
+}
+
+pub struct WorkerHandle {
+    tx: Sender<Job>,
+    rx: Receiver<Event>,
+    cancelled: Arc<Mutex<HashSet<u64>>>,
+    pub sent: Arc<AtomicUsize>,
+}
+
+impl WorkerHandle {
+    pub fn submit(&self, job: Job) {
+        let _ = self.tx.send(job);
+    }
+
+    /// Drops the queued jobs of a session (OV4); a job already on the wire finishes.
+    pub fn cancel(&self, session: u64) {
+        self.cancelled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session);
+    }
+
+    pub fn poll(&self) -> Option<Event> {
+        match self.rx.try_recv() {
+            Ok(e) => Some(e),
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
+        }
+    }
+}
+
+/// One limiter for every client of the worker.
+#[derive(Clone, Default)]
+struct SharedGate(Rc<RefCell<RateLimiter>>);
+
+impl Gate for SharedGate {
+    fn blocked_until(&self, key: &str, now_ms: u64) -> Option<u64> {
+        self.0.borrow().blocked_until(key, now_ms)
+    }
+    fn block(&mut self, key: &str, until_ms: u64) {
+        self.0.borrow_mut().block(key, until_ms)
+    }
+    fn acquire(&mut self, key: &str, now_ms: u64) -> Acquire {
+        self.0.borrow_mut().acquire(key, now_ms)
+    }
+    fn record(
+        &mut self,
+        key: &str,
+        now_ms: u64,
+        status: u16,
+        headers: &[(String, String)],
+        attempt: u32,
+    ) -> Verdict {
+        self.0
+            .borrow_mut()
+            .record(key, now_ms, status, headers, attempt)
+    }
+}
+
+type Clients = HashMap<String, TradeClient<SharedGate>>;
+/// (site, league, body) to (time, search id, total, listings).
+type SearchCache = HashMap<(String, String, String), (u64, String, u64, Vec<Listing>)>;
+
+struct State {
+    transport: TransportFactory,
+    clock: Arc<dyn Clock>,
+    ninja_base: String,
+    cache_dir: Option<PathBuf>,
+    clients: Clients,
+    gate: SharedGate,
+    session: Arc<AtomicU64>,
+    sent: Arc<AtomicUsize>,
+    events: Sender<Event>,
+    search_cache: SearchCache,
+    ninja_cache: HashMap<(String, String, bool), (u64, String)>,
+}
+
+impl State {
+    fn client(
+        &mut self,
+        base: &str,
+        ninja: bool,
+    ) -> Result<&mut TradeClient<SharedGate>, ApiError> {
+        if !self.clients.contains_key(base) {
+            let inner = (self.transport)().map_err(ApiError::Network)?;
+            let t = Box::new(Counting {
+                inner,
+                sent: self.sent.clone(),
+            });
+            let path = self.cache_dir.as_ref().map(|d| d.join(STATE_FILE));
+            let gate = self.gate.clone();
+            let mut c = if ninja {
+                TradeClient::new_ninja(base, t, self.clock.clone(), gate)?
+            } else {
+                TradeClient::new(base, t, self.clock.clone(), gate)?
+            };
+            if let Some(p) = path {
+                c.on_persist(move |g: &SharedGate, _| {
+                    let _ = g.0.borrow().save(&p);
+                });
+            }
+            let (tx, session, sent, clock) = (
+                self.events.clone(),
+                self.session.clone(),
+                self.sent.clone(),
+                self.clock.clone(),
+            );
+            c.on_wait(move |w| {
+                let _ = tx.send(Event::Waiting {
+                    session: session.load(Ordering::SeqCst),
+                    until_ms: clock.now_ms() + w.wait_ms,
+                    sent: sent.load(Ordering::SeqCst),
+                });
+            });
+            self.clients.insert(base.to_string(), c);
+        }
+        Ok(self.clients.get_mut(base).expect("inserted"))
+    }
+
+    /// Takes the shared lock and reloads the shared state, so a block or a spent window from the
+    /// command line counts here. The lock is held until the job ends, as the command line does.
+    fn lock_and_reload(&mut self) -> Option<File> {
+        let dir = self.cache_dir.as_ref()?;
+        std::fs::create_dir_all(dir).ok()?;
+        let lock = File::create(dir.join(LOCK_FILE))
+            .ok()
+            .filter(|f| f.lock().is_ok());
+        let (l, _) = RateLimiter::load(&dir.join(STATE_FILE));
+        *self.gate.0.borrow_mut() = l;
+        lock
+    }
+
+    fn save_state(&self) {
+        if let Some(dir) = &self.cache_dir {
+            let _ = self.gate.0.borrow().save(&dir.join(STATE_FILE));
+        }
+    }
+
+    fn run(&mut self, job: Job) {
+        let lock = self.lock_and_reload();
+        self.run_job(job);
+        self.save_state();
+        drop(lock);
+    }
+
+    fn run_job(&mut self, job: Job) {
+        let now = self.clock.now_ms();
+        let session = job.session();
+        self.session.store(session, Ordering::SeqCst);
+        let fail = |e: &ApiError, ninja: bool| {
+            let (kind, retry_after_s) = fail_kind(e);
+            Event::Failed {
+                session,
+                error: e.to_string(),
+                kind,
+                retry_after_s,
+                ninja,
+            }
+        };
+        match job {
+            Job::Search {
+                base,
+                league,
+                body,
+                fetch,
+                ..
+            } => {
+                let key = (base.clone(), league.clone(), body.clone());
+                if let Some((t, id, total, listings)) = self.search_cache.get(&key) {
+                    if now < t + SEARCH_CACHE_MS {
+                        let _ = self.events.send(Event::Searched {
+                            session,
+                            id: id.clone(),
+                            total: *total,
+                            listings: listings.clone(),
+                        });
+                        return;
+                    }
+                }
+                let r = self
+                    .client(&base, false)
+                    .and_then(|c| c.price(&league, &body, fetch));
+                match r {
+                    Ok((s, listings)) => {
+                        self.search_cache
+                            .insert(key, (now, s.id.clone(), s.total, listings.clone()));
+                        let _ = self.events.send(Event::Searched {
+                            session,
+                            id: s.id,
+                            total: s.total,
+                            listings,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = self.events.send(fail(&e, false));
+                    }
+                }
+            }
+            Job::Exchange {
+                base, league, body, ..
+            } => {
+                match self
+                    .client(&base, false)
+                    .and_then(|c| c.exchange(&league, &body))
+                {
+                    Ok(b) => {
+                        let _ = self.events.send(Event::ExchangeBody { session, body: b });
+                    }
+                    Err(e) => {
+                        let _ = self.events.send(fail(&e, false));
+                    }
+                }
+            }
+            Job::Ninja {
+                league,
+                kind,
+                exchange,
+                ..
+            } => {
+                let key = (league.clone(), kind.clone(), exchange);
+                if let Some((t, body)) = self.ninja_cache.get(&key) {
+                    if now < t + NINJA_CACHE_MS {
+                        let _ = self.events.send(Event::NinjaBody {
+                            session,
+                            kind,
+                            body: body.clone(),
+                            exchange,
+                        });
+                        return;
+                    }
+                }
+                let base = self.ninja_base.clone();
+                let r = self.client(&base, true).and_then(|c| {
+                    if exchange {
+                        c.ninja_exchange(&league, &kind)
+                    } else {
+                        c.ninja_items(&league, &kind)
+                    }
+                });
+                match r {
+                    Ok(b) => {
+                        self.ninja_cache.insert(key, (now, b.clone()));
+                        let _ = self.events.send(Event::NinjaBody {
+                            session,
+                            kind,
+                            body: b,
+                            exchange,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = self.events.send(fail(&e, true));
+                    }
+                }
+            }
+            Job::Leagues { base } => match self.client(&base, false).and_then(|c| c.leagues()) {
+                Ok(l) => {
+                    let _ = self
+                        .events
+                        .send(Event::Leagues(l.into_iter().map(|x| x.id).collect()));
+                }
+                Err(e) => {
+                    let _ = self.events.send(fail(&e, false));
+                }
+            },
+        }
+    }
+}
+
+/// Starts the worker thread. The transport is built only when the first job needs it.
+pub fn spawn(
+    transport: TransportFactory,
+    clock: Arc<dyn Clock>,
+    ninja_base: Option<String>,
+    cache_dir: Option<PathBuf>,
+) -> WorkerHandle {
+    let (tx, jobs) = channel::<Job>();
+    let (events_tx, rx) = channel::<Event>();
+    let cancelled: Arc<Mutex<HashSet<u64>>> = Arc::new(Mutex::new(HashSet::new()));
+    let sent = Arc::new(AtomicUsize::new(0));
+    let (c2, s2) = (cancelled.clone(), sent.clone());
+    std::thread::spawn(move || {
+        let mut st = State {
+            transport,
+            clock,
+            ninja_base: ninja_base.unwrap_or_else(|| NINJA_BASE.to_string()),
+            cache_dir,
+            clients: HashMap::new(),
+            gate: SharedGate::default(),
+            session: Arc::new(AtomicU64::new(0)),
+            sent: s2,
+            events: events_tx.clone(),
+            search_cache: HashMap::new(),
+            ninja_cache: HashMap::new(),
+        };
+        while let Ok(job) = jobs.recv() {
+            let session = job.session();
+            let dropped = session != 0
+                && c2
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&session);
+            if !dropped {
+                st.run(job);
+            }
+            let _ = events_tx.send(Event::Done { session });
+        }
+    });
+    WorkerHandle {
+        tx,
+        rx,
+        cancelled,
+        sent,
+    }
+}

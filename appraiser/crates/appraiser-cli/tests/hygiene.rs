@@ -20,6 +20,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         if rel == "target"
             || rel == "data/generated"
             || rel == "local"
+            // UI11: the icon build.rs draws; git-ignored, checked in l6 below
+            || rel == "crates/appraiser-app/icons"
             || rel.starts_with(".git") && rel != ".gitattributes"
         {
             continue;
@@ -88,6 +90,24 @@ fn l6_no_images_fonts_session_ids_or_emails() {
     let cookie_hdr = format!("{}{}", "Cookie", ": ");
     let all = files();
     assert!(all.len() > 30);
+    // UI11: the generated icon folder is ignored and nothing in it is committed
+    let ignore = std::fs::read_to_string(root().join("../.gitignore")).unwrap_or_default();
+    assert!(
+        ignore
+            .lines()
+            .any(|l| l.trim() == "appraiser/crates/appraiser-app/icons/"),
+        "icons folder not in .gitignore"
+    );
+    let listed = std::process::Command::new("git")
+        .args(["ls-files", "crates/appraiser-app/icons"])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(
+        listed.status.success() && listed.stdout.is_empty(),
+        "committed icons: {}",
+        String::from_utf8_lossy(&listed.stdout)
+    );
     for p in &all {
         let r = rel(p);
         let ext = p
@@ -284,6 +304,7 @@ fn g2_5_no_environment_variable_redirects_a_client() {
         "the hidden --ninja-url option follows the loopback rule"
     );
     let allowed = [
+        "APPRAISER_HTTP_LOG_DEPTH",
         "APPRAISER_CACHE_DIR",
         "APPRAISER_DATA_DIR",
         "APPRAISER_HTTP_LOG",

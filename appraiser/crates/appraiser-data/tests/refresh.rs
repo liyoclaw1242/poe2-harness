@@ -125,13 +125,41 @@ fn g2_1_schema_one_pack_is_refused() {
         },
     )
     .unwrap();
-    assert_eq!(SCHEMA_VERSION, 2);
+    // CF2 (deliberate update): schema 3
+    assert_eq!(SCHEMA_VERSION, 3);
     let e = load_pack(&d).expect_err("schema 1 refused");
     assert!(matches!(
         e,
         LoadError::SchemaMismatch {
             found: 1,
-            expected: 2
+            expected: 3
+        }
+    ));
+    assert!(e.to_string().contains(DATAGEN_COMMAND));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn cf2_schema_two_pack_is_refused() {
+    let d = tmp("schema2");
+    write_pack(
+        &d,
+        &testpack::stats(),
+        &testpack::mods(),
+        &testpack::bases(),
+        &Meta {
+            schema_version: 2,
+            pob_commit: "0".repeat(40),
+            generated_at: "x".into(),
+        },
+    )
+    .unwrap();
+    let e = load_pack(&d).expect_err("schema 2 refused");
+    assert!(matches!(
+        e,
+        LoadError::SchemaMismatch {
+            found: 2,
+            expected: 3
         }
     ));
     assert!(e.to_string().contains(DATAGEN_COMMAND));

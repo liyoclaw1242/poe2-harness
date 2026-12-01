@@ -67,14 +67,20 @@ fn bx3_object_and_array_results_and_summary() {
     assert_eq!(offers.len(), 3, "an offer without an amount is skipped");
     let (_, arr) = parse_exchange_response(&read("http/exchange_array.json")).expect("array form");
     assert_eq!(arr.len(), 2);
-    let s = summarize_exchange(&offers);
-    assert_eq!(s.count, 3);
+    // CF3 (deliberate update): counted offers, outliers against a reference, median of the rest
+    let s = summarize_exchange(&offers, None);
+    assert_eq!((s.offers, s.counted, s.outliers), (3, 3, 0));
     assert_eq!(s.pay_currency.as_deref(), Some("exalted"));
-    assert_eq!(s.best_ratio.map(|r| r.0), Some(400.0));
+    assert_eq!(s.lowest_ratio.map(|r| r.0), Some(400.0));
     assert_eq!(s.median_ratio.map(|r| r.0), Some(410.0));
     assert_eq!(s.total_stock.0, 15.0);
+    assert_eq!(s.reference.map(|r| r.0), Some(410.0));
+    assert_eq!(
+        s.reference_source.as_deref(),
+        Some("median of counted offers")
+    );
     assert_eq!(s.label, None);
-    let few = summarize_exchange(&arr);
+    let few = summarize_exchange(&arr, None);
     assert_eq!(few.median_ratio, None);
     assert_eq!(few.label.as_deref(), Some("few"));
     let text = format!("{offers:?}{}", serde_json::to_string(&s).unwrap());
@@ -99,4 +105,55 @@ fn bx4_browser_link() {
     );
     assert!(exchange_link(Realm::Tw, "標準模式", &q)
         .starts_with("https://pathofexile.tw/trade2/exchange/poe2/%E6%A8%99"));
+}
+
+fn o(pay: f64, get: f64, stock: Option<f64>) -> Offer {
+    Offer {
+        pay_amount: pay,
+        pay_currency: "exalted".into(),
+        get_amount: get,
+        get_currency: "divine".into(),
+        stock,
+    }
+}
+
+#[test]
+fn cf3_price_fixing_book_with_and_without_a_reference() {
+    let mut book: Vec<Offer> = (0..10).map(|_| o(1.0, 1.0, Some(1_000_000.0))).collect();
+    book.extend((0..20).map(|i| o(490.0 + i as f64, 1.0, Some(3.0))));
+    for reference in [None, Some(500.0)] {
+        let s = summarize_exchange(&book, reference);
+        assert_eq!(s.counted, 30);
+        assert_eq!(s.outliers, 10, "{reference:?}");
+        let m = s.median_ratio.unwrap().0;
+        assert!((m - 500.0).abs() <= 10.0, "median {m}");
+        assert_eq!(s.lowest_ratio.map(|r| r.0), Some(490.0));
+        assert_eq!(
+            s.total_stock.0, 60.0,
+            "stock of the offers kept; never a weight"
+        );
+        assert_eq!(
+            s.reference_source.as_deref(),
+            Some(if reference.is_some() {
+                "poe.ninja"
+            } else {
+                "median of counted offers"
+            })
+        );
+    }
+}
+
+#[test]
+fn cf3_offers_counted_only_with_positive_amounts_and_enough_stock() {
+    let s = summarize_exchange(
+        &[
+            o(0.0, 1.0, None),
+            o(10.0, 2.0, Some(1.0)),
+            o(10.0, 1.0, None),
+            o(11.0, 1.0, Some(1.0)),
+            o(12.0, 1.0, Some(4.0)),
+        ],
+        None,
+    );
+    assert_eq!((s.offers, s.counted), (5, 3));
 }

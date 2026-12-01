@@ -160,6 +160,7 @@ fn base(
     BaseEntry {
         name: name.into(),
         item_type: item_type.into(),
+        sub_type: None,
         tags: tags.iter().map(|t| t.to_string()).collect(),
         implicit: implicit.map(str::to_string),
         level,

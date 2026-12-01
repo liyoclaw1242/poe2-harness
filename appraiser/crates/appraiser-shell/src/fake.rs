@@ -1,0 +1,149 @@
+//! A fake platform and clock for tests: records every call, touches nothing real.
+
+use crate::platform::*;
+use std::cell::Cell;
+use std::sync::{Arc, Mutex};
+
+/// A clock that only moves when told to; sleeping advances it.
+#[derive(Clone, Debug, Default)]
+pub struct FakeClock(pub Arc<Mutex<u64>>);
+
+impl FakeClock {
+    pub fn new(start: u64) -> FakeClock {
+        FakeClock(Arc::new(Mutex::new(start)))
+    }
+    pub fn advance(&self, ms: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) += ms;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_ms(&self) -> u64 {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn sleep_ms(&self, ms: u64) {
+        self.advance(ms);
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct FakePlatform {
+    pub foreground: Option<ForegroundWindow>,
+    pub own_in_front: bool,
+    pub registered: Option<Hotkey>,
+    pub register_calls: usize,
+    pub unregister_calls: usize,
+    pub held: Modifiers,
+    /// Every key plan sent, one entry per `send_keys` call.
+    pub sent: Vec<Vec<KeyEvent>>,
+    /// Clipboard sequence number.
+    pub sequence: Cell<u32>,
+    pub sequence_checks: Cell<u32>,
+    /// After a key send, the sequence number changes on this sequence check (`None`: never).
+    pub copy_after_checks: Option<u32>,
+    pending_copy: Cell<Option<u32>>,
+    /// What the clipboard holds now.
+    pub clipboard: Option<String>,
+    /// What the game puts on the clipboard after the copy chord.
+    pub game_copy: Option<String>,
+    pub text_reads: usize,
+    pub remembers: usize,
+    pub text_writes: Vec<String>,
+    pub cursor: Point,
+    pub monitors: Vec<Rect>,
+    pub opened: Vec<String>,
+}
+
+impl FakePlatform {
+    /// PoE2 in front, a one-monitor desktop, the game copies `item`.
+    pub fn with_game(item: &str) -> FakePlatform {
+        FakePlatform {
+            foreground: Some(ForegroundWindow {
+                title: "Path of Exile 2".into(),
+                process_image: "PathOfExileSteam.exe".into(),
+            }),
+            game_copy: Some(item.into()),
+            copy_after_checks: Some(3),
+            clipboard: Some("user text".into()),
+            monitors: vec![Rect::new(0, 0, 1920, 1080)],
+            cursor: Point { x: 400, y: 300 },
+            ..FakePlatform::default()
+        }
+    }
+
+    pub fn key_sends(&self) -> usize {
+        self.sent.len()
+    }
+}
+
+impl Platform for FakePlatform {
+    fn foreground(&self) -> Option<ForegroundWindow> {
+        self.foreground.clone()
+    }
+    fn own_window_in_front(&self) -> bool {
+        self.own_in_front
+    }
+    fn register_hotkey(&mut self, hotkey: &Hotkey) -> Result<(), String> {
+        self.register_calls += 1;
+        self.registered = Some(hotkey.clone());
+        Ok(())
+    }
+    fn unregister_hotkey(&mut self) {
+        self.unregister_calls += 1;
+        self.registered = None;
+    }
+    fn modifiers(&self) -> Modifiers {
+        self.held
+    }
+    fn send_keys(&mut self, plan: &[KeyEvent]) -> Result<(), String> {
+        self.sent.push(plan.to_vec());
+        if let Some(n) = self.copy_after_checks {
+            self.pending_copy.set(Some(self.sequence_checks.get() + n));
+        }
+        Ok(())
+    }
+    fn clipboard_sequence(&self) -> u32 {
+        let checks = self.sequence_checks.get() + 1;
+        self.sequence_checks.set(checks);
+        if let Some(at) = self.pending_copy.get() {
+            if checks >= at {
+                self.pending_copy.set(None);
+                self.sequence.set(self.sequence.get() + 1);
+            }
+        }
+        self.sequence.get()
+    }
+    fn remember_clipboard(&mut self) -> Option<String> {
+        self.remembers += 1;
+        self.clipboard.clone()
+    }
+    fn read_clipboard_text(&mut self) -> Option<String> {
+        self.text_reads += 1;
+        if self.sequence.get() > 0 && self.game_copy.is_some() {
+            if let Some(g) = self.game_copy.take() {
+                self.clipboard = Some(g);
+            }
+        }
+        self.clipboard.clone()
+    }
+    fn write_clipboard_text(&mut self, text: &str) -> Result<(), String> {
+        self.text_writes.push(text.to_string());
+        self.clipboard = Some(text.to_string());
+        Ok(())
+    }
+    fn cursor(&self) -> Point {
+        self.cursor
+    }
+    fn work_area_at(&self, p: Point) -> Rect {
+        self.monitors
+            .iter()
+            .copied()
+            .find(|m| m.contains(p))
+            .or_else(|| self.monitors.first().copied())
+            .unwrap_or_default()
+    }
+    fn open_url(&mut self, url: &str) -> Result<(), String> {
+        self.opened.push(url.to_string());
+        Ok(())
+    }
+}

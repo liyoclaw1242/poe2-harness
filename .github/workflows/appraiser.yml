@@ -1,0 +1,60 @@
+# appraiser: build and test on Windows and macOS (phase 3, CI1). Runs only after a push or pull
+# request that touches appraiser/; no secrets, no caches, no artifacts.
+name: appraiser
+
+on:
+  push:
+    paths:
+      - "appraiser/**"
+      - ".github/workflows/appraiser.yml"
+  pull_request:
+    paths:
+      - "appraiser/**"
+      - ".github/workflows/appraiser.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: appraiser
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain 1.95.0
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.95.0
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build
+        run: cargo build --workspace
+      # the datagen tests read vendor/PathOfBuilding-PoE2, which the runner does not have;
+      # they are skipped by name and nothing else is
+      - name: Test
+        run: >
+          cargo test --workspace --
+          --skip d1_writes_four_files_deterministically_with_meta
+          --skip d2_stats_have_fields_prefixes_unique_ids_and_alt_texts
+          --skip d3_mods_have_fields_and_strength_tiers
+          --skip d4_bases_have_types_and_iron_ring
+          --skip d7_text_matching_agrees_with_pob_trade_hashes
+          --skip uu1_uniques_json_shape_and_determinism
+          --skip ti1_every_base_type_has_a_class_or_is_listed
+          --skip ri4_every_boss_of_the_table_has_a_source_line
+          --skip ti8_round_trip_mid_range_finds_each_tier
+          --skip ti9_d8_production_local_rule_agrees_with_d7
+          --skip cf2_bases_export_sub_type_and_quarterstaves_map
+      - name: Self-test
+        run: cargo run -p appraiser-app --bin appraiser-tray -- --self-test

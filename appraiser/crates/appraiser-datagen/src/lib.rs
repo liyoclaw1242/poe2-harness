@@ -323,6 +323,7 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
         out.push(BaseEntry {
             name,
             item_type: field_str(&t, "type")?.unwrap_or_default(),
+            sub_type: field_str(&t, "subType")?.filter(|s| !s.is_empty()),
             tags,
             implicit: field_str(&t, "implicit")?,
             level,

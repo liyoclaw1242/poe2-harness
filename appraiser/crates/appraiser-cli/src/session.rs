@@ -74,13 +74,30 @@ fn save_all(
     }
 }
 
-/// Key names to depth 3, no values (X2-4).
-fn skeleton(v: &Value, depth: usize) -> String {
+/// Key names to the given depth, no values (X2-4). An object with more than 8 keys, or whose
+/// keys are all 16 or more hexadecimal characters, prints as `{<N keys>: <its first value>}`
+/// (CF1), so listing hashes never reach the log.
+pub fn skeleton(v: &Value, depth: usize) -> String {
     if depth == 0 {
         return String::new();
     }
     match v {
         Value::Object(m) => {
+            let hashed = !m.is_empty()
+                && m.keys()
+                    .all(|k| k.len() >= 16 && k.chars().all(|c| c.is_ascii_hexdigit()));
+            if hashed || m.len() > 8 {
+                let inner = m
+                    .values()
+                    .next()
+                    .map(|x| skeleton(x, depth - 1))
+                    .unwrap_or_default();
+                return if inner.is_empty() {
+                    format!("{{<{} keys>}}", m.len())
+                } else {
+                    format!("{{<{} keys>: {inner}}}", m.len())
+                };
+            }
             let parts: Vec<String> = m
                 .iter()
                 .map(|(k, x)| {
@@ -108,6 +125,7 @@ fn skeleton(v: &Value, depth: usize) -> String {
 struct LoggingTransport {
     inner: Box<dyn Transport>,
     level: u8,
+    depth: usize,
 }
 
 impl Transport for LoggingTransport {
@@ -141,7 +159,7 @@ impl Transport for LoggingTransport {
                 );
                 if self.level >= 2 {
                     let keys = serde_json::from_str::<Value>(&resp.body)
-                        .map(|v| skeleton(&v, 3))
+                        .map(|v| skeleton(&v, self.depth))
                         .unwrap_or_else(|_| "(not JSON)".into());
                     eprintln!("http: keys: {keys}");
                 }
@@ -225,13 +243,24 @@ impl Sessions {
             Some("2") => 2,
             _ => 0,
         };
+        // APPRAISER_HTTP_LOG_DEPTH (1-8) changes the skeleton depth (CF1)
+        let depth: usize = env
+            .vars
+            .get("APPRAISER_HTTP_LOG_DEPTH")
+            .and_then(|d| d.parse().ok())
+            .filter(|d| (1..=8).contains(d))
+            .unwrap_or(3);
         let make = || -> Result<Box<dyn Transport>, i32> {
             let t = (env.transport)().map_err(|e| {
                 eprintln!("error: {e}");
                 exit::NETWORK
             })?;
             Ok(if level > 0 {
-                Box::new(LoggingTransport { inner: t, level })
+                Box::new(LoggingTransport {
+                    inner: t,
+                    level,
+                    depth,
+                })
             } else {
                 t
             })

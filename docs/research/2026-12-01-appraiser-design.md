@@ -1135,3 +1135,442 @@ the run continues with the next step unless it was a 429, a challenge or a block
 7. poe.ninja data is cached for 30 minutes and never refreshed in the background.
 8. The advanced-copy format remains our description; fixtures stay synthetic, and `parse --check-dir` on the
    owner's real copies is the check. A mismatch found there is a parser fix with a new synthetic fixture.
+
+---
+
+## (h) Phase 3 gates: the Windows shell (registered 2026-12-01, before implementation; phase 2 is 278e48c)
+
+Phase 3 turns the command-line tool into a tray application for Windows: a capture hotkey, the clipboard round
+trip, an overlay panel at the cursor, a manual paste window, Search / Trade / Report, and the rate-limit countdown.
+PoE2 only. Out of phase 3: the locked panel, focus toggle, rebinding UI, themes, the localhost settings page (phase
+4); macros and the regex builder (5); screen reading (6); PoE1 (7); installers and signing (8).
+
+**The constraint that shapes this phase.** Development and review happen on macOS; nobody in the loop can run a
+Windows program or the game. So the phase is cut so that almost all behaviour lives in platform-neutral crates
+that are tested on macOS with a fake platform, the Windows-specific crate is a thin translation that is
+type-checked locally for the Windows target, and what can only be seen on Windows is a separate, explicit list
+for the owner (OW) and for CI (CI). A green phase 3 therefore means "logic proven, Windows layer type-checks", not
+"seen working in game"; the README must say so until the owner's list is done.
+
+**Framework: Tauri 2 (owner's decision, 2026-12-01).** The first version of this section proposed egui instead
+of section (b)'s Tauri; the owner chose to keep Tauri. The interface is hand-written HTML, CSS and JavaScript with
+no npm and no bundler, embedded in the binary, talking to Rust only through a fixed list of commands. Tauri also
+builds and runs on macOS (system WKWebView), so `cargo build` of the app and the development platform still work
+here. What cannot be tested here is how the page looks in WebView2 over the game; that is on the owner's list.
+See "Fable gate edit 2026-12-01 (Tauri)" at the end of this section for what changes in the existing work.
+
+**Red and green** as before: stubs with typed "unimplemented" results, every new test fails by assertion on
+278e48c plus stubs, then green. The 183 phase-2 tests stay green and unedited except the deliberate updates named
+below (CF2, CF3). Commands on macOS, in `appraiser/`: `cargo fmt --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. No test touches the real
+network, opens a window, registers a hotkey, sends a key or reads the real clipboard.
+
+### TC — toolchain and downloads (each one named; nothing else may be downloaded)
+
+- TC1. Crates from crates.io, added to `Cargo.lock`: `tauri` 2.x with the features `tray-icon`, `image-png` and
+  `image-ico` and nothing else beyond its defaults that the build needs; `tauri-build` 2.x as a build
+  dependency; `png` as a build dependency of the app (to write the generated icon); `windows` (Microsoft's
+  bindings, only in `appraiser-win`, only under `cfg(windows)`); and their transitive dependencies. **No Tauri
+  plugin crate** (`tauri-plugin-*`) and no other new direct dependency without a recorded gate edit. `eframe`,
+  `egui` and `tray-icon` as direct dependencies are removed, and the lock file must no longer contain `eframe` or
+  `egui`.
+  Licences: the allow-list of section (c) is expected to cover Tauri's tree on Windows and macOS. The hand-off
+  lists every licence string in the lock file that is new since 278e48c. If one is outside the allow-list (the
+  egui build needed `BSL-1.0` for `clipboard-win` and `error-code`; that need should disappear), it is not added
+  by the implementer: it is reported with the crate that brings it and waits for a gate edit. Tauri's Linux-only
+  dependencies are not built and are ignored for this check if `cargo metadata --filter-platform` for the two
+  targets leaves them out.
+- TC1a. No JavaScript package is downloaded. The JavaScript tests run with the `node` already installed on the
+  development machine (v25) and its built-in test runner; `npm`, `npx` and `deno` are not used, and the repository
+  has no `package.json`, lock file or `node_modules`.
+- TC2. For the local Windows type-check only: the Homebrew formula `rustup` (source: Homebrew core; it is keg-only
+  and does not replace the Homebrew `cargo` used for everything else), then through it the toolchain `1.95.0` with
+  the minimal profile and the standard library for `x86_64-pc-windows-msvc` (source: `static.rust-lang.org`). No
+  linker, no Windows SDK, no MSVC files, no `cargo-xwin`, no mingw.
+- TC3. If TC2 cannot be installed, the implementer does not look for another route: WN1 moves to the CI list and
+  the hand-off says so.
+- TC4. To pin GitHub Actions by commit in CI1, the implementer may read tag-to-commit references of
+  `actions/checkout` with `gh api` (read only).
+
+### Crates
+
+```
+appraiser-shell   platform-neutral: traits, capture flow, key plan, overlay state, panel view-model, pricing job
+                  model, report link, settings. No I/O beyond the settings file; no tauri, no windows, no reqwest.
+appraiser-win     the Windows implementation of the traits. `windows` crate; all code under cfg(windows).
+appraiser-app     the binary `appraiser-tray`: Tauri, tray, windows, the command bridge, the worker that owns the
+                  network clients, and the embedded front end in `ui/`.
+```
+
+- CR1. Dependency rules, tested with `cargo tree`: `appraiser-shell` has none of `tauri`, `wry`, `windows`,
+  `reqwest`; `appraiser-win` has none of `tauri`, `reqwest`; `appraiser-core` is unchanged (still no I/O
+  dependency); the CLI crate does not depend on any of the three shell crates. The crate `appraiser-ui` no longer
+  exists.
+- CR2. `unsafe` appears only in `appraiser-win` (a test greps the other crates); every `unsafe` block there has a
+  comment saying which API contract it relies on.
+- CR3. On macOS the app builds and runs with a development platform (no global hotkey, no key sending; the manual
+  paste window is the entry point). `cargo build -p appraiser-app` passes on the development machine.
+
+### SH — platform traits and the capture flow (tested with a fake platform and a fake clock)
+
+The traits, in `appraiser-shell`: foreground window (title, process image name), hotkeys (register, unregister,
+events), key state, key sending, clipboard (sequence number, read text, write text), cursor position and monitor
+work area, open a URL in the browser.
+
+- SH1. Game detection: the foreground window counts as the game when its process image name is
+  `PathOfExile.exe`, `PathOfExile_x64.exe`, `PathOfExileSteam.exe` or `PathOfExile_x64Steam.exe` (case-insensitive)
+  and its title is `Path of Exile 2`. A PoE1 title is recognised only to say that PoE1 arrives in a later phase.
+  The lists are constants; nothing else about the process is read.
+- SH2. Hotkeys are registered only while the game is in front and unregistered when it is not, so the default
+  `Ctrl+D` is never taken from other programs. The foreground window is checked every 250 ms. State-machine test:
+  game in front → registered; other window → unregistered within one tick; the app's own panel in front does not
+  unregister.
+- SH3. One capture per key press, in this order: confirm the game is in front (else do nothing); remember the
+  clipboard text and its sequence number; send the copy chord once (KP); wait until the sequence number changes,
+  checking it every 10 ms for at most 300 ms; read the clipboard text **once**; put the remembered text back;
+  hand the text to the parser. The fake platform counts calls: exactly one key-send call and exactly one text read
+  per press, zero of either when the game is not in front or when a capture is already running (a second press
+  during a capture is dropped, not queued).
+- SH4. Timeout: if the sequence number does not change, nothing is read, the clipboard is left as it was, and the
+  panel says no item was under the cursor. No retry, no second key send.
+- SH5. The copied text is used only when it parses as an item (a `Rarity` line in either language); anything else
+  is discarded without being shown or stored, since the clipboard may hold something private from a race.
+- SH6. The remembered clipboard text is held in memory only for the capture and is never logged or written to
+  disk. A test greps the shell and app sources for writes of clipboard content to a log call.
+- SH7. Copy mode is a setting: `plain` (Ctrl+C, the default) or `advanced` (Ctrl+Alt+C).
+- SH8. Nothing in the shell acts on a timer except: the 250 ms foreground check, the 10 ms sequence check during
+  a capture, the key-state check while a panel is open (OV3), and countdown redraws. None of them sends a key,
+  reads clipboard text or the screen, or makes a request. A test asserts that with no hotkey event the fake
+  platform records zero key sends and zero clipboard text reads over 60 simulated seconds.
+
+### KP — key plan (pure function, table-tested)
+
+- KP1. Input: the modifiers physically held when the hotkey fired, and the wanted chord (Ctrl+C or Ctrl+Alt+C).
+  Output: one ordered list of key events for a single send call: release held modifiers the chord does not want,
+  press wanted modifiers that are not held, C down, C up, release the modifiers this plan pressed, press again the
+  ones it released.
+- KP2. Table cases, all tested: Ctrl held, plain → C down, C up. Ctrl held, advanced → Alt down, C down, C up, Alt
+  up. Ctrl+Alt held, plain → Alt up, C down, C up, Alt down. Ctrl+Alt held, advanced → C down, C up. Ctrl+Shift
+  held, plain → Shift up, C down, C up, Shift down. Nothing held (rebinding to a plain key later) → Ctrl down, C
+  down, C up, Ctrl up.
+- KP3. The plan never contains a key other than Ctrl, Alt, Shift and C, never more than one C press, and its
+  length is at most 8 events. The capture sends exactly one plan.
+
+### OV — overlay lifecycle (pure state machine)
+
+- OV1. On a successful capture the panel opens at the cursor: its top-left corner 12 px right of and below the
+  cursor, moved back inside the work area of the monitor that contains the cursor so that the whole panel is
+  visible. Tested for the four screen corners and a second monitor with negative coordinates.
+- OV2. The panel never takes keyboard focus from the game in this phase. Everything in it works by mouse.
+- OV3. While the panel is open, the Ctrl key state and the cursor position are checked every 50 ms. It closes when
+  Ctrl is up **and** the cursor is outside the panel, or when its close button is pressed, or when a new capture
+  replaces it. While Ctrl is held or the cursor is inside, it stays. The checks stop when it closes.
+- OV4. Closing drops pricing work that has not been sent; a request already on the wire is allowed to finish and
+  its result is kept in the search cache, never aborted mid-flight.
+- OV5. The manual paste window (from the tray menu) is an ordinary focusable window with a text box and a Parse
+  button; it leads to the same panel content. It works on macOS, which is how the UI is exercised here.
+
+### PM — panel model and pricing jobs
+
+The view-model is plain data built in `appraiser-shell` from the core's results: header, pseudo filters,
+modifier rows (checked, text, stat id, value, bounds, tier line), absorbed rows, unmatched rows, price blocks
+(poe.ninja, listings, converted estimate, exchange), notes, the rate-limit state, and the two links.
+
+- PM1. For each phase-1 and phase-2 fixture (English and zh) the view-model built with default settings carries
+  the same filters, bounds and notes as the CLI's `price --dry-run --json` for that fixture. Test compares them.
+- PM2. What happens on open, by item kind, with request ceilings tested on mocks: a unique → poe.ninja (if `intl`)
+  and one trade search plus one fetch, at once; stackable currency → poe.ninja only on `intl`, one exchange request
+  on `tw`; everything else → **no request** until Search is pressed. Opening the same item again within five
+  minutes sends nothing new (search cache; poe.ninja cache).
+- PM3. Toggling a modifier or changing a bound updates the request preview and the Trade link at once and sends
+  nothing. Search sends one search and one fetch for the current selection.
+- PM4. Bounds are changed by mouse (drag or step buttons); a changed bound is sent exactly as shown; the default
+  bounds are Q6's.
+- PM5. Requests run on a worker that owns the clients; the interface thread never sleeps or blocks on the network.
+  Test: with a mock that delays 2 s, view-model updates keep being produced during the wait.
+- PM6. Rate-limit state in the model: idle; waiting with a deadline (a countdown in whole seconds); blocked until a
+  clock time when the wait exceeds 60 s (no automatic retry then; a Search press after the time has passed works).
+  After a wait of 60 s or less the request is sent once, automatically. A 429 follows the client's rule (one retry).
+  Tests drive the fake clock and assert the sequence of states and that the mock sees no request during a wait.
+- PM7. Errors are states with text, never panics: no data pack (with the datagen command), unsupported
+  realm/language combination, challenge or block (with the browser link and no retry), three invalid requests,
+  network failure. One test per state.
+- PM8. Start-up makes no request: constructing the application state and idling for 60 simulated seconds with a
+  transport that fails the test if touched. League choice is a setting; the league list is fetched only when the
+  user presses "Refresh leagues" in the tray menu's settings entry.
+
+### RP — Trade and Report links
+
+- RP1. Trade opens the K1 link for the current selection, or the K2 link once a search id exists.
+- RP2. Report builds `https://github.com/liyoclaw1242/poe2-harness/issues/new?title=…&body=…` and opens it in the
+  browser. It is a page the user reviews and submits; the tool sends nothing. Body: tool version, realm, language,
+  the item text without its `Note:` section, and the request JSON.
+- RP3. Before the request JSON goes into the body, every key matching account, session, token, cookie,
+  authorization or password (case-insensitive) is removed at any depth; test with a planted `account` filter.
+- RP4. The whole URL is at most 7,000 characters; a longer body is cut at a line boundary with a visible marker.
+- RP5. The only URLs the app ever asks the system to open are `https` on `www.pathofexile.com`,
+  `pathofexile.tw`, `poe.ninja` and the one GitHub issue path above. The opener refuses anything else; tested.
+
+### ST — settings
+
+- ST1. One JSON file under the user configuration folder (`%APPDATA%\poe2-harness-appraiser\settings.json`; a
+  temporary directory in tests): realm, league per realm, status, tolerance, pseudo on/off, copy mode, the
+  price-check hotkey, panel width, font size. Written through a temporary name and a rename.
+- ST2. Defaults: `intl`, no league (the panel asks for one), `securable`, 10%, pseudo on, plain copy, `Ctrl+D`.
+- ST3. A missing file gives defaults; an unreadable one gives defaults, a warning in the panel, and the bad file
+  renamed aside, never silently overwritten. Unknown keys are kept on rewrite.
+- ST4. A hotkey must have at least one of Ctrl, Alt, Shift and one other key, and may not be a chord on the
+  reserved list (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A, Ctrl+F, Ctrl+Alt+C, Alt+F4, Alt+Tab, Ctrl+Enter, and any chord
+  that is only a modifier). An invalid one in the file falls back to the default with a note. Editing the file is
+  the way to rebind in this phase.
+
+### UI — the Tauri front end and bridge
+
+Files: `crates/appraiser-app/ui/` holds `panel.html`, `paste.html`, `settings.html`, `style.css`, `render.js`
+(pure functions from a view-model to a description of elements), `mount.js` (turns that description into DOM
+nodes and wires clicks to actions) and `bridge.js` (the only file that calls the Tauri API). `tauri.conf.json`
+sets `frontendDist` to that folder and `withGlobalTauri` so no JavaScript package is needed. There is no dev
+server and no `devUrl`.
+
+- UI1. The view-model is the interface. `render.js` contains no logic beyond presentation: it does not compute
+  bounds, prices or selections. Rust tests of the view-model (PM1–PM8) are the tests of behaviour.
+- UI2. JavaScript tests, run by a Rust test that starts `node --test` on `ui/tests/` (the test fails with a
+  message naming Node 20 or later when `node` is missing; it is not skipped): for each fixture view-model exported
+  by Rust as JSON into a temporary folder, `render` returns a description in which every filter row, absorbed row,
+  note and price block text appears; a row's checkbox carries the action `toggle` with that row's index; the
+  Search, Trade, Report and close controls carry exactly their action; item names containing `<script>` or
+  `"><img onerror=…>` come out as text nodes with the same characters. `mount.js` is tested against a minimal
+  hand-written DOM stand-in in the test folder (no package).
+- UI3. No HTML injection, by construction and by test: the front-end files contain none of `innerHTML`,
+  `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, `new Function`, `setTimeout(` with a string, or
+  an inline `on…=` attribute; text reaches the page only through `textContent` or `createTextNode`. A Rust test
+  greps `ui/` for the banned forms. This matters because names in listings and poe.ninja data come from outside.
+- UI4. Content-Security-Policy in `tauri.conf.json`, tested by reading the file: `default-src 'none'`;
+  `script-src 'self'`; `style-src 'self'`; `img-src 'self' data:`; `font-src 'none'`; `connect-src` only Tauri's
+  own IPC origins; `object-src 'none'`; `base-uri 'none'`; `form-action 'none'`; `frame-src 'none'`. No
+  `unsafe-inline`, no `unsafe-eval`, no remote origin anywhere in the file, and `dangerousDisableAssetCspModification`
+  is not set. The HTML files have no inline script or style and reference only relative files of `ui/`.
+- UI5. The webview never loads anything but the embedded pages: every window is created with an app-asset URL;
+  a navigation handler refuses any URL outside the app's own origin, and requests for new windows are refused. A
+  Rust unit test calls the handler's decision function with the app origin (allowed), `https://www.pathofexile.com/`
+  and `https://example.com/` (refused), `file:///…` and `javascript:` (refused). External pages open in the
+  system browser through RP5 only.
+- UI6. The bridge is a fixed list of commands, and nothing else is callable from the page:
+  `get_view`, `act`, `paste_parse`, `get_settings`, `refresh_leagues`. The Rust source has exactly these
+  `#[tauri::command]` functions, the handler list registers exactly these, `bridge.js` invokes only these (each
+  checked by a test that reads the sources), and the single capability file grants the windows the app's own
+  commands and, from Tauri's core set, only event listening. No `shell`, `fs`, `http`, `dialog`, `opener`,
+  `clipboard`, `global-shortcut` or `process` permission appears in any capability, and no remote domain is given
+  IPC access.
+- UI7. Commands treat the page as untrusted. `act` takes one tagged action (`toggle{index}`, `set_bound{index,
+  min, max}`, `search`, `trade`, `report`, `close`); indices are range-checked, numbers must be finite, unknown
+  tags are errors. `paste_parse` takes text of at most 64 KB. No command accepts a URL, a path, a host, a header
+  or a league that is not in the stored league list. Trade and Report URLs are built in Rust (RP1–RP5) from the
+  current state, never from the page. One test per rule calls the command functions directly.
+- UI8. Updates flow one way: the worker produces a new view-model, Rust emits a `view` event, the page re-renders
+  from it. The page keeps no state that Rust does not have.
+- UI9. Windows. The panel is a borderless, always-on-top, skip-taskbar window that is created hidden and never
+  focused (`focused(false)`, focus disabled), positioned by OV1 before it is shown; on Windows the extended style
+  `WS_EX_NOACTIVATE` is added to its handle by `appraiser-win` (WN2). The paste and settings windows are ordinary
+  focusable windows. The window definitions are data that a test reads back (labels, flags, URLs).
+- UI10. Traditional Chinese needs no font work: the system webview falls back to system fonts. `style.css` names
+  only generic and system font families and loads no font file. The font-selection code of the egui version is
+  removed.
+- UI11. Icon. The tray and window icon is one simple glyph drawn by our own code (a shape and a letter; no game
+  art, nothing traced from the game or from another tool). The drawing function lives in one Rust file shared by
+  `build.rs` and the app. `build.rs` writes `icons/icon.png` and `icons/icon.ico` into
+  `crates/appraiser-app/icons/` before `tauri_build` runs; that folder is in the root `.gitignore`, the hygiene
+  test asserts the ignore entry and that `git ls-files` lists nothing under it, and the walk of L6 skips only that
+  folder. No image file is committed.
+- UI12. Tray (Tauri's tray feature), menu: Paste an item…, Settings…, Refresh leagues, the version, Quit. Settings
+  shows the current values and the path of the settings file; it does not edit them in this phase (ST4).
+- UI13. `appraiser-tray --self-test` builds the application state without creating a window or a webview, loads
+  settings from a temporary folder, builds the view-model for an embedded synthetic item, serialises it, runs the
+  command functions `get_view` and one `act` against it, and exits 0 without touching the network. It runs in the
+  test suite on macOS and on CI.
+- UI14. The data pack is looked for in `--data-dir`, then `data` beside the executable, then `APPRAISER_DATA_DIR`,
+  then the checkout default. Embedding it is phase 8.
+
+### WN — the Windows crate
+
+- WN1. `rustup run 1.95.0 cargo check -p appraiser-win -p appraiser-shell --target x86_64-pc-windows-msvc`
+  passes on the development machine (TC2; the download is approved by the owner). The same for `appraiser-app` is
+  attempted and its result reported; it is not a gate, because the TLS dependency compiles C for the target and
+  `tauri-build` may need Windows resource tools.
+- WN2. APIs used, and no others from the same families: `RegisterHotKey` / `UnregisterHotKey` with a message loop
+  on its own thread; `SendInput`; `GetAsyncKeyState`; `GetForegroundWindow`, `GetWindowTextW`,
+  `GetWindowThreadProcessId`, `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` only, and
+  `QueryFullProcessImageNameW`; `GetClipboardSequenceNumber`, `OpenClipboard`, `GetClipboardData` /
+  `SetClipboardData` for `CF_UNICODETEXT`, `EmptyClipboard`, `CloseClipboard`; `GetCursorPos`, `MonitorFromPoint`,
+  `GetMonitorInfoW`; `ShellExecuteW` with the `open` verb for URLs that passed RP5; window-style calls on the app's
+  own window (`GetWindowLongPtrW` / `SetWindowLongPtrW` for `WS_EX_NOACTIVATE` and `WS_EX_TOPMOST`, `SetWindowPos`).
+- WN3. A test greps `appraiser-win` and fails on any of: `ReadProcessMemory`, `WriteProcessMemory`,
+  `VirtualAllocEx`, `CreateRemoteThread`, `SetWindowsHookEx`, `NtQuery`, `DebugActiveProcess`, `PROCESS_ALL_ACCESS`,
+  `PROCESS_VM_`, a screen-capture call (`BitBlt`, `PrintWindow`, `Windows.Graphics.Capture`), and any path
+  containing the game's folder or file names other than the SH1 process-name constants. The tool never opens a
+  game file and never reads game memory.
+- WN4. Translation only: key plans, positions, lists and decisions come from `appraiser-shell`. The pure helpers
+  in this crate (virtual-key codes for the plan, UTF-16 conversion, rectangle conversion) have unit tests that run
+  on CI.
+- WN5. The clipboard is opened with a bounded retry (5 tries, 10 ms apart) because another program may hold it; on
+  failure the capture ends as SH4 does. The clipboard is always closed on every path.
+
+### CF — carried-forward fixes (command line; verifiable on macOS)
+
+- CF1. `APPRAISER_HTTP_LOG=2`: an object with more than 8 keys, or whose keys are all 16 or more hexadecimal
+  characters, is printed as `{<N keys>: <skeleton of its first value>}`. The depth stays 3 by default and
+  `APPRAISER_HTTP_LOG_DEPTH` (1–8) changes it; the variable joins the allowed list of the environment test. Test:
+  a hash-keyed exchange fixture prints no hash.
+- CF2. Datagen exports PoB's base sub-type as `sub_type` in `bases.json`; the pack schema becomes 3 (older packs
+  are refused with the datagen command; deliberate update of the schema tests). `Staff` with sub-type `Warstaff`
+  maps to the class `Quarterstaves`, other `Staff` to `Staves`; TI1, TI7 and D8 use it. Test: a quarterstaff of
+  unknown base gets tier candidates common to quarterstaves only.
+- CF3. Exchange summary that resists price fixing, replacing "median of the cheapest 10" (deliberate update of the
+  BX3 tests and the README):
+  - an offer is counted only when its pay and get amounts are positive and its stock, when given, is at least its
+    get amount;
+  - reference ratio: the poe.ninja rate for the pair when available (`intl`, cached or fetched under the existing
+    rules), otherwise the unweighted median of all counted offers;
+  - offers whose ratio is below half or above twice the reference are outliers: counted, never averaged;
+  - output: offers counted, outliers set aside, the lowest and the median ratio of the rest, their total stock, the
+    reference used, and `few` when fewer than 3 remain. Stock never weights the median.
+  - tests: a book with ten 1:1 offers of huge stock and twenty near 500:1 gives a median near 500 with ten
+    outliers, with and without a poe.ninja reference.
+- CF4. The "unverified against live data" label on exchange output stays until LS3-1 below has been reviewed.
+
+### LS3 — live requests (by the implementer, on macOS, logged)
+
+Done so far in this phase: one exchange request with `--status online` (0 offers) and one poe.ninja `Currency`
+request (about 517 exalted per divine). One further request is authorised, and no more:
+
+1. `price --source trade --status any --league "Runes of Aldur" --json` on the synthetic stack of Divine Orbs,
+   with `APPRAISER_HTTP_LOG=2` and depth 6: one exchange request. The poe.ninja data is read from the cache of the
+   earlier run (same cache folder; if it has expired the reference falls back to the median, and no poe.ninja
+   request is made: check on the mock first that the command sends exactly one request).
+
+- LS3-1. For this the exchange `--json` output gains `offers_detail`: per offer the three numbers pay amount, get
+  amount and stock, and the two currency ids. No account, no listing id, no whisper text (the S3 test is extended
+  to this field). Market amounts are public and stay in the scratch log only; nothing from the response is
+  committed.
+- LS3-2. The hand-off reports, from that output: how many offers sit within a factor of two of the poe.ninja
+  rate, how many are far below it, and whether the skeleton's offer fields are the ones the parser reads. See the
+  BX3 note in the gate edit below for how the result is read.
+- LS3-3. No other live request in this phase. The tray application is never pointed at a real host by the
+  implementer; all its tests use mocks.
+
+### CI — checks that run only after the owner pushes (not gates for the commit)
+
+- CI1. `.github/workflows/appraiser.yml`, written in this phase: triggers on pushes and pull requests that touch
+  `appraiser/**`; `permissions: contents: read`; no secrets, no tokens, no caches keyed on anything private, no
+  artifact upload; actions pinned by full commit id; jobs on `windows-latest` and `macos-latest`: fmt check,
+  clippy with warnings denied, `cargo build --workspace`, `cargo test --workspace` (the datagen tests are skipped
+  there by a `--skip` of their names, because the runner has no `vendor/`; nothing else is skipped; the runners'
+  preinstalled Node serves UI2), and `appraiser-tray --self-test`. No `npm` step. A local test checks the file for the permissions line, the absence of `secrets.`,
+  and that every `uses:` is pinned to a 40-character commit id.
+- CI2. Expected first results, for the owner to read after the first push: the Windows job compiles the whole
+  workspace including the TLS dependency and `appraiser-win`, and WN4's unit tests pass. A red Windows job comes
+  back to the implementer as a fix, not as a gate edit.
+
+### OW — the owner's checks on Windows, with the game (not gates; the phase's README lists them)
+
+Build: `cargo build --release -p appraiser-app` and a data pack beside the executable. Then, with PoE2 in
+windowed or borderless mode:
+
+1. The tray icon appears; no window opens; no network traffic at start.
+2. `Ctrl+D` over an item opens the panel next to the cursor within about 150 ms (the app logs the time from
+   hotkey to first frame; the log line is the measurement), and the game keeps keyboard focus.
+3. The panel closes when Ctrl is released and the cursor has left it, and stays while either holds.
+4. `Ctrl+D` in another program (a browser) does what that program does: the hotkey is not held outside the game.
+5. The clipboard holds its previous text after a price check.
+6. A rare waits for Search; a unique and a currency stack price at once; Trade and Report open the browser with
+   the right page; the countdown shows when requests are made quickly.
+7. Advanced copy mode on a few items, and the same items saved as text through `parse --check-dir`, including the
+   tier-convention count of TI4.
+8. A Traditional Chinese client, if used: text displays, and the class names match (ZH6's note does not appear
+   for ordinary gear).
+9. Exclusive fullscreen: the panel is expected not to show; this is a stated limit, not a bug.
+
+10. The page looks right in WebView2: Chinese text displays, nothing is cut off at the panel's width, and the
+    panel shows no white flash when it appears.
+
+If item 2 or 3 fails in a way the webview cannot fix (too slow to appear, or it takes focus), the fallback is a
+native panel; the platform-neutral crates and the view-model stay as they are, and the egui panel removed in this
+revision is the starting point (it is in the phase's history only if the owner asks for it to be kept on a
+branch).
+
+### Z3 — review checks
+
+- Z3-1. The diff touches only `appraiser/`, `.github/workflows/appraiser.yml` and this document.
+- Z3-2. No game file, memory or screen access anywhere (WN3 by test, the rest by reading); one key plan per
+  press; one clipboard text read per press.
+- Z3-3. The live log shows at most 2 requests.
+- Z3-4. New dependencies are the ones TC1 names; licences listed; nothing downloaded beyond TC1, TC2 and TC4; no
+  Tauri plugin; no `package.json`.
+- Z3-6. The front end is read line by line for UI3 and UI6: it is small enough, and it is the part no test here
+  renders.
+- Z3-5. The README states plainly what has and has not been verified on Windows.
+
+### Defaults chosen for phase 3 (owner may overrule)
+
+1. Tauri 2 with a hand-written front end and no npm (the owner's decision).
+2. Plain copy by default; advanced copy is a setting until real copies confirm our reading of its format.
+3. The hotkey exists only while the game is in front.
+4. The panel does not take focus in this phase; bounds are edited by mouse.
+5. Rebinding is done in the settings file until the phase-4 settings window.
+6. A second `Ctrl+D` during a capture is dropped.
+7. CI is written now but runs only once you push; nothing in the commit depends on it.
+
+### Fable gate edit 2026-12-01 (Tauri)
+
+The owner approved the rustup download (TC2) and chose Tauri over egui. Phase 3 had already been implemented with
+egui (228 tests green) before that answer arrived. This edit rewrites the framework paragraph, TC1, the crate
+list, the UI gates, WN1, LS3, one CI line, the fallback sentence, Z3 and default 1, in place above.
+
+**Kept from the existing implementation, unchanged in behaviour:**
+- `appraiser-shell` in full: traits, fake platform, capture flow, key plan, overlay state machine, view-model,
+  pricing job model, report link, opener allow-list, settings, game detection, data-directory lookup. Its tests
+  stay as they are. Only `fonts.rs` and its test go (UI10).
+- `appraiser-win` in full. The handle for the panel window now comes from Tauri's window instead of eframe's; the
+  style call is the same.
+- The worker and the catalog in `appraiser-app`, the development platform, and `--self-test` (rewritten to UI13).
+- CF1–CF3, the quarterstaff work, the CI workflow file, the README's verification statement.
+- The implementer's choices that this edit accepts: a separate `remember_clipboard` trait method; the tray's own
+  limiter state file, provided it lives in the same cache folder under the same lock so the tray and the CLI
+  cannot both spend the same window (a test with the two state files must show a block set by one is seen by the
+  other; if that is not so today, they share one file); Settings showing the folder path rather than opening it.
+
+**Removed:**
+- The crate `appraiser-ui` and every use of `egui`, `eframe` and the standalone `tray-icon`; the font lookup; the
+  hidden-window repaint workaround; the `deny.toml` exception for egui's bundled fonts and any `BSL-1.0` entry
+  added for the egui build; the corresponding lines of `NOTICE.md`.
+- The egui headless tests. Their intent moves to UI2 (rendered text and actions) and stays in the Rust view-model
+  tests.
+
+**Version pins.** The egui build pinned older releases (egui 0.31, tray-icon 0.20, windows 0.58). For the Tauri
+build: `tauri` and `tauri-build` at the newest 2.x release that builds with cargo 1.95; `windows` at whatever
+single version Tauri's tree already uses, so the lock file holds one `windows` family where possible. The hand-off
+names the versions.
+
+**Red and green for this revision.** The new UI gates (UI2–UI9, UI11, UI13) get tests that fail on the egui
+state of the tree, recorded as before; the kept tests must stay green throughout; the egui tests are deleted, not
+edited to pass.
+
+**BX3: the offer parser, reviewed offline.** `parse_exchange_response` reads, for each entry of `result`,
+`listing.offers[]`, taking `exchange.amount` and `exchange.currency` as what the buyer pays and `item.amount`,
+`item.currency` and `item.stock` as what the buyer receives, with ratio = pay ÷ get. That is the structure of
+the PoE1 exchange as I know it, and the reference tool's PoE2 code describes the same fields with the same
+meaning (it reads `exchange.amount`, `item.amount`, `item.stock`). The phase-2 skeleton matched it to the depth
+it showed. I find no wrong field and no inverted side, so there is no parser fix to require.
+What the evidence does and does not say: the phase-2 reading (94 offers under `--status any`, the ten cheapest all
+at 1 exalted per divine) against a poe.ninja rate near 517 means either those ten are junk listings, which an
+`any` search sorted cheapest-first puts on top and which the CF3 rule now sets aside, or the amounts mean
+something else in this API. `--status online` returning nothing fits a book that is mostly stale. Only numbers
+can separate the two, which is what LS3-1 collects with one request:
+- a cluster of offers within a factor of two of 517 plus a cluster far below it → the parser is right, the old
+  statistic was the fault, CF3 stands;
+- no offer near 517, or every ratio near 1 → the fields do not mean what we assume; the parser is then changed
+  offline from the logged skeleton and amounts, with a new synthetic fixture, and that change comes back for
+  review.
+Either way the "unverified against live data" label stays until a live run returns offers that the summary
+prices within a factor of two of the poe.ninja rate, and the reviewer has seen that log.
+

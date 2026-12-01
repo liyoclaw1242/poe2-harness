@@ -3,6 +3,11 @@
 
 mod session;
 
+/// The JSON key skeleton printed by `APPRAISER_HTTP_LOG=2` (X2-4, CF1).
+pub fn key_skeleton(v: &serde_json::Value, depth: usize) -> String {
+    session::skeleton(v, depth)
+}
+
 use appraiser_core::exchange::{self, StaticEntry};
 use appraiser_core::item::{parse, Item};
 use appraiser_core::lang::{self, Language};
@@ -1450,26 +1455,43 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
         match sessions.trade().exchange(&league, &body) {
             Ok(resp) => match exchange::parse_exchange_response(&resp) {
                 Ok((_, offers)) => {
-                    let s = exchange::summarize_exchange(&offers);
+                    // CF3 reference: poe.ninja's rate for the pair (have per want) when available
+                    let reference = if ninja_ok {
+                        if currency_ov.is_none() {
+                            if let NinjaData::Fresh(b) | NinjaData::Stale(b, _) =
+                                ninja_get(&mut sessions, true, &league, "Currency", max_age, env)
+                            {
+                                currency_ov = ninja::parse_exchange_overview(&b).ok();
+                            }
+                        }
+                        currency_ov.as_ref().and_then(|ov| {
+                            let pv =
+                                |id: &str| ov.lines.iter().find(|l| l.id == id).map(|l| l.value);
+                            match (pv(want), pv(have)) {
+                                (Some(w), Some(h)) if h > 0.0 => Some(w / h),
+                                _ => None,
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let s = exchange::summarize_exchange(&offers, reference);
                     if !json_mode {
-                        let pay = s.pay_currency.clone().unwrap_or_else(|| have.clone());
-                        let mut line = format!("Exchange ({want} for {pay}): {} offers", s.count);
-                        if let Some(b) = s.best_ratio {
-                            line.push_str(&format!(", best {} {pay} each", fmt_num(b.0)));
-                        }
-                        match (&s.median_ratio, &s.label) {
-                            (Some(m), _) => line.push_str(&format!(
-                                ", median of the cheapest 10: {}",
-                                fmt_num(m.0)
-                            )),
-                            (None, Some(l)) => line.push_str(&format!(", {l}")),
-                            _ => {}
-                        }
-                        line.push_str(&format!(", total stock {}", fmt_num(s.total_stock.0)));
-                        line.push_str(" (exchange ratios unverified against live data)");
-                        say!(io.out, "{line}");
+                        say!(io.out, "{}", exchange_line(&s, want, have));
                     }
                     doc["exchange"] = json!(s);
+                    // LS3-1: per offer only the amounts, stock and currency ids (no account,
+                    // listing id or whisper text)
+                    doc["exchange"]["offers_detail"] = json!(offers
+                        .iter()
+                        .map(|o| json!({
+                            "pay_amount": o.pay_amount,
+                            "pay_currency": o.pay_currency,
+                            "get_amount": o.get_amount,
+                            "get_currency": o.get_currency,
+                            "stock": o.stock,
+                        }))
+                        .collect::<Vec<_>>());
                 }
                 Err(e) => say!(io.err, "warning: unreadable exchange response ({e})"),
             },
@@ -1583,7 +1605,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                     .catalog
                     .pack
                     .base(&d.base_type)
-                    .and_then(|b| appraiser_core::tiers::class_for_base_type(&b.item_type));
+                    .and_then(appraiser_core::tiers::class_for_base);
                 if let Some(k) = class.and_then(ninja::item_type_for_class) {
                     if !kinds.contains(&(false, k.to_string())) {
                         kinds.push((false, k.to_string()));
@@ -1657,6 +1679,28 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
         say!(io.out, "Link: {final_link}");
     }
     Ok(code)
+}
+
+/// The exchange summary line (CF3).
+fn exchange_line(s: &exchange::ExchangeSummary, want: &str, have: &str) -> String {
+    let pay = s.pay_currency.clone().unwrap_or_else(|| have.to_string());
+    let mut line = format!(
+        "Exchange ({want} for {pay}): {} offers, {} counted, {} outliers set aside",
+        s.offers, s.counted, s.outliers
+    );
+    if let Some(l) = s.lowest_ratio {
+        line.push_str(&format!(", lowest {} {pay} each", fmt_num(l.0)));
+    }
+    match (&s.median_ratio, &s.label) {
+        (Some(m), _) => line.push_str(&format!(", median {}", fmt_num(m.0))),
+        (None, Some(l)) => line.push_str(&format!(", {l}")),
+        _ => {}
+    }
+    line.push_str(&format!(", stock {}", fmt_num(s.total_stock.0)));
+    if let (Some(r), Some(src)) = (&s.reference, &s.reference_source) {
+        line.push_str(&format!(", reference {} ({src})", fmt_num(r.0)));
+    }
+    line
 }
 
 fn unreachable_body() -> (String, Option<u64>) {

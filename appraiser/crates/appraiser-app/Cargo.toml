@@ -1,0 +1,32 @@
+[package]
+name = "appraiser-app"
+description = "The appraiser-tray Windows shell (Tauri, tray, command bridge, pricing worker)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "appraiser-tray"
+path = "src/main.rs"
+
+[dependencies]
+appraiser-core = { path = "../appraiser-core" }
+appraiser-data = { path = "../appraiser-data" }
+appraiser-net = { path = "../appraiser-net" }
+appraiser-shell = { path = "../appraiser-shell" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "image-ico"] }
+
+[build-dependencies]
+tauri-build = "2.8"
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+appraiser-win = { path = "../appraiser-win" }
+
+[dev-dependencies]
+appraiser-net = { path = "../appraiser-net", features = ["mock"] }
+appraiser-cli = { path = "../appraiser-cli" }

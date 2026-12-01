@@ -1,0 +1,37 @@
+/* System and generic font families only; no font file is loaded (UI10). */
+:root {
+  --bg: #1b1916;
+  --fg: #ece4d6;
+  --dim: #a79c8a;
+  --line: #3a352e;
+  --accent: #d6aa46;
+  --bad: #e07a5f;
+  color-scheme: dark;
+}
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif;
+  font-size: 13px;
+}
+body { padding: 8px 10px; }
+body.window { padding: 12px 16px; }
+h1 { font-size: 15px; margin: 0 0 2px; color: var(--accent); }
+h2 { font-size: 12px; margin: 10px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+p { margin: 4px 0; }
+ul { margin: 0; padding-left: 16px; }
+.meta { color: var(--dim); }
+.error { color: var(--bad); }
+.rate { color: var(--accent); }
+.row { display: flex; align-items: center; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+.row .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row:not(.on) .text { color: var(--dim); }
+.tier { color: var(--dim); font-size: 11px; }
+input.bound { width: 56px; background: #26231f; color: var(--fg); border: 1px solid var(--line); }
+.buttons { display: flex; gap: 6px; margin-top: 10px; }
+.btn { background: #2c2823; color: var(--fg); border: 1px solid var(--line); padding: 4px 10px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+.path { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+textarea { width: 100%; box-sizing: border-box; background: #26231f; color: var(--fg); border: 1px solid var(--line); font-family: ui-monospace, Consolas, monospace; }
+.status { color: var(--bad); min-height: 1em; }

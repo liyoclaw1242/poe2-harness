@@ -46,5 +46,18 @@ is not affiliated with or endorsed by Grinding Gear Games.
 | `reqwest` (features `blocking`, `gzip`, `rustls-tls-native-roots`; no `cookies`) | appraiser-net | MIT OR Apache-2.0 |
 | `clap` | appraiser-cli | MIT OR Apache-2.0 |
 | `mlua` (features `lua54`, `vendored`; Lua 5.4 is MIT) | appraiser-datagen only, never shipped | MIT |
+| `tauri` 2.13 (features `tray-icon`, `image-png`, `image-ico`; no plugin crate) | appraiser-app | Apache-2.0 OR MIT |
+| `tauri-build` 2.8 (build dependency) | appraiser-app | Apache-2.0 OR MIT |
+| `png` 0.18 (build dependency, writes the generated icon) | appraiser-app | MIT OR Apache-2.0 |
+| `windows` 0.62 (Microsoft's bindings; only under `cfg(windows)`) | appraiser-win | MIT OR Apache-2.0 |
 
 Every transitive dependency's licence is on the allow-list in `deny.toml`.
+
+## Phase 3 licence strings
+
+Licence strings in `Cargo.lock` that are new since phase 2, for the Windows and macOS targets
+(`cargo metadata --filter-platform`): `Apache-2.0 / MIT`, `Apache-2.0 AND MIT`,
+`BSD-3-Clause AND MIT`, `BSD-3-Clause OR Apache-2.0`, `BSD-3-Clause/MIT`,
+`CC0-1.0 OR MIT-0 OR Apache-2.0`, `MPL-2.0` (cssparser, cssparser-macros, dtoa-short,
+selectors; unmodified), `Unlicense/MIT`. Each is satisfied by the allow-list in `deny.toml`.
+The tray icon is drawn by our own code at build time; no image or font file is in the repository.

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 /// Version of the on-disk pack layout. Bumped whenever a file's shape changes.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// One entry of the trade site's stat list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +57,9 @@ pub struct BaseEntry {
     pub name: String,
     #[serde(rename = "type")]
     pub item_type: String,
+    /// PoB's sub-type (e.g. `Warstaff` for a quarterstaff), when it has one (CF2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_type: Option<String>,
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit: Option<String>,
