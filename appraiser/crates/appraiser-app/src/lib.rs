@@ -1058,6 +1058,7 @@ impl AppState {
                 listings,
                 status,
                 skipped,
+                inexact,
             } if session == current => {
                 // SC5: a readable search and fetch end their runs
                 self.site_changed_run.remove("search");
@@ -1079,6 +1080,12 @@ impl AppState {
                     // TD3: entries that could not be read, of all the result held
                     s.set_unreadable(skipped, listings_len + skipped);
                     s.set_newer_version(false);
+                    // XR1: a new search collapses the expanded row
+                    s.set_expanded(None);
+                    // IX: one note when the site marked the result inexact
+                    if inexact {
+                        s.add_note(Msg::new("note.inexact"));
+                    }
                     s.set_error(None);
                 }
                 self.push_listing_blocks();
@@ -1398,10 +1405,13 @@ impl AppState {
         if summary.unpriced > 0 {
             lines.push(Msg::new("price.unpriced").p("count", summary.unpriced));
         }
-        for l in &listings {
+        let mut rows = Vec::new();
+        for (index, l) in listings.iter().enumerate() {
             let (Some(a), Some(c)) = (l.amount, l.currency.as_deref()) else {
                 continue;
             };
+            // XR1: this line is listing `index`'s row
+            rows.push((lines.len(), index));
             let conv = ov.as_ref().and_then(|o| ninja::convert_to(a, c, o, &unit));
             // AG1: how long ago it was listed, in one coarse unit; nothing without a time
             let age = listing_age(l, now_s);
@@ -1493,6 +1503,7 @@ impl AppState {
             None => lines.push(Msg::new("price.no_conversion")),
         }
         if let Some(s) = self.session.as_mut() {
+            s.set_listing_rows(rows);
             s.push_price(PriceBlock {
                 kind: PriceKind::Listings,
                 lines,
@@ -1997,6 +2008,38 @@ impl AppState {
         self.exchange_request.clone()
     }
 
+    /// XR1: expand one fetched listing (by index) or collapse; no request is sent.
+    pub fn expand_listing(&mut self, index: Option<usize>) -> Result<(), String> {
+        let Some(s) = self.session.as_mut() else {
+            return Err("no panel is open".into());
+        };
+        let e = match index {
+            None => None,
+            Some(i) => {
+                if !s.model().listing_rows.iter().any(|(_, l)| *l == i) {
+                    return Err(format!("no listing {i}"));
+                }
+                let detail = self
+                    .last_listings
+                    .as_ref()
+                    .and_then(|(ls, _)| ls.get(i))
+                    .and_then(|l| l.detail.as_deref().cloned());
+                Some((i, detail))
+            }
+        };
+        let now_s = (self.cfg.clock.now_ms() / 1000) as i64;
+        let age = index
+            .and_then(|i| self.last_listings.as_ref().and_then(|(ls, _)| ls.get(i)))
+            .and_then(|l| listing_age(l, now_s))
+            .map(|(n, k)| match k {
+                "age.just_now" => Msg::new("xr.listed_now"),
+                k => Msg::new("xr.listed").p("n", n).k("unit", k),
+            });
+        s.set_expanded(e);
+        s.set_expanded_age(age);
+        Ok(())
+    }
+
     /// CL1: links this state put on the clipboard, in order.
     pub fn copied_links(&self) -> Vec<String> {
         self.copied.clone()
@@ -2264,6 +2307,34 @@ pub fn layout_fixture_state(lang: &str) -> Result<AppState, String> {
             });
         }
         sess.apply(&PanelAction::SetCorrupted(Some(false)));
+        // (o) XR5: one listing row expanded with a 60-line detail of long lines
+        let zh_line = "這是一行很長的詞綴文字用來測試換行與寬度限制是否正確".repeat(4);
+        let detail = appraiser_core::detail::ListingDetail {
+            name: Some("幽暗之環".into()),
+            base_type: Some("藍玉戒指".into()),
+            rarity: Some("Rare".into()),
+            item_level: Some(82),
+            corrupted: true,
+            identified: true,
+            sockets: Some(2),
+            properties: vec![appraiser_core::detail::DetailProperty {
+                name: "品質".into(),
+                value: "+20%".into(),
+            }],
+            mods: (0..59)
+                .map(|i| appraiser_core::detail::DetailMod {
+                    kind: if i < 2 { "implicit" } else { "explicit" }.into(),
+                    text: format!("{zh_line} {i}"),
+                    tier: Some(format!("P{}", i % 6 + 1)),
+                    level: Some(70 + (i % 10) as u32),
+                    stat: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        sess.set_listing_rows(vec![(2, 0)]);
+        sess.set_expanded(Some((0, Some(detail))));
+        sess.set_expanded_age(Some(Msg::new("xr.listed").p("n", 3).k("unit", "age.hours")));
         sess.push_price(PriceBlock {
             kind: PriceKind::Listings,
             lines: vec![

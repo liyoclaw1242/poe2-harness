@@ -1,0 +1,480 @@
+{
+ "result": [
+  {
+   "id": "listing-1",
+   "item": {
+    "baseType": "Sapphire Ring",
+    "explicitMods": [
+     {
+      "description": "+52 to maximum [Life|Life]",
+      "domain": "item",
+      "hash": "explicit.stat_3299347043",
+      "mods": [
+       {
+        "level": 54,
+        "magnitudes": [
+         {
+          "max": 10,
+          "min": 5
+         }
+        ],
+        "name": "Synthetic",
+        "tier": "P2"
+       }
+      ]
+     },
+     {
+      "description": "+31% to [Fire] Resistance",
+      "domain": "item",
+      "hash": "explicit.stat_3372524247",
+      "mods": [
+       {
+        "level": 36,
+        "magnitudes": [
+         {
+          "max": 10,
+          "min": 5
+         }
+        ],
+        "name": "Synthetic",
+        "tier": "S3"
+       }
+      ]
+     },
+     {
+      "description": "+11 to [Strength",
+      "domain": "item",
+      "hash": "explicit.stat_4080418644",
+      "mods": [
+       {
+        "level": 2,
+        "magnitudes": [
+         {
+          "max": 10,
+          "min": 5
+         }
+        ],
+        "name": "Synthetic",
+        "tier": "S7"
+       }
+      ]
+     }
+    ],
+    "extended": {
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_3299347043",
+        [
+         0
+        ]
+       ]
+      ],
+      "implicit": [
+       [
+        "implicit.stat_4220027924",
+        [
+         0
+        ]
+       ]
+      ]
+     }
+    },
+    "frameType": 2,
+    "frameTypeId": "rare",
+    "h": 1,
+    "icon": "https://example.invalid/icon",
+    "id": "item-id-1",
+    "identified": true,
+    "ilvl": 80,
+    "implicitMods": [
+     {
+      "description": "+24% to [Cold] Resistance",
+      "domain": "item",
+      "hash": "implicit.stat_4220027924",
+      "mods": [
+       {
+        "level": 1,
+        "magnitudes": [
+         {
+          "max": 30,
+          "min": 20
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "league": "Standard",
+    "name": "Synthetic Loop 1",
+    "note": "~b/o 1 exalted",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "[Quality]",
+      "type": 6,
+      "values": [
+       [
+        "+20%",
+        1
+       ]
+      ]
+     }
+    ],
+    "rarity": "Rare",
+    "realm": "poe2",
+    "requirements": [
+     {
+      "displayMode": 0,
+      "name": "Level",
+      "type": 62,
+      "values": [
+       [
+        "52",
+        0
+       ]
+      ]
+     }
+    ],
+    "typeLine": "Sapphire Ring",
+    "verified": true,
+    "w": 1
+   },
+   "listing": {
+    "account": {
+     "name": "synthetic_account_1",
+     "online": null
+    },
+    "fee": 0,
+    "indexed": "2026-11-30T10:00:00Z",
+    "method": "psapi",
+    "price": {
+     "amount": 2,
+     "currency": "exalted",
+     "type": "~price"
+    },
+    "stash": {
+     "name": "synthetic stash",
+     "x": 1,
+     "y": 2
+    }
+   }
+  },
+  {
+   "id": "listing-2",
+   "item": {
+    "baseType": "Sapphire Ring",
+    "explicitMods": [
+     {
+      "description": "+52 to maximum [Life|Life]",
+      "domain": "item",
+      "hash": "explicit.stat_3299347043",
+      "mods": [
+       {
+        "level": 54,
+        "magnitudes": [
+         {
+          "max": 10,
+          "min": 5
+         }
+        ],
+        "name": "Synthetic",
+        "tier": "P2"
+       }
+      ]
+     },
+     {
+      "description": "+31% to [Fire] Resistance",
+      "domain": "item",
+      "hash": "explicit.stat_3372524247",
+      "mods": [
+       {
+        "level": 36,
+        "magnitudes": [
+         {
+          "max": 10,
+          "min": 5
+         }
+        ],
+        "name": "Synthetic",
+        "tier": "S3"
+       }
+      ]
+     },
+     {
+      "description": "+11 to [Strength",
+      "domain": "item",
+      "hash": "explicit.stat_4080418644",
+      "mods": [
+       {
+        "level": 2,
+        "magnitudes": [
+         {
+          "max": 10,
+          "min": 5
+         }
+        ],
+        "name": "Synthetic",
+        "tier": "S7"
+       }
+      ]
+     }
+    ],
+    "extended": {
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_3299347043",
+        [
+         0
+        ]
+       ]
+      ],
+      "implicit": [
+       [
+        "implicit.stat_4220027924",
+        [
+         0
+        ]
+       ]
+      ]
+     }
+    },
+    "frameType": 2,
+    "frameTypeId": "rare",
+    "h": 1,
+    "icon": "https://example.invalid/icon",
+    "id": "item-id-2",
+    "identified": true,
+    "ilvl": 81,
+    "implicitMods": [
+     {
+      "description": "+24% to [Cold] Resistance",
+      "domain": "item",
+      "hash": "implicit.stat_4220027924",
+      "mods": [
+       {
+        "level": 1,
+        "magnitudes": [
+         {
+          "max": 30,
+          "min": 20
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "league": "Standard",
+    "name": "Synthetic Loop 2",
+    "note": "~b/o 1 exalted",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "[Quality]",
+      "type": 6,
+      "values": [
+       [
+        "+20%",
+        1
+       ]
+      ]
+     }
+    ],
+    "rarity": "Rare",
+    "realm": "poe2",
+    "requirements": [
+     {
+      "displayMode": 0,
+      "name": "Level",
+      "type": 62,
+      "values": [
+       [
+        "52",
+        0
+       ]
+      ]
+     }
+    ],
+    "typeLine": "Sapphire Ring",
+    "verified": true,
+    "w": 1,
+    "corrupted": true,
+    "mirrored": false,
+    "sockets": [
+     {
+      "group": 0
+     },
+     {
+      "group": 0
+     }
+    ],
+    "fracturedMods": [
+     {
+      "description": "Adds 3 to 7 [Physical] Damage to Attacks",
+      "domain": "item",
+      "hash": "fractured.stat_1940865751",
+      "mods": [
+       {
+        "level": 14,
+        "magnitudes": [],
+        "name": "Glinting",
+        "tier": "P6"
+       }
+      ]
+     }
+    ],
+    "runeMods": [
+     "+10% to [Lightning] Resistance"
+    ]
+   },
+   "listing": {
+    "account": {
+     "name": "synthetic_account_2",
+     "online": null
+    },
+    "fee": 0,
+    "indexed": "2026-11-29T10:00:00Z",
+    "method": "psapi",
+    "price": {
+     "amount": 3,
+     "currency": "exalted",
+     "type": "~price"
+    },
+    "stash": {
+     "name": "synthetic stash",
+     "x": 1,
+     "y": 2
+    }
+   }
+  },
+  {
+   "id": "listing-3",
+   "item": "not an object",
+   "listing": {
+    "account": {
+     "name": "synthetic_account_3",
+     "online": null
+    },
+    "fee": 0,
+    "indexed": "2026-11-28T10:00:00Z",
+    "method": "psapi",
+    "price": {
+     "amount": 4,
+     "currency": "exalted",
+     "type": "~price"
+    },
+    "stash": {
+     "name": "synthetic stash",
+     "x": 1,
+     "y": 2
+    }
+   }
+  },
+  {
+   "id": "listing-4",
+   "item": {
+    "baseType": "Sapphire Ring",
+    "explicitMods": [],
+    "extended": {
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_3299347043",
+        [
+         0
+        ]
+       ]
+      ],
+      "implicit": [
+       [
+        "implicit.stat_4220027924",
+        [
+         0
+        ]
+       ]
+      ]
+     }
+    },
+    "frameType": 2,
+    "frameTypeId": "rare",
+    "h": 1,
+    "icon": "https://example.invalid/icon",
+    "id": "item-id-4",
+    "identified": false,
+    "ilvl": 83,
+    "implicitMods": [
+     {
+      "description": "+24% to [Cold] Resistance",
+      "domain": "item",
+      "hash": "implicit.stat_4220027924",
+      "mods": [
+       {
+        "level": 1,
+        "magnitudes": [
+         {
+          "max": 30,
+          "min": 20
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "league": "Standard",
+    "name": "Synthetic Loop 4",
+    "note": "~b/o 1 exalted",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "[Quality]",
+      "type": 6,
+      "values": [
+       [
+        "+20%",
+        1
+       ]
+      ]
+     }
+    ],
+    "rarity": "Rare",
+    "realm": "poe2",
+    "requirements": [
+     {
+      "displayMode": 0,
+      "name": "Level",
+      "type": 62,
+      "values": [
+       [
+        "52",
+        0
+       ]
+      ]
+     }
+    ],
+    "typeLine": "Sapphire Ring",
+    "verified": true,
+    "w": 1
+   },
+   "listing": {
+    "account": {
+     "name": "synthetic_account_4",
+     "online": null
+    },
+    "fee": 0,
+    "indexed": "2026-11-27T10:00:00Z",
+    "method": "psapi",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~price"
+    },
+    "stash": {
+     "name": "synthetic stash",
+     "x": 1,
+     "y": 2
+    }
+   }
+  }
+ ]
+}

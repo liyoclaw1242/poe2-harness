@@ -148,6 +148,8 @@ pub struct SearchResult {
     pub total: u64,
     /// TD3: entries of this result (ids, then fetched listings) that could not be read.
     pub skipped: usize,
+    /// IX: the site marked the result as inexact (`inexact` exactly true).
+    pub inexact: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -637,7 +639,8 @@ impl<G: Gate> TradeClient<G> {
             );
             let req = self.request(Method::Get, url, None);
             let resp = self.execute("fetch", req)?;
-            let (l, s) = crate::decode::decode_fetch(&resp.body)?;
+            // KD4: never more listings than ids asked for
+            let (l, s) = crate::decode::decode_fetch_capped(&resp.body, chunk.len())?;
             out.extend(l);
             skipped += s;
         }

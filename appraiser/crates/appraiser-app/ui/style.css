@@ -126,3 +126,13 @@ textarea.log { min-height: 420px; }
 .item-filters .frow .line1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .item-filters .frow .text { flex: 1 1 auto; min-width: 8em; overflow-wrap: anywhere; }
 .item-filters .fheading, .item-filters .fexplain { margin: 2px 0; overflow-wrap: anywhere; }
+/* (o) round 4: listing rows and the expanded detail wrap inside the panel; vertical scroll only */
+.price.listings { overflow-x: hidden; }
+.lrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lrow .ltext { flex: 1 1 auto; min-width: 8em; overflow-wrap: anywhere; }
+.lrow:hover { background: var(--line); }
+.detail { padding-left: 12px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+.detail p { margin: 1px 0; }
+.detail .kind { font-weight: 600; margin-top: 4px; }
+.detail .tier, .detail .needs, .detail .mark { margin-left: 6px; opacity: 0.85; }
+.detail .in-search .mark { font-weight: 600; }

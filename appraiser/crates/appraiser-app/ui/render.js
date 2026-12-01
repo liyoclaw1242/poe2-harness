@@ -81,6 +81,56 @@ function filterRow(r) {
   return el("div", "frow", row, { filter: r.name });
 }
 
+/** XR2: the expanded listing's detail, site text as text, headings from the tables. */
+function detailBlock(d) {
+  if (d.no_detail) return el("div", "detail", [el("p", "hint", [t(d.no_detail)])]);
+  const kids = (d.head || []).map((h) => el("p", "dhead", [t(h)]));
+  if (d.properties_heading) {
+    kids.push(el("p", "kind", [t(d.properties_heading)]));
+    for (const p of d.properties) kids.push(el("p", "dline", [t(p)]));
+  }
+  for (const g of d.groups || []) {
+    kids.push(el("p", "kind", [t(g.heading)]));
+    for (const l of g.lines) {
+      const parts = [el("span", "dtext", [t(l.text)])];
+      if (l.tier) parts.push(el("span", "tier", [t(l.tier)]));
+      if (l.needs) parts.push(el("span", "needs", [t(l.needs)]));
+      // XR3: a class and a label, not a colour alone
+      if (l.mark) parts.push(el("span", "mark", [t(l.mark)]));
+      kids.push(el("p", l.mark ? "dline in-search" : "dline", parts));
+    }
+  }
+  if (d.age) kids.push(el("p", "dage", [t(d.age)]));
+  if (d.cut) kids.push(el("p", "hint", [t(d.cut)]));
+  return el("div", "detail", kids);
+}
+
+/** XR1: the listings block, each listing row with its expand control; one row open at a time. */
+function listingsBlock(p, view) {
+  const rows = new Map((view.listing_rows || []).map((r) => [r.line, r]));
+  const kids = [el("h2", "section", [t(p.title)])];
+  if (view.result_status) kids.push(el("p", "searched-as", [t(view.result_status)]));
+  if (view.unreadable) kids.push(el("p", "unreadable", [t(view.unreadable)]));
+  p.lines.forEach((l, i) => {
+    const r = rows.get(i);
+    if (!r) {
+      kids.push(el("p", "", [t(l)]));
+      return;
+    }
+    const action = r.expanded ? { action: "collapse_listing" } : { action: "expand_listing", index: r.index };
+    kids.push(
+      el("div", r.expanded ? "lrow open" : "lrow", [
+        el("span", "ltext", [t(l)]),
+        el("button", "btn expand", [t(S(r.expanded ? "xr.collapse" : "xr.expand"))], { action }),
+      ]),
+    );
+    if (r.expanded && view.detail) kids.push(detailBlock(view.detail));
+  });
+  // XR6: reading details is easiest on a locked panel
+  if (view.lock_hint) kids.push(el("p", "hint", [t(view.lock_hint)]));
+  return el("div", "price listings", kids);
+}
+
 /** C2: the item filters, one collapsible block; its summary line is all that shows untouched. */
 function itemFilters(f) {
   const rows = [el("p", "fheading", [t(f.heading)])];
@@ -170,6 +220,10 @@ export function render(view) {
   }
   if ((view.prices || []).length > 0) out.push(unitToggle(view));
   for (const p of view.prices || []) {
+    if (p.kind === "listings" && (view.listing_rows || []).length > 0) {
+      out.push(listingsBlock(p, view));
+      continue;
+    }
     // LT3: the listing block names the listing type it was searched with
     const head = p.kind === "listings" && view.result_status ? [el("p", "searched-as", [t(view.result_status)])] : [];
     // TD3: entries of the result that could not be read

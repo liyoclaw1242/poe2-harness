@@ -192,6 +192,9 @@ struct PriceArgs {
     /// Send the search only (no fetch); prints the total and the link
     #[arg(long)]
     search_only: bool,
+    /// XR7: print the detail block of the N-th fetched listing (1-based)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=20))]
+    detail: Option<u32>,
     /// Price source
     #[arg(long, value_enum, default_value = "auto")]
     source: Source,
@@ -890,6 +893,71 @@ fn add_query_fields(v: &mut Value, p: &Prepared) {
             .map(|(i, id)| json!({ "index": i, "pseudo": id }))
             .collect();
         v["absorbed"] = json!(a);
+    }
+}
+
+/// XR7: site text without control characters, so nothing it holds can drive the terminal.
+fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// XR7: the detail block of the n-th (1-based) fetched listing, as text.
+fn print_detail(n: usize, listings: &[appraiser_core::price::Listing], io: &mut Io) {
+    say!(io.out, "Detail of listing {n}:");
+    let Some(d) = listings.get(n - 1).and_then(|l| l.detail.as_deref()) else {
+        say!(io.out, "  no detail for this listing");
+        return;
+    };
+    match (&d.name, &d.base_type) {
+        (Some(a), Some(b)) => say!(io.out, "  {}, {}", clean(a), clean(b)),
+        (Some(a), None) | (None, Some(a)) => say!(io.out, "  {}", clean(a)),
+        _ => {}
+    }
+    if let Some(r) = &d.rarity {
+        say!(io.out, "  {}", clean(r));
+    }
+    if let Some(l) = d.item_level {
+        say!(io.out, "  item level {l}");
+    }
+    for (on, word) in [
+        (d.corrupted, "corrupted"),
+        (!d.identified, "unidentified"),
+        (d.mirrored, "mirrored"),
+    ] {
+        if on {
+            say!(io.out, "  {word}");
+        }
+    }
+    if let Some(s) = d.sockets {
+        say!(io.out, "  sockets {s}");
+    }
+    for p in &d.properties {
+        // a property without a value (the item's kind line) is its name alone
+        if p.value.is_empty() {
+            say!(io.out, "  {}", clean(&p.name));
+        } else {
+            say!(io.out, "  {}: {}", clean(&p.name), clean(&p.value));
+        }
+    }
+    for (kind, _) in appraiser_core::detail::MOD_KINDS {
+        let lines: Vec<_> = d.mods.iter().filter(|m| m.kind == kind).collect();
+        if lines.is_empty() {
+            continue;
+        }
+        say!(io.out, "  {kind}:");
+        for m in lines {
+            let mut s = format!("    {}", clean(&m.text));
+            if let Some(t) = &m.tier {
+                s.push_str(&format!(" [{}]", clean(t)));
+            }
+            if let Some(l) = m.level {
+                s.push_str(&format!(" needs level {l}"));
+            }
+            say!(io.out, "{s}");
+        }
+    }
+    if d.cut {
+        say!(io.out, "  (cut: more lines or longer lines than shown)");
     }
 }
 
@@ -1752,6 +1820,21 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
         final_link = search_link_realm(realm, &league, &search.id);
         doc["search_id"] = json!(search.id);
         doc["total"] = json!(search.total);
+        // IX: only when the site marked the result inexact
+        if search.inexact {
+            doc["inexact"] = json!(true);
+            say!(io.err, "note: the trade site marked this result as inexact");
+        }
+        // XR7: the kept structure (KD1) of every listing, `null` without one
+        if !a.search_only {
+            doc["details"] = json!(listings
+                .iter()
+                .map(|l| l.detail.as_deref())
+                .collect::<Vec<_>>());
+            if let (Some(n), false) = (a.detail, json_mode) {
+                print_detail(n as usize, &listings, io);
+            }
+        }
         if a.search_only {
             if !json_mode {
                 say!(io.out, "Search: {} found", search.total);

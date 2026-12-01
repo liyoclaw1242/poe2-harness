@@ -34,10 +34,18 @@ pub fn key_skeleton(v: &Value, depth: usize) -> String {
     }
     match v {
         Value::Object(m) => {
+            // KL: collapse a map only when it looks keyed by data: every key 16+ hex characters,
+            // more than 64 keys, or a key that is long or not a plain name; otherwise list names
             let hashed = !m.is_empty()
                 && m.keys()
                     .all(|k| k.len() >= 16 && k.chars().all(|c| c.is_ascii_hexdigit()));
-            if hashed || m.len() > 8 {
+            let data_like = m.keys().any(|k| {
+                k.chars().count() > 40
+                    || !k
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            });
+            if hashed || m.len() > 64 || data_like {
                 let inner = m
                     .values()
                     .next()
@@ -67,6 +75,17 @@ pub fn key_skeleton(v: &Value, depth: usize) -> String {
             None => String::new(),
         },
         _ => String::new(),
+    }
+}
+
+/// KL2: a request path for a log line: a fetch logs how many ids it asked for, never the ids.
+/// Shared by the CLI's logging transport and the tray worker's request log.
+pub fn redact_fetch_ids(path: &str) -> String {
+    match path.split_once("/fetch/") {
+        Some((head, ids)) if !ids.is_empty() => {
+            format!("{head}/fetch/<{} ids>", ids.split(',').count())
+        }
+        _ => path.to_string(),
     }
 }
 
@@ -135,12 +154,40 @@ pub fn decode_search(body: &str) -> Result<SearchResult, ApiError> {
         result,
         total,
         skipped,
+        // IX: optional; only an exact `true` counts
+        inexact: v["inexact"] == Value::Bool(true),
     })
+}
+
+/// KD4: the same, keeping at most `max` listings (the ids requested).
+pub fn decode_fetch_capped(body: &str, max: usize) -> Result<(Vec<Listing>, usize), ApiError> {
+    let (mut l, skipped) = decode_fetch_all(body)?;
+    l.truncate(max);
+    Ok((l, skipped))
+}
+
+/// KD4: never more listings than the 20-listing limit.
+pub const MAX_FETCHED: usize = 20;
+
+/// KD3/KD4: a trade stat id only in its usual shape (`kind.stat_123`) and length; anything else
+/// is dropped rather than kept.
+fn stat_id(v: &Value) -> Option<String> {
+    let s = v.as_str()?;
+    let ok = s.len() <= 64
+        && matches!(s.split_once('.'), Some((k, id))
+            if !k.is_empty() && !id.is_empty()
+                && k.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    ok.then(|| s.to_string())
 }
 
 /// TD1: `result` required as a list. An entry that is not an object is skipped and counted; a
 /// listing without a readable price is unpriced (TD2).
 pub fn decode_fetch(body: &str) -> Result<(Vec<Listing>, usize), ApiError> {
+    decode_fetch_capped(body, MAX_FETCHED)
+}
+
+fn decode_fetch_all(body: &str) -> Result<(Vec<Listing>, usize), ApiError> {
     let v = json("fetch", body)?;
     let Some(arr) = v["result"].as_array() else {
         return Err(site_changed("fetch", "result", body));
@@ -162,9 +209,108 @@ pub fn decode_fetch(body: &str) -> Result<(Vec<Listing>, usize), ApiError> {
             amount: num(&price["amount"]),
             currency: text(&price["currency"]),
             indexed: listing["indexed"].as_str().map(str::to_string),
+            // KD1/KD2: the item's detail by the allow-list; the listing part gives only price
+            // and time (account, whisper, stash, ids and notes are never read)
+            detail: item_detail(&e["item"]).map(Box::new),
         });
     }
     Ok((out, skipped))
+}
+
+/// KD1, KD4, KD5, TX2: the detail of one fetched item, built from named fields only (never by
+/// copying an object). `None` when the item part is missing or not an object.
+pub fn item_detail(item: &Value) -> Option<appraiser_core::detail::ListingDetail> {
+    use appraiser_core::detail::{
+        bound_line, strip_markup, DetailMod, DetailProperty, ListingDetail, MAX_DETAIL_LINES,
+        MOD_KINDS,
+    };
+    if !item.is_object() {
+        return None;
+    }
+    let mut cut = false;
+    let mut line = |s: &str| {
+        // KD4: cut the input to a small multiple of the limit before reducing markup, so a
+        // pathological run of brackets costs no more than a short line
+        let head: String = s
+            .chars()
+            .take(4 * appraiser_core::detail::MAX_LINE_CHARS)
+            .collect();
+        let (t, c) = bound_line(&strip_markup(&head));
+        cut |= c || head.len() < s.len();
+        t
+    };
+    let flag = |k: &str| item[k] == Value::Bool(true);
+    let mut d = ListingDetail {
+        name: text(&item["name"])
+            .filter(|s| !s.is_empty())
+            .map(|s| line(&s)),
+        base_type: text(&item["baseType"])
+            .or_else(|| text(&item["typeLine"]))
+            .map(|s| line(&s)),
+        rarity: text(&item["rarity"]).map(|s| line(&s)),
+        item_level: num(&item["ilvl"]).filter(|l| *l >= 0.0).map(|l| l as u32),
+        corrupted: flag("corrupted"),
+        identified: item["identified"] != Value::Bool(false),
+        mirrored: flag("mirrored"),
+        sockets: item["sockets"].as_array().map(|a| a.len() as u32),
+        ..ListingDetail::default()
+    };
+    for p in item["properties"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+    {
+        let Some(name) = text(&p["name"]) else {
+            continue;
+        };
+        let value = p["values"][0][0]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_default();
+        d.properties.push(DetailProperty {
+            name: line(&name),
+            value: line(&value),
+        });
+    }
+    for (kind, field) in MOD_KINDS {
+        for m in item[field].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            // a line is plain text, or an object with its text, stat id and tier detail
+            let (raw, stat, tier, level) = match m {
+                Value::String(s) => (Some(s.clone()), None, None, None),
+                Value::Object(_) => (
+                    text(&m["description"]),
+                    stat_id(&m["hash"]),
+                    text(&m["mods"][0]["tier"]).filter(|t| !t.is_empty()),
+                    num(&m["mods"][0]["level"])
+                        .filter(|l| *l >= 0.0)
+                        .map(|l| l as u32),
+                ),
+                _ => (None, None, None, None),
+            };
+            let Some(raw) = raw else {
+                continue;
+            };
+            d.mods.push(DetailMod {
+                kind: kind.to_string(),
+                text: line(&raw),
+                tier: tier.map(|t| line(&t)),
+                level,
+                stat,
+            });
+        }
+    }
+    // KD4: at most MAX_DETAIL_LINES lines, properties first
+    let room = MAX_DETAIL_LINES.saturating_sub(d.properties.len().min(MAX_DETAIL_LINES));
+    if d.properties.len() > MAX_DETAIL_LINES {
+        d.properties.truncate(MAX_DETAIL_LINES);
+        cut = true;
+    }
+    if d.mods.len() > room {
+        d.mods.truncate(room);
+        cut = true;
+    }
+    d.cut = cut;
+    Some(d)
 }
 
 /// TD1: `result` required as a list; an entry without an `id` is skipped and counted.

@@ -264,6 +264,15 @@ pub struct PanelModel {
     pub unreadable: Option<(usize, usize)>,
     /// SC5: three "site changed" answers in a row: a newer version may be needed.
     pub newer_version: bool,
+    /// XR1: which line of the listings block belongs to which fetched listing (line, listing).
+    pub listing_rows: Vec<(usize, usize)>,
+    /// XR1/XR4: the expanded listing and its detail (`None` detail: "no detail", KD5); only
+    /// the expanded one is in the view.
+    pub expanded: Option<(usize, Option<appraiser_core::detail::ListingDetail>)>,
+    /// IX: the site marked the result inexact.
+    pub inexact: bool,
+    /// XR2: the expanded listing's age line.
+    pub expanded_age: Option<Msg>,
 }
 
 /// What the user did in the panel (UI1).
@@ -902,6 +911,27 @@ impl PanelSession {
     pub fn set_result_status(&mut self, status: &str) {
         self.model.result_status = Some(status.to_string());
         self.model.offer_available = self.last_total == Some(0) && status == "securable";
+    }
+
+    /// XR1: which listings-block line belongs to which fetched listing.
+    pub fn set_listing_rows(&mut self, rows: Vec<(usize, usize)>) {
+        self.model.listing_rows = rows;
+    }
+
+    /// XR1/XR4: the expanded listing (one at a time) and its detail, or none.
+    pub fn set_expanded(
+        &mut self,
+        e: Option<(usize, Option<appraiser_core::detail::ListingDetail>)>,
+    ) {
+        if e.is_none() {
+            self.model.expanded_age = None;
+        }
+        self.model.expanded = e;
+    }
+
+    /// XR2: the age line of the expanded listing.
+    pub fn set_expanded_age(&mut self, age: Option<Msg>) {
+        self.model.expanded_age = age;
     }
 
     /// CL1: the link was copied.

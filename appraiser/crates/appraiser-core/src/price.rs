@@ -4,12 +4,15 @@ use crate::num::Num;
 use serde::Serialize;
 
 /// One fetched listing, reduced to what the summary may use. Account names are never kept.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
     pub amount: Option<f64>,
     pub currency: Option<String>,
     /// `listing.indexed` as sent by the site (ISO 8601).
     pub indexed: Option<String>,
+    /// KD1: the item's detail, by the allow-list; `None` when the item part is missing or
+    /// malformed (KD5). In memory only (KD4).
+    pub detail: Option<Box<crate::detail::ListingDetail>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

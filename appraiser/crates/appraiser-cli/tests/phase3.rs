@@ -27,12 +27,12 @@ fn cf1_hash_keyed_and_wide_objects_collapse() {
         s.contains("offers") && s.contains("exchange") && s.contains("stock"),
         "depth 6 reaches the offer fields: {s}"
     );
+    // (o) KL, deliberate update (Fable gate edit after LS1): a nine-key object of plain names is
+    // listed; only maps that look keyed by data collapse (over 64 keys here)
     let wide: Value = json!({"a":1,"b":1,"c":1,"d":1,"e":1,"f":1,"g":1,"h":1,"i":{"x":1}});
-    assert!(
-        key_skeleton(&wide, 3).starts_with("{<9 keys>"),
-        "{}",
-        key_skeleton(&wide, 3)
-    );
+    assert_eq!(key_skeleton(&wide, 3), "{a, b, c, d, e, f, g, h, i: {x}}");
+    let very_wide: Value = Value::Object((0..65).map(|i| (format!("k{i}"), json!(1))).collect());
+    assert!(key_skeleton(&very_wide, 3).starts_with("{<65 keys>"));
     let narrow: Value = json!({"id": 1, "result": [{"text": "x"}]});
     assert_eq!(key_skeleton(&narrow, 3), "{id, result: [{text}]}");
     assert_eq!(

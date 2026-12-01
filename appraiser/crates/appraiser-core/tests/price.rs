@@ -11,6 +11,7 @@ fn l(amount: Option<f64>, currency: &str, indexed: &str) -> Listing {
             Some(currency.into())
         },
         indexed: Some(indexed.into()),
+        detail: None,
     }
 }
 

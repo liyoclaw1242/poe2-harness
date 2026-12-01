@@ -95,6 +95,7 @@ fn l(amount: f64, cur: &str) -> Listing {
         amount: Some(amount),
         currency: Some(cur.into()),
         indexed: None,
+        detail: None,
     }
 }
 

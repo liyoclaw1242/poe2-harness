@@ -2724,3 +2724,157 @@ green after the push.
 4. Quality is not normalised; the panel says so.
 5. Listing age is shown per row and as oldest/newest in the summary; hover detail waits for the next round.
 6. One live request, to confirm the two filter shapes not yet seen accepted.
+
+---
+
+## (o) Improvement loop, round 4 gates: what a listing is (registered 2026-12-02, before implementation; base a82ccc0)
+
+Source as before: `docs/research/2026-12-01-appraiser-user-needs.md`.
+
+**Scope, and why.** Backlog rank 7: the detail of a listed item (its modifiers, tiers where the site sends them,
+corruption, sockets, item level, age), opened from its row, from the fetch response the tool already has.
+Reasons: it is next in rank (N8: 10 issues; N10: 5), it costs no request and no rate limit, and it answers the
+question every price list raises ("why is this one cheaper?") without leaving the panel. Ranks 12 and 14 are
+specific to item kinds and follow.
+
+**The interaction is a click, not a hover.** The panel never takes focus and closes on Ctrl release with the
+cursor outside it. A tooltip that depends on hover would fight both: it would appear and vanish as the cursor
+crosses rows, and it could extend past the panel's edge, which is what decides whether the panel stays open. So a
+row expands in place when clicked and collapses when clicked again; mouse clicks already work on the
+non-activating panel (the checkboxes rely on it). Hover only highlights the row.
+
+**Rules of the round.** No new dependency, plugin, Windows API or command (eleven). No setting, so no help line;
+i18n in both tables. Both CI jobs green after the push.
+
+**Test discipline (standing).** T1 red table against a82ccc0 plus real stubs, with the not-red list apart. T2
+"shown" means found in the tree rendered by `render.js`, in both languages. T3 no raw API id or key appears in
+the rendered tree (the round-3 check, extended to this round's elements). T4 production paths: the detail is
+tested through the fetch decoder and the view builder the worker calls, from a body served by the mock. T5 no
+free text: the new tags take an index only. T6 Chinese terms the TW site has are taken from the cached TW data,
+the entry named in the test.
+
+### KD — what is kept from a fetched listing, and what never is (N8: APT#1908, EE2#293, EE2#984, EE2#925, EE2#380 and five more; W11 storing data about the user)
+
+- KD1. Kept, by an allow-list in one place: price amount and currency; listed time; and from the item: name and
+  base type as the site sends them, rarity, item level, the corrupted, identified and mirrored flags, the socket
+  count, the property lines (name and displayed value), and the modifier lines grouped by kind (implicit, rune,
+  enchant, fractured, explicit, desecrated, crafted), each with its tier tag and required level when the site
+  sends them.
+- KD2. Never kept, read or rendered: account name, character name, online status, whisper text and token, stash
+  name and position, the listing id and the item id, the seller's price note, the icon URL, and any field not on
+  the allow-list. The decoder builds its result from named fields; it does not copy objects.
+- KD3. The canary test: a synthetic fetch body with a distinct marker string in every forbidden field, and in
+  ten unknown extra fields at different depths, is decoded through the production path, every listing is
+  expanded, and no marker appears in the kept structures (serialised), the view JSON, the rendered tree in either
+  language, the Report body, the log, or any file under the temporary cache and settings folders.
+- KD4. Bounds: at most 20 listings (unchanged), at most 60 lines per listing and 300 characters per line; longer
+  input is cut with a visible mark. The detail lives in memory for the open check only; it is dropped when the
+  panel closes or another item is checked, and is never written to disk.
+- KD5. Tolerance (round 2's rules): every detail field is optional; a listing whose item part is missing or
+  malformed still shows its price row and says "no detail"; the mutation test of TD6 runs over the new fetch
+  fixture with the detail fields and must end only in a result or `SiteChanged`.
+
+### TX — the site's text, shown as text
+
+- TX1. Modifier and property lines are the site's own text in the site's language and are not translated (F1-8);
+  the headings around them are i18n keys.
+- TX2. The trade site marks game terms inside text as `[Key|Shown words]` or `[Key]`. Before display these become
+  the shown words (`Shown words`, or `Key` when there is no bar). Unbalanced or nested brackets are left as they
+  are. Tests: both forms, several in one line, an unbalanced one. Whether the fetch response uses this markup is
+  confirmed in the live run (LS); the rule is harmless if it does not.
+- TX3. Every line reaches the page through a text node (UI3's scan covers the new code); a line containing
+  `<img src=x onerror=…>` is rendered as those characters (JavaScript test).
+
+### XR — the expanded row (N8; N10: EE2#286 with 12 comments)
+
+- XR1. Each listing row has an expand control. Clicking it shows that listing's detail directly under the row;
+  clicking again, expanding another row, a new search or a new item collapses it. One row is open at a time. No
+  request is sent by any of this (request-count test with a transport that fails if touched).
+- XR2. The detail block shows, in order: the item's name and base, rarity, item level, corrupted / unidentified /
+  mirrored when true, sockets; properties; then modifiers under kind headings, one line each, with the tier tag
+  (as the site gives it, e.g. `P1`, `S3`) and "needs level N" when sent; the listing's age.
+- XR3. Lines that share a trade stat with a filter the user has ticked are marked, when the response carries the
+  stat ids for its lines; without them nothing is marked and nothing is guessed. The mark is a class and a short
+  i18n label ("in your search"), not a colour alone.
+- XR4. The view sent to the page carries the detail of the expanded listing only.
+- XR5. Layout: the expanded block wraps inside 420 px in both languages with a 60-line listing (the B10-5 layout
+  check is run with one row expanded; numbers in the hand-off); the listings block scrolls vertically inside the
+  panel, never sideways.
+- XR6. The panel's close rule is unchanged: expanding a row does not lock the panel. The hint line under the
+  listings says a locked panel (the pin, or the locked hotkey) is the comfortable way to read details.
+- XR7. CLI: `price --detail N` prints the same block for the N-th listing as text, and `--json` carries the kept
+  structure (KD1) for every listing; the canary test covers the CLI output too.
+
+### V — standing visibility checks
+
+- V1. The round-1 walk still passes unchanged: this round sends nothing new.
+- V2. No raw id in the rendered tree: stat ids, listing or item ids, filter keys and i18n keys do not appear in
+  the detail block (XR3's mark is derived from ids but shows none).
+
+### C — bridge
+
+- C1. Commands unchanged (eleven). New `act` tags: `expand_listing{index}` (range-checked against the fetched
+  listings) and `collapse_listing`. Nothing else.
+
+### LS — live requests (by the implementer, logged; four at most)
+
+- LS1. Before the fixtures are written: one `price` on a synthetic rare (one search, one fetch) with
+  `APPRAISER_HTTP_LOG=2` and depth 8, to record the key skeleton of the fetch response's item part, in particular
+  where tiers, required levels and per-line stat ids sit. Key names only, as always. The synthetic fixture is
+  then written to that shape, with invented content.
+- LS2. After green: one `price --detail 1` (one search, one fetch) to see that a real listing renders, that
+  TX2's markup rule matches what the site sends, and that tier tags appear. Its output stays in the scratch
+  folder; it contains public listing content and no forbidden field (the canary rule is checked by eye on it and
+  stated in the hand-off).
+- LS3. No retry. If LS1's shape contradicts KD1 (for example no tiers in the response), the gate that depends on
+  it is reported for an edit rather than worked around.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. Start with KD2's allow-list code and KD3's canary; then try to name a field of a real fetch response that
+  could carry something personal and is not on either list.
+- Z3. Follow one click from the page to the view and back: the page sends an index, never content.
+- Z4. Nothing new is persisted: compare the cache and settings folders before and after a check with an expanded
+  row.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. Click to expand, one row at a time; no hover tooltip.
+2. The seller's price note and stash name are excluded along with the account fields, since both are text the
+   seller typed.
+3. Modifier text is shown in the site's language as sent, with term markup reduced to its shown words.
+4. Marking lines "in your search" only when the response gives stat ids for them.
+5. Four live requests at most, two of them before any fixture is written, because a fixture guessed wrong would
+   make every test in the round meaningless.
+
+### Fable gate edit 2026-12-02 (round 4, after LS1)
+
+LS1 was run (one search, one fetch, both 200) and did not answer its question: the key log collapses any map
+with more than 8 keys, and the fetched `item` object has 21, so where tiers, required levels and per-line stat
+ids sit is still unknown. The implementer stopped, as LS3 requires. Decision: the implementer's option 1, with
+the budget stated exactly.
+
+- LS (replaces the "four at most"): **six requests in total.** Two are spent. Two more before the fixtures are
+  written: the same synthetic `price` command (one search, one fetch) with the log change of KL below. Two after
+  green, as LS2 (one search, one fetch with `--detail 1`). No retry of any of them; poe.ninja stays pointed at a
+  closed local port for the pre-fixture run, as it was. Before the second pre-fixture run, the exact command is
+  run once against the mock to confirm it sends two requests and that the log now shows the wide map's keys.
+- KL (new gate, with its own test, red on a82ccc0): the key skeleton of `APPRAISER_HTTP_LOG=2` collapses a map
+  only when it looks keyed by data: every key is 16 or more hexadecimal characters (unchanged), or the map has
+  more than 64 keys, or any key is longer than 40 characters or contains a character outside letters, digits,
+  `_` and `-`. A map of ordinary field names is listed in full whatever its width. This supersedes CF1's "more
+  than 8 keys" rule, which was mine and was wrong for this purpose. Still key names only, never values. Tests:
+  the 21-key item object of a synthetic fetch fixture lists all 21 names; a hash-keyed result map stays
+  collapsed; a map with a key that looks like text someone typed (spaces, non-ASCII) is collapsed.
+- KL2. The log line for a fetch prints the path as `/api/trade2/fetch/<N ids>` and no longer the ids themselves.
+  Test on the mock.
+- IX (new gate): the search response's new `inexact` key is read as an optional field. When it is exactly
+  `true`, the listings block shows one i18n note, "the trade site marked this result as inexact", in the panel
+  and the CLI, and `--json` carries the flag; any other value or its absence shows nothing. Nothing else changes:
+  what the site means by it is not known, so the tool reports it and does not act on it. Test through the
+  rendered view with a synthetic search response, both values.
+- The listing part seen in LS1 (`account`, `fee`, `indexed`, `method`, `price`, `stash`) confirms KD2's list;
+  `fee` and `method` stay off the allow-list.
+- LS3 stands for the new run: if the item part has no tiers or no per-line stat ids, XR2's tier tags or XR3's
+  marks are reported for an edit, not approximated.

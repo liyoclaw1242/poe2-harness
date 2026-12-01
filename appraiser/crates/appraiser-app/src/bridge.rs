@@ -120,6 +120,12 @@ pub enum UiAction {
     SetCorrupted {
         value: String,
     },
+    /// XR1/C1: expand one fetched listing, by index only.
+    ExpandListing {
+        index: usize,
+    },
+    /// XR1/C1.
+    CollapseListing,
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -203,6 +209,121 @@ pub fn error_msg(e: &ErrorState) -> Msg {
 /// Renders one message in a language (falling back to English).
 fn t(lang: &str, m: &Msg) -> String {
     i18n::text(lang, m).0
+}
+
+/// XR2: the label of a modifier kind (the TW site's words in zh-TW).
+fn kind_key(kind: &str) -> &'static str {
+    match kind {
+        "implicit" => "xr.kind.implicit",
+        "rune" => "xr.kind.rune",
+        "enchant" => "xr.kind.enchant",
+        "fractured" => "xr.kind.fractured",
+        "desecrated" => "xr.kind.desecrated",
+        "crafted" => "xr.kind.crafted",
+        _ => "xr.kind.explicit",
+    }
+}
+
+/// XR2–XR4: the expanded listing's detail as the page sees it (site text as text; headings and
+/// labels from the tables; XR3's mark derived from stat ids, which are never sent to the page).
+fn detail_json(
+    m: &PanelModel,
+    index: usize,
+    d: Option<&appraiser_core::detail::ListingDetail>,
+    lang: &str,
+) -> Value {
+    let Some(d) = d else {
+        return json!({ "index": index, "no_detail": i18n::key(lang, "xr.no_detail") });
+    };
+    let ticked: Vec<&str> = m
+        .rows
+        .iter()
+        .filter(|r| r.checked)
+        .filter_map(|r| r.stat_id.as_deref())
+        .collect();
+    let tail = |s: &str| {
+        s.split_once('.')
+            .map_or(s.to_string(), |(_, t)| t.to_string())
+    };
+    let in_search = |stat: &Option<String>| {
+        stat.as_deref()
+            .is_some_and(|s| ticked.iter().any(|t| *t == s || tail(t) == tail(s)))
+    };
+    let mut head: Vec<String> = Vec::new();
+    match (&d.name, &d.base_type) {
+        (Some(n), Some(b)) => head.push(format!("{n}, {b}")),
+        (Some(n), None) | (None, Some(n)) => head.push(n.clone()),
+        _ => {}
+    }
+    if let Some(r) = &d.rarity {
+        let key = match r.as_str() {
+            "Normal" => Some("rarity.normal"),
+            "Magic" => Some("rarity.magic"),
+            "Rare" => Some("rarity.rare"),
+            "Unique" => Some("rarity.unique"),
+            _ => None,
+        };
+        head.push(key.map_or(r.clone(), |k| i18n::key(lang, k)));
+    }
+    if let Some(l) = d.item_level {
+        head.push(t(lang, &Msg::new("xr.item_level").p("level", l)));
+    }
+    if d.corrupted {
+        head.push(i18n::key(lang, "xr.corrupted"));
+    }
+    if !d.identified {
+        head.push(i18n::key(lang, "xr.unidentified"));
+    }
+    if d.mirrored {
+        head.push(i18n::key(lang, "xr.mirrored"));
+    }
+    if let Some(s) = d.sockets {
+        head.push(t(lang, &Msg::new("xr.sockets").p("count", s)));
+    }
+    let properties: Vec<String> = d
+        .properties
+        .iter()
+        .map(|p| {
+            if p.value.is_empty() {
+                p.name.clone()
+            } else {
+                t(
+                    lang,
+                    &Msg::new("xr.property_line")
+                        .p("name", &p.name)
+                        .p("value", &p.value),
+                )
+            }
+        })
+        .collect();
+    let mut groups: Vec<Value> = Vec::new();
+    for (kind, _) in appraiser_core::detail::MOD_KINDS {
+        let lines: Vec<Value> = d
+            .mods
+            .iter()
+            .filter(|x| x.kind == kind)
+            .map(|x| {
+                json!({
+                    "text": x.text,
+                    "tier": x.tier,
+                    "needs": x.level.map(|l| t(lang, &Msg::new("xr.needs_level").p("level", l))),
+                    "mark": in_search(&x.stat).then(|| i18n::key(lang, "xr.in_search")),
+                })
+            })
+            .collect();
+        if !lines.is_empty() {
+            groups.push(json!({ "heading": i18n::key(lang, kind_key(kind)), "lines": lines }));
+        }
+    }
+    json!({
+        "index": index,
+        "head": head,
+        "properties_heading": (!properties.is_empty()).then(|| i18n::key(lang, "xr.properties")),
+        "properties": properties,
+        "groups": groups,
+        "age": m.expanded_age.as_ref().map(|a| t(lang, a)),
+        "cut": d.cut.then(|| i18n::key(lang, "xr.cut")),
+    })
 }
 
 /// C1: whether the open check offers an item-filter row of this name.
@@ -608,6 +729,14 @@ fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
             .as_deref()
             .map(|s| t(lang, &Msg::new("price.searched_as").k("status", status_key(s)))),
         "offer_available": m.offer_available,
+        // XR1: which listings-block line is which listing; XR4: only the expanded detail
+        "listing_rows": m.listing_rows.iter().map(|(line, index)| json!({
+            "line": line,
+            "index": index,
+            "expanded": m.expanded.as_ref().is_some_and(|(i, _)| i == index),
+        })).collect::<Vec<_>>(),
+        "detail": m.expanded.as_ref().map(|(i, d)| detail_json(m, *i, d.as_ref(), lang)),
+        "lock_hint": (!m.listing_rows.is_empty()).then(|| i18n::key(lang, "xr.lock_hint")),
         // UL1, UL2, TD3, SC5
         "lines_line": m.lines.map(|(u, n)| t(lang, &Msg::new("ul.understood").p("understood", u).p("total", n))),
         "patch_day": m.patch_day.as_ref().map(|(ages, realm)| json!({
@@ -764,6 +893,8 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("set_filter", &["name", "on"]),
             ("set_filter_bound", &["name", "min"]),
             ("set_corrupted", &["value"]),
+            ("expand_listing", &["index"]),
+            ("collapse_listing", &[]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -826,6 +957,14 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
         UiAction::SetFilterBound { name, min } if !appraiser_shell::model::bound_ok(name, *min) => {
             return Err(format!("{name}: minimum out of range"));
         }
+        // C1: an index of a listing row on show, nothing else
+        UiAction::ExpandListing { index }
+            if !app
+                .panel()
+                .is_some_and(|m| m.listing_rows.iter().any(|(_, l)| l == index)) =>
+        {
+            return Err(format!("no listing {index}"));
+        }
         UiAction::SetCorrupted { value }
             if !["any", "yes", "no"].contains(&value.as_str())
                 || app
@@ -875,6 +1014,8 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::SetFilterBound { name, min } => {
             app.act(PanelAction::SetFilterBound { name, min })
         }
+        UiAction::ExpandListing { index } => app.expand_listing(Some(index))?,
+        UiAction::CollapseListing => app.expand_listing(None)?,
         UiAction::SetCorrupted { value } => {
             app.act(PanelAction::SetCorrupted(match value.as_str() {
                 "yes" => Some(true),

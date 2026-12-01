@@ -101,7 +101,7 @@ impl Transport for LoggingTransport {
                     Some(p) => format!("{}:{p}", u.host_str().unwrap_or("")),
                     None => u.host_str().unwrap_or("").to_string(),
                 };
-                (host, u.path().to_string())
+                (host, appraiser_net::decode::redact_fetch_ids(u.path()))
             })
             .unwrap_or_default();
         let r = self.inner.send(req);

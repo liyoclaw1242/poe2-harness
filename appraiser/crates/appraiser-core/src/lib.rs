@@ -3,6 +3,7 @@
 //!
 //! This crate does no I/O: no files, no clock, no network. Everything it needs is passed in.
 
+pub mod detail;
 pub mod exchange;
 pub mod item;
 pub mod lang;

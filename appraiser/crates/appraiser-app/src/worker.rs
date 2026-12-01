@@ -90,6 +90,8 @@ pub enum Event {
         status: String,
         /// TD3: entries that could not be read.
         skipped: usize,
+        /// IX: the site marked the result inexact.
+        inexact: bool,
     },
     ExchangeBody {
         session: u64,
@@ -182,6 +184,8 @@ impl Transport for Counting {
         let rest = req.url.split_once("://").map(|x| x.1).unwrap_or("");
         let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
         let path = path.split('?').next().unwrap_or("");
+        // KL2: the same redaction as the CLI: a fetch logs a count, never listing ids
+        let path = appraiser_net::decode::redact_fetch_ids(path);
         let method = format!("{:?}", req.method).to_uppercase();
         let (status, headers) = match &r {
             Ok(resp) => (
@@ -264,7 +268,7 @@ impl Gate for SharedGate {
 
 type Clients = HashMap<String, TradeClient<SharedGate>>;
 /// (site, league, body) to (time, search id, total, listings).
-type SearchCache = HashMap<(String, String, String), (u64, String, u64, Vec<Listing>, usize)>;
+type SearchCache = HashMap<(String, String, String), (u64, String, u64, Vec<Listing>, usize, bool)>;
 
 struct State {
     transport: TransportFactory,
@@ -380,7 +384,9 @@ impl State {
                 ..
             } => {
                 let key = (base.clone(), league.clone(), body.clone());
-                if let Some((t, id, total, listings, skipped)) = self.search_cache.get(&key) {
+                if let Some((t, id, total, listings, skipped, inexact)) =
+                    self.search_cache.get(&key)
+                {
                     if now < t + SEARCH_CACHE_MS {
                         let _ = self.events.send(Event::Searched {
                             session,
@@ -389,6 +395,8 @@ impl State {
                             listings: listings.clone(),
                             status,
                             skipped: *skipped,
+                            // IX: kept with the cached result
+                            inexact: *inexact,
                         });
                         return;
                     }
@@ -400,7 +408,14 @@ impl State {
                     Ok((s, listings)) => {
                         self.search_cache.insert(
                             key,
-                            (now, s.id.clone(), s.total, listings.clone(), s.skipped),
+                            (
+                                now,
+                                s.id.clone(),
+                                s.total,
+                                listings.clone(),
+                                s.skipped,
+                                s.inexact,
+                            ),
                         );
                         let _ = self.events.send(Event::Searched {
                             session,
@@ -409,6 +424,7 @@ impl State {
                             listings,
                             status,
                             skipped: s.skipped,
+                            inexact: s.inexact,
                         });
                     }
                     Err(e) => {
