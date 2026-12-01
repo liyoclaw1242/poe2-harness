@@ -123,6 +123,8 @@ pub enum FailKind {
     RateLimited,
     InvalidLimit,
     Network,
+    /// QC1/QC2: refused as too complex; `true` when the unchanged body was not sent again.
+    TooComplex(bool),
     Other,
 }
 
@@ -130,7 +132,12 @@ fn fail_kind(e: &ApiError) -> (FailKind, Option<u64>) {
     match e {
         ApiError::Challenge { .. } | ApiError::Blocked { .. } => (FailKind::Challenge, None),
         ApiError::RateLimited { retry_after_s } => (FailKind::RateLimited, Some(*retry_after_s)),
-        ApiError::Refused(m) if m.contains("invalid requests") => (FailKind::InvalidLimit, None),
+        ApiError::Refused(m)
+            if m.contains("invalid requests") || m.contains("refused as too complex within") =>
+        {
+            (FailKind::InvalidLimit, None)
+        }
+        ApiError::TooComplex { repeat, .. } => (FailKind::TooComplex(*repeat), None),
         ApiError::Timeout | ApiError::Network(_) => (FailKind::Network, None),
         _ => (FailKind::Other, None),
     }
@@ -271,7 +278,7 @@ impl State {
                 TradeClient::new(base, t, self.clock.clone(), gate)?
             };
             if let Some(p) = path {
-                c.on_persist(move |g: &SharedGate, _| {
+                c.on_persist(move |g: &SharedGate, _, _| {
                     let _ = g.0.borrow().save(&p);
                 });
             }

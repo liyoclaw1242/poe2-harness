@@ -26,6 +26,11 @@ function build(doc, d, onAction) {
     const event = d.tag === "input" ? "change" : "click";
     e.addEventListener(event, () => onAction({ ...d.action }));
   }
+  if (d.choose) {
+    // a closed-set choice in the panel: the chosen option's value goes back as one act tag
+    const c = d.choose;
+    e.addEventListener("change", () => onAction({ action: c.action, [c.key]: String(e.value) }));
+  }
   if (d.bound) {
     const b = d.bound;
     e.addEventListener("change", () => {

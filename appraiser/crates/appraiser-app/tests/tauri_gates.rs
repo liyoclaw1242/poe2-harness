@@ -645,6 +645,10 @@ fn ui11_icon_drawn_in_code_and_never_committed() {
 fn ui13_self_test_runs_the_commands_without_a_window() {
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_appraiser-tray"))
         .arg("--self-test")
+        // X2: self-test.txt goes to a temporary settings folder, never the real one
+        .env("HOME", x2_home("ui13"))
+        .env("APPDATA", x2_home("ui13"))
+        .env("XDG_CONFIG_HOME", x2_home("ui13"))
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -755,4 +759,11 @@ fn shared_limiter_state_between_cli_and_tray() {
             k.starts_with(&host) && p["blocked_until"].as_u64().is_some_and(|b| b > now)
         });
     assert!(blocked_here, "tray block not in the shared file: {state}");
+}
+
+/// X2: a fresh temporary home for a `--self-test` run.
+fn x2_home(name: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("x2-{name}"));
+    let _ = std::fs::create_dir_all(&d);
+    d
 }

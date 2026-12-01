@@ -17,6 +17,8 @@ const STATE_FILE: &str = "limiter.json";
 const LOCK_FILE: &str = "limiter.lock";
 /// Times of recent invalid (4xx) requests per host, so the C6 stop holds across runs (RL4).
 const INVALID_FILE: &str = "invalid.json";
+/// QC2: key suffix of the "too complex" marks in the invalid-request file.
+const TOO_COMPLEX_SUFFIX: &str = "#too_complex";
 
 /// One limiter shared by the clients of a session.
 #[derive(Clone)]
@@ -285,9 +287,25 @@ impl Sessions {
                 })
                 .unwrap_or_default();
             client.set_invalid(invalid.borrow().get(&host).cloned().unwrap_or_default());
+            // QC2: "too complex" marks ride in the same file under "<host>#too_complex", as
+            // flattened (time, fingerprint) pairs, so older files stay readable.
+            let tc_key = format!("{host}{TOO_COMPLEX_SUFFIX}");
+            client.set_too_complex(
+                invalid
+                    .borrow()
+                    .get(&tc_key)
+                    .map(|v| v.chunks_exact(2).map(|c| (c[0], c[1])).collect())
+                    .unwrap_or_default(),
+            );
             let (sp, ip, inv) = (state.clone(), invalid_path.clone(), invalid.clone());
-            client.on_persist(move |g: &SharedGate, times: &[u64]| {
+            client.on_persist(move |g: &SharedGate, times: &[u64], marks: &[(u64, u64)]| {
                 inv.borrow_mut().insert(host.clone(), times.to_vec());
+                let flat: Vec<u64> = marks.iter().flat_map(|(t, f)| [*t, *f]).collect();
+                if flat.is_empty() {
+                    inv.borrow_mut().remove(&tc_key);
+                } else {
+                    inv.borrow_mut().insert(tc_key.clone(), flat);
+                }
                 save_all(&sp, &ip, &g.0.borrow(), &inv);
             });
             let w = waits.clone();

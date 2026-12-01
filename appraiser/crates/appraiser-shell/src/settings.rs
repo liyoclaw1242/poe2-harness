@@ -82,6 +82,9 @@ pub struct Settings {
     pub detected_language: String,
     /// The unit converted prices are shown in: `chaos`, `exalted` (default) or `divine`.
     pub display_currency: String,
+    /// PC1: buyout currency of item searches: `any` (default, no filter), `exalted_divine`,
+    /// `exalted`, `divine` or `chaos`.
+    pub price_currency: String,
     /// Remembered panel position per mode (LK4).
     pub panel_pos: BTreeMap<String, (i32, i32)>,
     /// Keys this version does not know, kept on rewrite.
@@ -115,6 +118,7 @@ impl Default for Settings {
             ui_language: "zh-TW".into(),
             detected_language: "en".into(),
             display_currency: "exalted".into(),
+            price_currency: "any".into(),
             panel_pos: BTreeMap::new(),
             extra: Map::new(),
         }
@@ -223,6 +227,34 @@ pub fn load(dir: &Path) -> Loaded {
             }
         },
     };
+    // (l) PC1, LT1: a hand-edited value the panel cannot use falls back with a note instead of
+    // making every check unsupported
+    let mut settings = settings;
+    for (field, value, allowed, fallback) in [
+        (
+            "price_currency",
+            &mut settings.price_currency,
+            &appraiser_core::query::PRICE_CURRENCIES[..],
+            "any",
+        ),
+        (
+            "status",
+            &mut settings.status,
+            &appraiser_core::query::STATUS_OPTIONS[..],
+            "securable",
+        ),
+    ] {
+        if !allowed.contains(&value.as_str()) {
+            warnings.push(format!("{field} '{value}' is unknown; using {fallback}"));
+            messages.push(
+                Msg::new("warn.setting_fallback")
+                    .p("field", field)
+                    .p("value", &*value)
+                    .p("fallback", fallback),
+            );
+            *value = fallback.to_string();
+        }
+    }
     let hotkey = match parse_hotkey(&settings.hotkey) {
         Ok(h) => h,
         Err(e) => {

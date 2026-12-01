@@ -68,6 +68,8 @@ impl appraiser_shell::platform::Clock for ShellClock {
 /// The display units' table keys (listed so every key is visibly used).
 pub const UNIT_KEYS: [&str; 3] = ["unit.chaos", "unit.exalted", "unit.divine"];
 
+/// CL1: how many copied links the state keeps (tests read them).
+const COPIED_KEPT: usize = 16;
 /// B6-3: the key of what the panel says when the copy key could not be sent.
 pub const INPUT_BLOCKED_KEY: &str = "msg.input_blocked";
 /// SH4: the key of what the panel says when no item was under the cursor.
@@ -179,6 +181,10 @@ pub struct AppState {
     rate_log: Vec<(RateState, usize)>,
     leagues: Vec<String>,
     opened: Vec<String>,
+    /// CL1: texts this state put on the clipboard (Copy link), the last `COPIED_KEPT`.
+    copied: Vec<String>,
+    /// LT4: the bulk-exchange request of the open check (shown and walked).
+    exchange_request: Option<serde_json::Value>,
 }
 
 impl AppState {
@@ -246,6 +252,8 @@ impl AppState {
             rate_log: Vec::new(),
             leagues: Vec::new(),
             opened: Vec::new(),
+            copied: Vec::new(),
+            exchange_request: None,
         };
         app.leagues = app
             .hub
@@ -900,6 +908,7 @@ impl AppState {
                 self.last_listings = Some((listings, total));
                 if let Some(s) = self.session.as_mut() {
                     s.set_search_id(id);
+                    s.set_result_total(total);
                     s.set_error(None);
                 }
                 self.push_listing_blocks();
@@ -956,6 +965,12 @@ impl AppState {
                         link,
                     }),
                     FailKind::InvalidLimit => Some(ErrorState::InvalidLimit(error)),
+                    // QC3/QC5: the filters stay as they are; the Trade link is offered
+                    FailKind::TooComplex(repeat) => Some(ErrorState::TooComplex {
+                        message: error,
+                        repeat,
+                        link,
+                    }),
                     FailKind::Network => Some(ErrorState::Network(error)),
                     FailKind::RateLimited => {
                         let until = self.now() + retry_after_s.unwrap_or(60) * 1000;
@@ -1062,6 +1077,52 @@ impl AppState {
             self.push_listing_blocks();
         }
         Ok(())
+    }
+
+    /// CL1–CL3: puts the URL Trade would open on the clipboard as text; nothing is opened and no
+    /// request is made. Refused while a capture owns the clipboard; absent without a league.
+    pub fn copy_link(&mut self) -> Result<(), String> {
+        let usable = self.usable_league().is_some();
+        let Some(s) = self.session.as_ref() else {
+            return Err("no panel is open".into());
+        };
+        if !usable || s.model().error == Some(ErrorState::NeedLeague) {
+            return Err("no link without a league".into());
+        }
+        let url = s.model().trade_link.clone();
+        let written = match self.capture.begin() {
+            None => None,
+            Some(_guard) => Some(self.platform.write_clipboard_text(&url)),
+        };
+        match written {
+            None => {
+                self.message = Some(Msg::new("msg.copy_busy"));
+                self.log(LogCategory::Price, "link not copied: a capture is running");
+            }
+            Some(Ok(())) => {
+                // bounded: the last few links only
+                self.copied.push(url);
+                if self.copied.len() > COPIED_KEPT {
+                    self.copied.remove(0);
+                }
+                if let Some(s) = self.session.as_mut() {
+                    s.set_link_copied();
+                }
+                // CL2: the log records the action, not the URL
+                self.log(LogCategory::Price, "link copied");
+            }
+            Some(Err(e)) => {
+                self.message = Some(Msg::new("msg.copy_failed"));
+                self.log(LogCategory::Price, &format!("link not copied: {e}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// CL2, tests only: marks a capture as running (or not) without a key press.
+    #[cfg(feature = "test-support")]
+    pub fn set_capture_busy(&self, busy: bool) {
+        self.capture.force_busy(busy);
     }
 
     /// The listing block (summary per currency, each listing with its converted value) and the
@@ -1254,6 +1315,7 @@ impl AppState {
         self.session = None;
         self.placeholder = None;
         self.ninja_request = None;
+        self.exchange_request = None;
         self.exchange_body = None;
         self.exchange_pair = None;
         self.last_listings = None;
@@ -1396,21 +1458,25 @@ impl AppState {
         // B1-2: no request is planned without a usable league
         let usable = self.usable_league();
         let league = usable.clone().unwrap_or_default();
-        let (status, tolerance, pseudo) = (
+        let (status, tolerance, pseudo, price_currency) = (
             self.settings.status.clone(),
             self.settings.tolerance,
             self.settings.pseudo,
+            self.settings.price_currency.clone(),
         );
         let catalog = self.catalog(realm)?;
         let item =
             parse(text, &catalog.pack).map_err(|e| ErrorState::Unsupported(e.to_string()))?;
         let tiers = appraiser_core::tiers::infer_tiers(&item, &catalog.pack);
+        // LT1, PC2: the saved listing type and buyout currency start every check; the rarity
+        // always starts from the item (RR3)
         let opts = QueryOptions {
             status,
             tolerance_pct: tolerance,
             pseudo,
             realm,
             realm_ids: catalog.realm_ids.clone(),
+            price_currency,
             ..QueryOptions::default()
         };
         let group = item
@@ -1488,6 +1554,7 @@ impl AppState {
             }
         }
         if plan.search {
+            session.mark_searched();
             self.submit(Job::Search {
                 session: id,
                 base: base.clone(),
@@ -1503,7 +1570,16 @@ impl AppState {
                 // E2: the exchange status setting (default `any`)
                 let status = exchange::parse_exchange_status(&self.settings.exchange_status)
                     .unwrap_or_else(|_| exchange::DEFAULT_EXCHANGE_STATUS.to_string());
-                let body = exchange::build_exchange(want, have, &status).to_string();
+                let request = exchange::build_exchange(want, have, &status);
+                // LT4, PC3: an exchange check: no listing-status or currency control, and the
+                // exchange's own request is shown
+                session.set_exchange(Some(appraiser_shell::model::ExchangeView {
+                    want: want.clone(),
+                    have: have.to_string(),
+                    status: status.clone(),
+                }));
+                self.exchange_request = Some(request.clone());
+                let body = request.to_string();
                 self.submit(Job::Exchange {
                     session: id,
                     base,
@@ -1598,6 +1674,16 @@ impl AppState {
             .as_ref()
             .map(|s| s.model())
             .or(self.placeholder.as_ref().map(|p| &p.0))
+    }
+
+    /// LT4: the bulk-exchange request planned for the open check, if any.
+    pub fn exchange_request(&self) -> Option<serde_json::Value> {
+        self.exchange_request.clone()
+    }
+
+    /// CL1: links this state put on the clipboard, in order.
+    pub fn copied_links(&self) -> Vec<String> {
+        self.copied.clone()
     }
 
     /// URLs this state had the platform open (Trade, Report), in order.

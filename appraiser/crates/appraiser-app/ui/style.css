@@ -106,3 +106,13 @@ input.bound { width: 56px; flex: 0 0 56px; }
 textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; }
 textarea.log { min-height: 420px; }
 .status { color: var(--bad); min-height: 1em; }
+/* (l) V1: the Search options block; B10-3 rules hold (wrapping, no fixed widths past 420 px) */
+.search-options { display: flex; flex-direction: column; gap: 4px; }
+.search-options .opt { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.search-options .opt-label { flex: 0 1 auto; min-width: 6em; overflow-wrap: anywhere; }
+.search-options .opt-select { flex: 1 1 8em; min-width: 0; max-width: 100%; }
+.search-options .opt-line { margin: 0; overflow-wrap: anywhere; }
+.search-options .text { overflow-wrap: anywhere; }
+.buttons.small { margin-top: 4px; }
+.hint { overflow-wrap: anywhere; }
+.searched-as { margin: 2px 0; opacity: 0.85; overflow-wrap: anywhere; }

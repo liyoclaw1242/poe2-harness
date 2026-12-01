@@ -118,7 +118,7 @@ fn refreshed(cache: &Path, realm: &str) {
     .unwrap();
 }
 
-fn real_transport() -> TransportFactory {
+pub fn real_transport() -> TransportFactory {
     Arc::new(|| {
         ReqwestTransport::new(Duration::from_secs(5), Duration::from_secs(10))
             .map(|t| Box::new(t) as Box<dyn Transport>)
@@ -126,7 +126,7 @@ fn real_transport() -> TransportFactory {
     })
 }
 
-fn no_net() -> TransportFactory {
+pub fn no_net() -> TransportFactory {
     Arc::new(|| Err("no network in this test".into()))
 }
 
@@ -205,7 +205,7 @@ pub fn app_in(
     )
 }
 
-fn settle(a: &mut AppState) {
+pub fn settle(a: &mut AppState) {
     let start = Instant::now();
     loop {
         a.tick();

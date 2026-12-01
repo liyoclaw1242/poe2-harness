@@ -55,6 +55,12 @@ impl Capture {
             .map(|_| CaptureGuard(&self.busy))
     }
 
+    /// Tests only: marks a capture as running (or not).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn force_busy(&self, busy: bool) {
+        self.busy.store(busy, Ordering::SeqCst);
+    }
+
     /// One press of the price-check hotkey: confirm the game, remember the clipboard, send the
     /// copy chord once, wait for the sequence number to change (10 ms steps, 300 ms at most),
     /// read the text once, put the remembered text back.

@@ -2248,3 +2248,178 @@ written by us; the Chinese uses the terms of the TW client and trade site where 
   and the menu rate line from the cached poe.ninja rates, with source and age shown once. Without a rate (TW, no
   cache) only original currencies are shown with an i18n note; no guessed rate and no extra trade requests. Defined
   precision per unit; zh names verified against the TW static list. Panel stays within 420 px with the control.
+
+---
+
+## (l) Improvement loop, round 1 gates: search correctness and control (registered 2026-12-02, before implementation; base f18acd8)
+
+Source: `docs/research/2026-12-01-appraiser-user-needs.md` (needs N1–N21, failure modes F1–F15, backlog ranks,
+design warnings W1–W12 = its section (e)). Each gate names the evidence it answers. An independent reviewer
+reviews the implementation; this section is the specification they review against.
+
+**Scope, and why.** Backlog ranks 1, 2, 3, 4, 10 and 13: rarity-aware search, "Query is too complex", a
+listing-type switch with an empty-result hint, a buyout-currency filter, select all / clear all, and copy link.
+They belong together: all six change what a search sends or how the user steers it, and the design warning that
+tops the research (W1, silent constraints) can only be met for all of them at once, by one rule (V below). Rank 4
+is included because the trade site's own filter list already has the option needed (`price.option`, including
+`exalted_divine`), so it is one field and one control, not a design problem. Ranks 5–9 (patch-day degradation,
+property filters in the panel, hover detail, hotkey and overlay verification) are larger or need Windows
+measurements and are left for later rounds.
+
+**Rules of the round.** No new dependency, no plugin, no new Windows API (copy link uses the clipboard write the
+capture already has). The command list stays at eleven; new behaviour arrives as closed-set `act` tags, listed
+in C. Every new user-visible string is a key in both i18n tables and passes the F1 tests; every new setting has an
+SH1 help line. Red and green as before, against f18acd8 plus stubs, with deliberate test updates named in the
+gates. After the push both CI jobs are green.
+
+### V — everything sent is visible (W1; EE2#1060, EE2#1053, EE2#914, APT#1971)
+
+- V1. The panel gains a "Search options" block above the modifiers that always shows, for the current check: the
+  listing type, the rarity being searched, the category or base type, the buyout currency, and any item-level or
+  tier filter. Each is a control or a plain line; none is hidden behind a default.
+- V2. A test walks the request body of every fixture, under default settings and under each new option, and for
+  every leaf the request contains (status, each `type_filters`, `misc_filters`, `map_filters` and `trade_filters`
+  entry, each stat filter with its bounds) finds the view-model field that states it. A request leaf with no
+  visible counterpart fails the test. The same walk runs on the CLI's printed filter list.
+- V3. Nothing in the request changes without a user action or a visible default: a test asserts that two builds
+  of the same item with the same settings and the same panel state give byte-identical bodies, and that changing
+  one control changes only that control's leaves.
+
+### RR — rarity-aware search (backlog 1; N3: EE2#827, EE2#592, EE2#923, SK#949 and eleven more)
+
+Today rare and magic both send `rarity: nonunique`, so a two-modifier magic item is priced against rares.
+
+- RR1. Default rarity by the copied item: Magic → `magic`; Normal → `normal`; Rare → `nonunique` (unchanged, since
+  a rare's modifiers on any non-unique item are a fair comparison); Unique and unidentified unique unchanged.
+  Deliberate update of the magic goldens; red on old with the magic wand fixture.
+- RR2. Normal equipment is no longer a bare base-type search: it sends the base type, `rarity: normal` and an
+  item-level filter with `min` equal to the item's level, because a white base is bought for its base and level.
+  The item-level line is visible and has a checkbox (on by default for Normal items, absent for others in this
+  round); unticking removes the filter. No level cap table in this round (N6 is a later item).
+- RR3. The panel has a rarity control for non-unique items: as copied (the RR1 default), Normal, Magic, Rare, Any
+  non-unique. It applies to the current check only and is never remembered, so a later item always starts from
+  what it is (EE2#923 is the complaint about a forced rarity; EE2#914 about a choice that sticks silently). No
+  request until Search, by the PM2 rules.
+- RR4. CLI: `--rarity as-copied|normal|magic|rare|nonunique`, default `as-copied`; the filter list prints the
+  rarity sent.
+- RR5. Both realms and both languages: the option ids are the site's (`normal`, `magic`, `rare`, `nonunique`);
+  one zh fixture test.
+
+### QC — "Query is too complex" (backlog 2; F6: EE2#101 with 23 comments, EE2#165, EE2#333, EE2#344, EA#86)
+
+An anonymous client meets this limit sooner than a logged-in one, and today it would count toward the
+three-invalid-requests stop.
+
+- QC1. A 4xx whose site error message contains "too complex" (case-insensitive; the exact wording is not
+  verified, so the match is loose and the fixture synthetic) is the typed error `TooComplex`. It is never
+  retried.
+- QC2. It does not count toward the three-invalid stop, but it has its own guard so the tool cannot hammer the
+  site with a request it knows is refused: the refused body is remembered for five minutes and pressing Search
+  again without changing the selection sends nothing and shows the same state; and four `TooComplex` answers
+  within ten minutes do trigger the general stop. Both are persisted like the invalid times. Tests on the mock:
+  request counts for each rule.
+- QC3. Panel state, in both languages: what happened, and what to do: untick some modifiers, prefer the totals
+  (pseudo) to their separate lines, and set a modifier's mechanism back from "any" (each `any` adds a group).
+  The filters stay as the user left them; nothing is unticked for them (W1).
+- QC4. CLI: the same message, exit code 4.
+- QC5. Fail soft: the Trade link for the same selection still works and is offered in that state, since the
+  site's own page may accept what the anonymous API refused.
+
+### LT — listing type per check, and an empty Instant Buyout result (backlog 3; N1: APT#1669 with 20 reactions and 23 comments, EE2#580, EE2#914, EE2#1007 and eight more)
+
+The owner's standing default stays: `securable` (Instant Buyout) in fresh settings, saved, never changed by the
+tool.
+
+- LT1. The Search options block has the listing type as a control over the site's five options, starting from
+  the saved setting at every new check. Changing it there affects this check only; the saved default changes
+  only in the settings window (or its localhost page). The active type is always shown (V1), so a flip cannot be
+  silent (EE2#914).
+- LT2. When a search under `securable` returns no listing, the panel says so and offers one button: search again
+  as "Instant Buyout and In Person" (`available`). Pressing it is one search by the user's action; the tool never
+  falls back on its own (W7: the limit is shared with the browser), and the hint explains that some items cannot
+  be listed for instant buyout (APT#1669 comments). Request-count test: zero requests until the press, one after.
+- LT3. The result block names the listing type it was searched with.
+- LT4. Bulk exchange keeps its own status rule (E2); the control is not shown for an exchange check.
+
+### PC — buyout-currency filter (backlog 4; N2: EE2#1039, EE2#724, EE2#634, EE2#29, APT#1881, XT#132 and seven more)
+
+- PC1. Setting `price_currency`: `any` (default, no filter), `exalted_divine`, `exalted`, `divine`, `chaos`, sent
+  as `trade_filters.filters.price.option` with the site's ids (the list is in the site's `data/filters`). With
+  `any` the key is absent and phase-4.2 bodies are unchanged for it.
+- PC2. Remembered, because the evidence asks for that (N2), and therefore always shown: the Search options block
+  shows the active choice at every check and can change it for the current check; the saved value changes only in
+  settings, with an SH1 help line that says cheap listings in odd currencies are excluded and fewer listings may
+  be found.
+- PC3. It applies to item searches on both realms. It is not sent with a bulk-exchange request, and the control
+  is not shown there (APT#1971 is the complaint about a currency setting that silently did not apply to some
+  kinds: where it does not apply, it is not displayed).
+- PC4. CLI: `--price-currency`, same values.
+- PC5. The converted estimate and the N2-2 "common currencies" line keep working on the filtered result; with a
+  single-currency filter the per-currency summary has one line.
+
+### SA — select all, clear all (backlog 10; N4: EE2#246, EE2#973, APT#1940, APT#1723, SK#1150)
+
+- SA1. Two controls above the modifier rows: tick every modifier that has a trade stat, and untick every one.
+  Pseudo totals follow the existing absorption rule. Neither sends a request (PM3).
+- SA2. After "all", the preview equals the CLI's `--mods all` body for the same item; after "none", `--mods none`.
+
+### CL — copy the trade link (backlog 13; N11: EE2#451, EE2#983, EE2#508, APT#1141)
+
+- CL1. A "Copy link" control beside Trade puts the same URL Trade would open (K2 with a search id, otherwise K1)
+  on the clipboard as text and shows "copied" in the panel. The URL is built in Rust from the current state; the
+  page sends only the action. Nothing is opened and no request is made.
+- CL2. It uses the platform's existing clipboard write. It does not run during a capture (the capture's
+  remember-and-restore owns the clipboard for those milliseconds): if one is in flight the action is refused with
+  a message. The log records "link copied", not the URL.
+- CL3. With no league (`NeedLeague`) there is no link and the control is absent, like Trade.
+
+### C — bridge
+
+- C1. The command list is unchanged (eleven). New `act` tags, each a closed set validated as C4-4 requires:
+  `set_status{status}`, `set_rarity{rarity}`, `set_price_currency{currency}`, `set_ilvl_filter{on}`,
+  `select_all`, `clear_all`, `copy_link`, `search_as{status}`. No tag takes free text.
+- C2. The panel stays within 420 px with the new block in both languages: the B10-5 layout check is run again and
+  its numbers go in the hand-off; the B10-3 style rules and the F1-7 no-leftover-English test cover the new
+  elements.
+
+### Nits carried from phase 4.2
+
+- X1. No tray string mentions a command-line flag: the "no property" note names the property, not `--props`. A
+  test scans both tables' tray-facing keys for `--`.
+- X2. `--self-test` in tests writes `self-test.txt` to a temporary settings folder; a test asserts the suite
+  leaves the real settings folder untouched.
+
+### LS — one live request (by the implementer, logged)
+
+- LS1. One `price --search-only` on a synthetic magic item with `--price-currency exalted_divine`, international
+  realm: confirms the site accepts `rarity: magic` and the price option together. No retry. If it is refused, the
+  body is corrected offline from the site's error text and that comes back to the reviewer; no second request
+  without their word.
+- LS2. "Query is too complex" is not provoked on purpose.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. V2's walk is the round's central test: read it first, then try to name a request leaf it would miss.
+- Z3. Defaults that must not have moved: status `securable` on fresh settings; no automatic second search
+  anywhere; rares still wait for Search.
+- Z4. Both i18n tables read for the new keys; the Chinese uses the TW trade site's own words for the listing
+  types and rarities (即刻購買, 即刻購買以及面對面交易, 一般, 魔法, 稀有, 非傳奇道具) where the site has them.
+
+### Defaults chosen for this round (owner may overrule)
+
+1. Rarity is never remembered; it follows the item, with a per-check override.
+2. A Normal item searches its base, `normal` rarity and its own item level as a minimum, with the level filter
+   removable.
+3. The listing type in the panel is per check; the saved default changes only in settings and stays Instant
+   Buyout.
+4. An empty Instant Buyout result offers a wider search; it never runs one by itself.
+5. The buyout-currency filter is remembered, defaults to off, and is always displayed.
+6. "Query is too complex" does not count as an invalid request, but an unchanged refused search is not resent and
+   four in ten minutes still stop the client.
+
+### Recorded departure, loop round 1 (2026-12-01)
+- QC3: the panel's "too complex" advice gives only "untick some modifiers" and "prefer the totals"; the panel has
+  no mechanism control, so the mechanism clause is kept for the CLI and network error text only (independent
+  review, accepted). The self dev-dependency `test-support` features in appraiser-app and appraiser-shell are
+  test-only manifest changes, not new dependencies.

@@ -723,8 +723,19 @@ fn ui4_self_test_library_and_binary() {
     assert!(r.is_ok(), "{r:?}");
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_appraiser-tray"))
         .arg("--self-test")
+        // X2: self-test.txt goes to a temporary settings folder, never the real one
+        .env("HOME", x2_home("ui4"))
+        .env("APPDATA", x2_home("ui4"))
+        .env("XDG_CONFIG_HOME", x2_home("ui4"))
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stdout).contains("self-test ok"));
+}
+
+/// X2: a fresh temporary home for a `--self-test` run.
+fn x2_home(name: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("x2-{name}"));
+    let _ = std::fs::create_dir_all(&d);
+    d
 }

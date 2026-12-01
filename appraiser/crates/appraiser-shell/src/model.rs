@@ -5,7 +5,8 @@ use appraiser_core::item::Item;
 use appraiser_core::link::{query_link_realm, search_link_realm};
 use appraiser_core::msg::Msg;
 use appraiser_core::query::{
-    build_query, filter_bounds, BuiltQuery, ModSelection, QueryOptions, Realm,
+    build_query, filter_bounds, BuiltQuery, ModSelection, QueryOptions, Realm, PRICE_CURRENCIES,
+    RARITY_CHOICES, STATUS_OPTIONS,
 };
 use appraiser_core::tiers::TierInference;
 use appraiser_core::Num;
@@ -88,6 +89,13 @@ pub enum ErrorState {
     },
     InvalidLimit(String),
     Network(String),
+    /// QC3: the site refused the search as too complex; the filters stay as the user left them
+    /// and the Trade link is still offered (QC5).
+    TooComplex {
+        message: String,
+        repeat: bool,
+        link: String,
+    },
 }
 
 impl ErrorState {
@@ -106,8 +114,69 @@ impl ErrorState {
             }
             ErrorState::InvalidLimit(m) => format!("Stopped: {m}"),
             ErrorState::Network(m) => format!("Network error: {m}"),
+            ErrorState::TooComplex { link, .. } => format!(
+                "The trade site refused the search as too complex. Untick some modifiers, or prefer the totals to their separate lines. The Trade link may still work: {link}"
+            ),
         }
     }
+}
+
+/// RR2: the item-level line of the Search options block.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IlvlView {
+    /// The minimum sent (`type_filters.ilvl.min`), or `None` when unticked.
+    pub min: Option<u32>,
+    /// The item's own level, shown when the filter is unticked.
+    pub item_level: Option<u32>,
+    /// A checkbox is offered (Normal equipment only, this round).
+    pub toggle: bool,
+}
+
+/// LT4: the bulk-exchange request of an exchange check (what it sends besides nothing else).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExchangeView {
+    pub want: String,
+    pub have: String,
+    /// The exchange's own listing status (E2).
+    pub status: String,
+}
+
+/// V1: the Search options block: everything the request sends besides the modifier rows and
+/// pseudo totals, read from the request body itself so nothing sent can be missing from it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchOptionsView {
+    /// LT1: the listing type sent (`query.status.option`).
+    pub status: String,
+    /// LT4: false for a bulk-exchange check (no listing-type or currency control there).
+    pub item_search: bool,
+    /// RR3: the rarity control's choice (`as-copied`, …), present for non-unique equipment.
+    pub rarity_choice: Option<String>,
+    /// The rarity option sent (`type_filters.rarity.option`).
+    pub rarity: Option<String>,
+    /// RR3: the option the "as copied" choice sends, from the copied item (not the current choice).
+    pub copied_rarity: Option<String>,
+    /// LT4: the exchange request of an exchange check.
+    pub exchange: Option<ExchangeView>,
+    /// `type_filters.category.option`.
+    pub category: Option<String>,
+    /// `query.type`.
+    pub base_type: Option<String>,
+    /// `query.name`.
+    pub name: Option<String>,
+    /// PC2: the active buyout-currency choice; `any` means nothing is sent.
+    pub price_currency: String,
+    /// RR2: the item-level filter.
+    pub ilvl: Option<IlvlView>,
+    /// `misc_filters.gem_level.min`.
+    pub gem_level: Option<f64>,
+    /// `map_filters.map_tier` (min, max).
+    pub map_tier: Option<(Option<f64>, Option<f64>)>,
+    /// `misc_filters.corrupted.option`.
+    pub corrupted: Option<bool>,
+    /// `equipment_filters`: (property, min, max).
+    pub properties: Vec<(String, Option<f64>, Option<f64>)>,
+    /// Stat groups of type `count` (mechanism `any`): (ids, min).
+    pub count_groups: Vec<(Vec<String>, Option<f64>, Option<f64>)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -131,6 +200,14 @@ pub struct PanelModel {
     pub request_preview: String,
     pub trade_link: String,
     pub search_id: Option<String>,
+    /// V1: the Search options block.
+    pub search_options: SearchOptionsView,
+    /// LT3: the listing type the shown result was searched with.
+    pub result_status: Option<String>,
+    /// LT2: the last `securable` search found nothing; offer one wider search.
+    pub offer_available: bool,
+    /// CL1: "Link copied." until the selection changes.
+    pub link_copied: bool,
 }
 
 /// What the user did in the panel (UI1).
@@ -151,6 +228,19 @@ pub enum PanelAction {
     Trade,
     Report,
     Close,
+    /// LT1: the listing type for this check only.
+    SetStatus(String),
+    /// RR3: the rarity for this check only.
+    SetRarity(String),
+    /// PC2: the buyout currency for this check only.
+    SetPriceCurrency(String),
+    /// RR2: the Normal item-level filter on or off.
+    SetIlvlFilter(bool),
+    /// SA1.
+    SelectAll,
+    ClearAll,
+    /// LT2: one search with another listing type, by the user's press.
+    SearchAs(String),
 }
 
 /// What the application should do after an action.
@@ -242,6 +332,10 @@ pub struct PanelSession {
     built: BuiltQuery,
     body: Value,
     model: PanelModel,
+    /// LT4: the bulk-exchange request of an exchange check.
+    exchange: Option<ExchangeView>,
+    /// LT3: the listing type of the last search sent.
+    searched_status: Option<String>,
 }
 
 impl PanelSession {
@@ -268,12 +362,16 @@ impl PanelSession {
             built,
             body,
             model: PanelModel::default(),
+            exchange: None,
+            searched_status: None,
         };
         s.rebuild();
         Ok(s)
     }
 
     fn rebuild(&mut self) {
+        // CL1: "Link copied." lasts until the selection changes
+        self.model.link_copied = false;
         let mut opts = self.opts.clone();
         if self.custom {
             opts.mods = ModSelection::Indices(self.selected.iter().copied().collect());
@@ -382,7 +480,11 @@ impl PanelSession {
                     index,
                     checked: row.is_some(),
                     text: md.lines.join(" "),
-                    stat_id: md.stat.as_ref().map(|s| s.id.clone()),
+                    // V2: the id sent when the row is a filter (a mechanism may change its
+                    // prefix), otherwise the matched one
+                    stat_id: row
+                        .map(|r| r.id.clone())
+                        .or_else(|| md.stat.as_ref().map(|s| s.id.clone())),
                     value,
                     min,
                     max,
@@ -412,6 +514,8 @@ impl PanelSession {
         };
         m.class_text = item.item_class_text.clone().or(item.item_class.clone());
         m.request_preview = self.body.to_string();
+        m.search_options = search_options(&self.body, item, &self.opts, self.exchange.as_ref());
+        // LT3: `result_status` is set only when a result arrives (set_result_total)
         m.trade_link = match &m.search_id {
             Some(id) => search_link_realm(self.opts.realm, &self.league, id),
             None => query_link_realm(self.opts.realm, &self.league, &m.request_preview),
@@ -479,14 +583,111 @@ impl PanelSession {
                 self.rebuild();
                 PanelEffect::Nothing
             }
-            PanelAction::Search => PanelEffect::Search {
-                league: self.league.clone(),
-                body: self.body(),
-            },
+            PanelAction::Search => self.search_effect(),
+            PanelAction::SearchAs(status) => {
+                if !STATUS_OPTIONS.contains(&status.as_str()) || self.exchange.is_some() {
+                    return PanelEffect::Nothing;
+                }
+                self.opts.status = status.clone();
+                self.rebuild();
+                self.search_effect()
+            }
+            PanelAction::SetStatus(status) => {
+                if STATUS_OPTIONS.contains(&status.as_str()) && self.exchange.is_none() {
+                    self.opts.status = status.clone();
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
+            PanelAction::SetRarity(r) => {
+                if RARITY_CHOICES.contains(&r.as_str())
+                    && self.model.search_options.rarity_choice.is_some()
+                {
+                    self.opts.rarity = r.clone();
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
+            PanelAction::SetPriceCurrency(c) => {
+                if PRICE_CURRENCIES.contains(&c.as_str()) && self.exchange.is_none() {
+                    self.opts.price_currency = c.clone();
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
+            PanelAction::SetIlvlFilter(on) => {
+                if self
+                    .model
+                    .search_options
+                    .ilvl
+                    .as_ref()
+                    .is_some_and(|i| i.toggle)
+                {
+                    self.opts.normal_ilvl = *on;
+                    self.rebuild();
+                }
+                PanelEffect::Nothing
+            }
+            PanelAction::SelectAll | PanelAction::ClearAll => {
+                // SA2: the same selection as the CLI's `--mods all` / `--mods none`
+                self.opts.mods = if *action == PanelAction::SelectAll {
+                    ModSelection::All
+                } else {
+                    ModSelection::None
+                };
+                self.custom = false;
+                self.rebuild();
+                self.selected = self.built.filters.iter().map(|f| f.index).collect();
+                PanelEffect::Nothing
+            }
             PanelAction::Trade => PanelEffect::Open(self.model.trade_link.clone()),
             PanelAction::Report => PanelEffect::Report,
             PanelAction::Close => PanelEffect::Close,
         }
+    }
+
+    /// PM2: Search sends the body as shown; LT3 remembers the listing type it went with.
+    fn search_effect(&mut self) -> PanelEffect {
+        self.mark_searched();
+        PanelEffect::Search {
+            league: self.league.clone(),
+            body: self.body(),
+        }
+    }
+
+    /// LT4, PC3: marks a bulk-exchange check; the currency filter does not apply there, so it
+    /// is not sent (and not shown).
+    pub fn set_exchange(&mut self, request: Option<ExchangeView>) {
+        let on = request.is_some();
+        self.exchange = request;
+        if on {
+            self.opts.price_currency = "any".into();
+        }
+        self.rebuild();
+    }
+
+    /// CL1: the link was copied.
+    pub fn set_link_copied(&mut self) {
+        self.model.link_copied = true;
+    }
+
+    /// LT3: the listing type of the last search sent.
+    pub fn searched_status(&self) -> Option<&str> {
+        self.searched_status.as_deref()
+    }
+
+    /// LT2: the search result arrived with this total; an empty `securable` result offers one
+    /// wider search (never run by itself).
+    pub fn set_result_total(&mut self, total: u64) {
+        self.model.result_status = self.searched_status.clone();
+        self.model.offer_available =
+            total == 0 && self.searched_status.as_deref() == Some("securable");
+    }
+
+    /// LT3: a search is being sent (by Search, by the wider-search button, or on open, PM2).
+    pub fn mark_searched(&mut self) {
+        self.searched_status = Some(self.opts.status.clone());
+        self.model.offer_available = false;
     }
 
     pub fn set_search_id(&mut self, id: String) {
@@ -511,6 +712,95 @@ impl PanelSession {
         if !self.model.notes.contains(&n) {
             self.model.notes.push(n);
         }
+    }
+}
+
+/// V1: the Search options block, read from the request body itself (so nothing sent can be
+/// missing from it), with the per-check choices the controls start from.
+fn search_options(
+    body: &Value,
+    item: &Item,
+    opts: &QueryOptions,
+    exchange: Option<&ExchangeView>,
+) -> SearchOptionsView {
+    let q = &body["query"];
+    let filters = &q["filters"];
+    let tf = &filters["type_filters"]["filters"];
+    let mf = &filters["misc_filters"]["filters"];
+    let s = |v: &Value| v.as_str().map(str::to_string);
+    let n = |v: &Value| v.as_f64();
+    let rarity = s(&tf["rarity"]["option"]);
+    let copied = item.rarity.as_deref().unwrap_or("");
+    // RR3: a control for non-unique equipment (the searches that carry a chosen rarity)
+    let rarity_choice = (rarity.is_some() && copied != "Unique").then(|| opts.rarity.clone());
+    // RR3: what "as copied" sends, from the copied item whatever the current choice
+    let copied_rarity = rarity_choice.as_ref().map(|_| {
+        match copied {
+            "Magic" => "magic",
+            "Normal" => "normal",
+            _ => "nonunique",
+        }
+        .to_string()
+    });
+    let normal = copied == "Normal" && rarity.is_some();
+    let ilvl_min = tf["ilvl"]["min"].as_u64().map(|x| x as u32);
+    let ilvl = if normal || ilvl_min.is_some() {
+        Some(IlvlView {
+            min: ilvl_min,
+            item_level: item.item_level,
+            toggle: normal && opts.ilvl_min.is_none(),
+        })
+    } else {
+        None
+    };
+    let map_tier = filters["map_filters"]["filters"]["map_tier"]
+        .as_object()
+        .map(|m| {
+            (
+                m.get("min").and_then(Value::as_f64),
+                m.get("max").and_then(Value::as_f64),
+            )
+        });
+    let properties = filters["equipment_filters"]["filters"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| (k.clone(), n(&v["min"]), n(&v["max"])))
+                .collect()
+        })
+        .unwrap_or_default();
+    let count_groups = q["stats"]
+        .as_array()
+        .map(|gs| {
+            gs.iter()
+                .filter(|g| g["type"] == "count")
+                .map(|g| {
+                    let fs = g["filters"].as_array().cloned().unwrap_or_default();
+                    let ids = fs.iter().filter_map(|f| s(&f["id"])).collect();
+                    let first = fs.first().cloned().unwrap_or(Value::Null);
+                    (ids, n(&first["value"]["min"]), n(&first["value"]["max"]))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    SearchOptionsView {
+        status: s(&q["status"]["option"]).unwrap_or_default(),
+        item_search: exchange.is_none(),
+        rarity_choice,
+        copied_rarity,
+        exchange: exchange.cloned(),
+        rarity,
+        category: s(&tf["category"]["option"]),
+        base_type: s(&q["type"]),
+        name: s(&q["name"]),
+        price_currency: s(&filters["trade_filters"]["filters"]["price"]["option"])
+            .unwrap_or_else(|| "any".into()),
+        ilvl,
+        gem_level: n(&mf["gem_level"]["min"]),
+        map_tier,
+        corrupted: s(&mf["corrupted"]["option"]).map(|c| c == "true"),
+        properties,
+        count_groups,
     }
 }
 

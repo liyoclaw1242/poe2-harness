@@ -13,13 +13,14 @@ const MEASURE: &str = r#"(() => {
   const d = document.documentElement;
   const boxes = (q) => [...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect());
   const fields = boxes("input.bound");
-  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn");
+  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn, .opt-label, .opt-select, .opt-line");
   let overlaps = 0;
   for (const a of fields) for (const b of texts)
     if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlaps++;
   document.title = "LAYOUT " + JSON.stringify({
     lang: d.lang, scrollWidth: d.scrollWidth, clientWidth: d.clientWidth,
-    rows: document.querySelectorAll(".row").length, fields: fields.length, overlaps
+    rows: document.querySelectorAll(".row").length, fields: fields.length, overlaps,
+    search_options: document.querySelectorAll(".search-options > *").length
   });
 })()"#;
 

@@ -682,6 +682,10 @@ fn ui4x_2_scans_over_every_file() {
 fn ui4x_3_self_test_includes_the_localhost_round_trip() {
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_appraiser-tray"))
         .arg("--self-test")
+        // X2: self-test.txt goes to a temporary settings folder, never the real one
+        .env("HOME", x2_home("ui4x3"))
+        .env("APPDATA", x2_home("ui4x3"))
+        .env("XDG_CONFIG_HOME", x2_home("ui4x3"))
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -727,4 +731,11 @@ fn settings_view_marks_restart_fields() {
     assert_eq!(r2, ["localhost", "panel_mode", "realm"]);
     assert!(v["leagues_by_realm"]["intl"].as_array().unwrap().len() >= 2);
     let _ = HashMap::<String, String>::new();
+}
+
+/// X2: a fresh temporary home for a `--self-test` run.
+fn x2_home(name: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("x2-{name}"));
+    let _ = std::fs::create_dir_all(&d);
+    d
 }

@@ -9,6 +9,12 @@ use serde_json::{json, Map, Value};
 pub const STATUS_OPTIONS: [&str; 5] = ["available", "securable", "onlineleague", "online", "any"];
 /// Default status: Instant Buyout.
 pub const DEFAULT_STATUS: &str = "securable";
+/// Rarity choices for a non-unique check (RR3/RR4): `as-copied` follows the item (RR1), the others are
+/// the site's `type_filters.rarity` option ids.
+pub const RARITY_CHOICES: [&str; 5] = ["as-copied", "normal", "magic", "rare", "nonunique"];
+/// Buyout-currency choices (PC1): `any` sends no filter, the others are the site's
+/// `trade_filters.filters.price.option` ids.
+pub const PRICE_CURRENCIES: [&str; 5] = ["any", "exalted_divine", "exalted", "divine", "chaos"];
 /// Default tolerance in percent.
 pub const DEFAULT_TOLERANCE_PCT: u32 = 10;
 
@@ -104,6 +110,12 @@ pub struct QueryOptions {
     pub ilvl_min: Option<u32>,
     /// `--corrupted yes|no` (PF3).
     pub corrupted: Option<bool>,
+    /// RR3/RR4: one of [`RARITY_CHOICES`]; `as-copied` follows the item (RR1).
+    pub rarity: String,
+    /// RR2: the item-level minimum of a Normal equipment search (on by default).
+    pub normal_ilvl: bool,
+    /// PC1: one of [`PRICE_CURRENCIES`]; `any` sends nothing.
+    pub price_currency: String,
 }
 
 impl Default for QueryOptions {
@@ -121,6 +133,9 @@ impl Default for QueryOptions {
             fixed_values: Vec::new(),
             ilvl_min: None,
             corrupted: None,
+            rarity: "as-copied".to_string(),
+            normal_ilvl: true,
+            price_currency: "any".to_string(),
         }
     }
 }
@@ -142,6 +157,10 @@ pub enum QueryError {
     InvalidProperty(String),
     /// `securable`/`available` on the bulk exchange (BX1).
     InvalidExchangeStatus(String),
+    /// RR4: not one of [`RARITY_CHOICES`].
+    InvalidRarity(String),
+    /// PC4: not one of [`PRICE_CURRENCIES`].
+    InvalidPriceCurrency(String),
     Unimplemented,
 }
 
@@ -185,6 +204,16 @@ impl std::fmt::Display for QueryError {
                 f,
                 "status '{s}' is not offered on the bulk exchange; use online, onlineleague or any"
             ),
+            QueryError::InvalidRarity(r) => write!(
+                f,
+                "invalid rarity '{r}'; use one of: {}",
+                RARITY_CHOICES.join(", ")
+            ),
+            QueryError::InvalidPriceCurrency(c) => write!(
+                f,
+                "invalid price currency '{c}'; use one of: {}",
+                PRICE_CURRENCIES.join(", ")
+            ),
             QueryError::Unimplemented => write!(f, "not implemented"),
         }
     }
@@ -223,6 +252,24 @@ pub fn parse_status(s: &str) -> Result<String, QueryError> {
         Ok(s.to_string())
     } else {
         Err(QueryError::InvalidStatus(s.to_string()))
+    }
+}
+
+/// RR4: a rarity choice.
+pub fn parse_rarity(s: &str) -> Result<String, QueryError> {
+    if RARITY_CHOICES.contains(&s) {
+        Ok(s.to_string())
+    } else {
+        Err(QueryError::InvalidRarity(s.to_string()))
+    }
+}
+
+/// PC4: a buyout-currency choice.
+pub fn parse_price_currency(s: &str) -> Result<String, QueryError> {
+    if PRICE_CURRENCIES.contains(&s) {
+        Ok(s.to_string())
+    } else {
+        Err(QueryError::InvalidPriceCurrency(s.to_string()))
     }
 }
 
@@ -530,6 +577,8 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     use crate::msg::Msg;
     use crate::pseudo;
     let status = parse_status(&opts.status)?;
+    let rarity_choice = parse_rarity(&opts.rarity)?;
+    let price_currency = parse_price_currency(&opts.price_currency)?;
     if opts.tolerance_pct > 100 {
         return Err(QueryError::InvalidTolerance(opts.tolerance_pct));
     }
@@ -543,8 +592,11 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
     let class = item.item_class.as_deref().unwrap_or("");
     let category = category_for_class(class);
     let unique = rarity == "Unique";
-    let equipment = matches!(rarity, "Rare" | "Magic")
-        && (category.is_some() || (zh && item.item_class.is_none()));
+    // RR2: a Normal item of an equipment class is searched by its base, rarity and level
+    let normal = rarity == "Normal" && category.is_some();
+    let equipment = normal
+        || (matches!(rarity, "Rare" | "Magic")
+            && (category.is_some() || (zh && item.item_class.is_none())));
     let mut notes = Vec::new();
 
     // RL3
@@ -557,6 +609,8 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
                 Some("a unique")
             } else if !equipment {
                 Some("this kind of item (currency, gem or other base-type search)")
+            } else if normal {
+                Some("a normal item (base-type search)")
             } else if opts.include_base {
                 Some("--base")
             } else {
@@ -598,7 +652,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
             query.insert("type".into(), json!(b));
         }
     } else if equipment {
-        if opts.include_base {
+        if opts.include_base || normal {
             if let Some(b) = &item.base_type {
                 query.insert("type".into(), json!(b));
             }
@@ -606,7 +660,22 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         if let Some(cat) = category {
             type_filters.insert("category".into(), json!({ "option": cat }));
         }
-        type_filters.insert("rarity".into(), json!({ "option": "nonunique" }));
+        // RR1: the copied rarity decides (Magic → magic, Normal → normal, Rare → nonunique);
+        // RR3: a choice for this check overrides it, with the site's ids
+        let option = match rarity_choice.as_str() {
+            "as-copied" => match rarity {
+                "Magic" => "magic",
+                "Normal" => "normal",
+                _ => "nonunique",
+            },
+            other => other,
+        };
+        type_filters.insert("rarity".into(), json!({ "option": option }));
+        if normal && opts.normal_ilvl {
+            if let Some(l) = item.item_level {
+                type_filters.insert("ilvl".into(), json!({ "min": l }));
+            }
+        }
     } else {
         basic = true;
         if let Some(b) = &item.base_type {
@@ -620,6 +689,15 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         if let Some(t) = item.waystone_tier {
             map_filters.insert("map_tier".into(), json!({ "min": t, "max": t }));
         }
+    }
+
+    // RR4: a rarity choice on a unique or a base-type search is not sent; say so
+    if rarity_choice != "as-copied" && (unique || !equipment) {
+        notes.push(
+            "the rarity choice does not apply to this item (a unique or a base-type search); it is not sent"
+                .to_string(),
+        );
+        messages.push(Msg::new("note.rarity_not_applied"));
     }
 
     // pseudo totals (PS)
@@ -862,12 +940,18 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         );
     }
 
+    // PC1: the buyout currency, absent for `any`
+    let mut trade_filters = Map::new();
+    if price_currency != "any" {
+        trade_filters.insert("price".into(), json!({ "option": price_currency }));
+    }
     let mut filters = Map::new();
     for (name, group) in [
         ("type_filters", type_filters),
         ("misc_filters", misc_filters),
         ("map_filters", map_filters),
         ("equipment_filters", equipment_filters),
+        ("trade_filters", trade_filters),
     ] {
         if !group.is_empty() {
             filters.insert(name.into(), json!({ "filters": group }));

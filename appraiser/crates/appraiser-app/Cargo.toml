@@ -15,6 +15,8 @@ path = "src/main.rs"
 # B10-5: `appraiser-tray --layout-check` measures the panel at 420 px on this machine's webview.
 # Off by default, and absent from CI and release commands.
 layout-check = []
+# exposes test hooks (a capture marked busy) to this crate's own integration tests
+test-support = ["appraiser-shell/test-support"]
 
 [dependencies]
 appraiser-core = { path = "../appraiser-core" }
@@ -33,5 +35,6 @@ png = "0.18"
 appraiser-win = { path = "../appraiser-win" }
 
 [dev-dependencies]
+appraiser-app = { path = ".", features = ["test-support"] }
 appraiser-net = { path = "../appraiser-net", features = ["mock"] }
 appraiser-cli = { path = "../appraiser-cli" }

@@ -16,8 +16,9 @@ use appraiser_core::ninja::{self, ExchangeOverview, NinjaItem};
 use appraiser_core::pack::Pack;
 use appraiser_core::price::{summarize, Listing};
 use appraiser_core::query::{
-    build_query, parse_mechanism, parse_mod_selection, parse_props, parse_realm, parse_status,
-    BuiltQuery, ModSelection, QueryOptions, Realm, DEFAULT_STATUS,
+    build_query, parse_mechanism, parse_mod_selection, parse_price_currency, parse_props,
+    parse_rarity, parse_realm, parse_status, BuiltQuery, ModSelection, QueryOptions, Realm,
+    DEFAULT_STATUS,
 };
 use appraiser_core::related;
 use appraiser_core::tiers::{infer_tiers, TierInference, TIER_ONE_IS_LOWEST};
@@ -145,6 +146,12 @@ struct QueryArgs {
     /// Filter on corruption
     #[arg(long, value_enum)]
     corrupted: Option<YesNo>,
+    /// Rarity to search: as-copied (Magic → magic, Normal → normal, Rare → nonunique), normal, magic, rare or nonunique
+    #[arg(long, value_name = "R", default_value = "as-copied")]
+    rarity: String,
+    /// Buyout currency: any (no filter), exalted_divine, exalted, divine or chaos (item searches only)
+    #[arg(long, value_name = "C", default_value = "any")]
+    price_currency: String,
     /// Mechanism per modifier: <m> or <index>=<m>, m one of copied, explicit, fractured, desecrated, crafted, rune, any (repeatable)
     #[arg(long, value_name = "M")]
     mechanism: Vec<String>,
@@ -662,6 +669,8 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
         Some(p) => parse_props(p).map_err(|e| usage(io, &e))?,
         None => Vec::new(),
     };
+    let rarity = parse_rarity(&q.rarity).map_err(|e| usage(io, &e))?;
+    let price_currency = parse_price_currency(&q.price_currency).map_err(|e| usage(io, &e))?;
     Ok(QueryOptions {
         status,
         tolerance_pct: q.tolerance,
@@ -675,6 +684,9 @@ fn query_options(q: &QueryArgs, catalog: &Catalog, io: &mut Io) -> Result<QueryO
         fixed_values: Vec::new(),
         ilvl_min: q.ilvl_min,
         corrupted: q.corrupted.map(|c| matches!(c, YesNo::Yes)),
+        rarity,
+        normal_ilvl: true,
+        price_currency,
     })
 }
 
@@ -756,6 +768,8 @@ fn clone_query_args(q: &QueryArgs) -> QueryArgs {
         props: q.props.clone(),
         ilvl_min: q.ilvl_min,
         corrupted: q.corrupted,
+        rarity: q.rarity.clone(),
+        price_currency: q.price_currency.clone(),
         mechanism: q.mechanism.clone(),
         json: q.json,
         data_dir: q.data_dir.clone(),
@@ -820,10 +834,73 @@ fn add_query_fields(v: &mut Value, p: &Prepared) {
     }
 }
 
-fn print_filters(p: &Prepared, io: &mut Io) {
+/// V1/V2 in the CLI: everything the request sends besides the stat lines, read from the body.
+fn print_search_options(body: &Value, io: &mut Io) {
+    let q = &body["query"];
+    let f = &q["filters"];
+    let tf = &f["type_filters"]["filters"];
+    let mf = &f["misc_filters"]["filters"];
+    let s = |v: &Value| v.as_str().map(str::to_string);
+    let n = |v: &Value| v.as_f64().map(fmt_num);
+    say!(io.out, "Search options:");
+    if let Some(st) = s(&q["status"]["option"]) {
+        say!(io.out, "  listing status: {st}");
+    }
+    if let Some(r) = s(&tf["rarity"]["option"]) {
+        say!(io.out, "  rarity: {r}");
+    }
+    if let Some(c) = s(&tf["category"]["option"]) {
+        say!(io.out, "  category: {c}");
+    }
+    if let Some(x) = s(&q["name"]) {
+        say!(io.out, "  name: {x}");
+    }
+    if let Some(x) = s(&q["type"]) {
+        say!(io.out, "  base type: {x}");
+    }
+    if let Some(l) = n(&tf["ilvl"]["min"]) {
+        say!(io.out, "  item level: min {l}");
+    }
+    if let Some(l) = n(&mf["gem_level"]["min"]) {
+        say!(io.out, "  gem level: min {l}");
+    }
+    if let Some(m) = f["map_filters"]["filters"]["map_tier"].as_object() {
+        let mut r = String::new();
+        if let Some(a) = m.get("min").and_then(n) {
+            r.push_str(&format!(" min {a}"));
+        }
+        if let Some(b) = m.get("max").and_then(n) {
+            r.push_str(&format!(" max {b}"));
+        }
+        say!(io.out, "  waystone tier:{r}");
+    }
+    if let Some(c) = s(&mf["corrupted"]["option"]) {
+        say!(io.out, "  corrupted: {c}");
+    }
+    match s(&f["trade_filters"]["filters"]["price"]["option"]) {
+        Some(c) => say!(io.out, "  buyout currency: {c}"),
+        None => say!(io.out, "  buyout currency: any (no filter)"),
+    }
+}
+
+/// The want, have and listing status of a bulk-exchange request.
+type ExchangeParts = (String, String, String);
+
+fn print_filters(p: &Prepared, exchange: Option<&ExchangeParts>, io: &mut Io) {
     say!(io.out, "{}", header_line(&p.item));
     if p.built.basic {
         say!(io.out, "{BASIC_NOTE}");
+    }
+    match exchange {
+        // fix 2: the exchange request is what is sent, so its options are printed, not the
+        // item search's
+        Some((want, have, status)) => {
+            say!(io.out, "Exchange options:");
+            say!(io.out, "  listing status: {status}");
+            say!(io.out, "  want: {want}");
+            say!(io.out, "  have: {have}");
+        }
+        None => print_search_options(&p.built.body, io),
     }
     say!(io.out, "Filters:");
     if p.built.filters.is_empty() && p.built.pseudo.is_empty() && p.built.count_groups.is_empty() {
@@ -977,6 +1054,14 @@ fn trade_base(realm: Realm, override_url: Option<String>) -> String {
 fn api_error(e: &ApiError, browser_link: &str, io: &mut Io) -> i32 {
     say!(io.err, "error: {e}");
     match e {
+        ApiError::TooComplex { .. } => {
+            // QC4/QC5: exit 4, and the same selection on the trade site, which may accept it
+            say!(
+                io.err,
+                "The trade site's own page may accept this search: {browser_link}"
+            );
+            exit::NETWORK
+        }
         ApiError::Challenge { .. } | ApiError::Blocked { .. } => {
             say!(
                 io.err,
@@ -1268,6 +1353,19 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             .have
             .clone()
             .unwrap_or_else(|| exchange::default_have(&want).to_string());
+        // the item-search options do not apply to the exchange: say so, send nothing of them
+        if a.q.price_currency != "any" {
+            say!(
+                io.err,
+                "warning: --price-currency does not apply to the bulk exchange; it is not sent"
+            );
+        }
+        if a.q.rarity != "as-copied" {
+            say!(
+                io.err,
+                "warning: --rarity does not apply to the bulk exchange; it is not sent"
+            );
+        }
         Some((want, have, status))
     } else {
         None
@@ -1286,7 +1384,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                 doc["link"] = json!(link);
                 say!(io.out, "{doc}");
             } else {
-                print_filters(&p, io);
+                print_filters(&p, exchange_parts.as_ref(), io);
                 say!(
                     io.out,
                     "Exchange request (dry run, nothing sent):\n{body}\nLink: {link}"
@@ -1299,7 +1397,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
             doc["link"] = json!(p.link);
             say!(io.out, "{doc}");
         } else {
-            print_filters(&p, io);
+            print_filters(&p, exchange_parts.as_ref(), io);
             say!(io.out, "Request (dry run, nothing sent):");
             say!(io.out, "{}", p.compact);
             say!(io.out, "Link: {}", p.link);
@@ -1308,7 +1406,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
     }
 
     if !json_mode {
-        print_filters(&p, io);
+        print_filters(&p, exchange_parts.as_ref(), io);
         print_tiers(&tiers, &p.item, io);
         if !cands.is_empty() {
             say!(io.out, "Candidates ({}):", cands.len());

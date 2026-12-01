@@ -6,9 +6,12 @@
 
 use crate::{i18n, AppState, WindowRequest};
 use appraiser_core::msg::Msg;
+use appraiser_core::query::{PRICE_CURRENCIES, RARITY_CHOICES, STATUS_OPTIONS};
 use appraiser_shell::focus::FocusState;
 use appraiser_shell::log::LogCategory;
-use appraiser_shell::model::{ErrorState, PanelAction, PanelModel, PriceKind, RateState};
+use appraiser_shell::model::{
+    ErrorState, PanelAction, PanelModel, PriceKind, RateState, SearchOptionsView,
+};
 use appraiser_shell::overlay::PanelMode;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -72,6 +75,31 @@ pub enum UiAction {
     /// The unit converted prices are shown in (owner's addition to 4.2).
     SetDisplayCurrency {
         currency: String,
+    },
+    /// LT1: the listing type of this check.
+    SetStatus {
+        status: String,
+    },
+    /// RR3: the rarity of this check.
+    SetRarity {
+        rarity: String,
+    },
+    /// PC2: the buyout currency of this check.
+    SetPriceCurrency {
+        currency: String,
+    },
+    /// RR2: the Normal item-level filter.
+    SetIlvlFilter {
+        on: bool,
+    },
+    /// SA1.
+    SelectAll,
+    ClearAll,
+    /// CL1: the Trade URL to the clipboard.
+    CopyLink,
+    /// LT2: one search with another listing type.
+    SearchAs {
+        status: String,
     },
 }
 
@@ -144,12 +172,184 @@ pub fn error_msg(e: &ErrorState) -> Msg {
         ErrorState::Challenge { link, .. } => Msg::new("err.challenge").p("link", link),
         ErrorState::InvalidLimit(_) => Msg::new("err.invalid_limit"),
         ErrorState::Network(_) => Msg::new("err.network"),
+        ErrorState::TooComplex { repeat: false, .. } => Msg::new("err.too_complex"),
+        ErrorState::TooComplex { repeat: true, .. } => Msg::new("err.too_complex_repeat"),
     }
 }
 
 /// Renders one message in a language (falling back to English).
 fn t(lang: &str, m: &Msg) -> String {
     i18n::text(lang, m).0
+}
+
+/// LT1: the label of a listing type (the TW site's words in zh-TW, Z4).
+pub fn status_key(s: &str) -> &'static str {
+    match s {
+        "securable" => "opt.status.securable",
+        "available" => "opt.status.available",
+        "onlineleague" => "opt.status.onlineleague",
+        "online" => "opt.status.online",
+        _ => "opt.status.any",
+    }
+}
+
+/// RR3/RR5: the label of a rarity option sent (the site's ids).
+pub fn search_rarity_key(r: &str) -> &'static str {
+    match r {
+        "normal" => "opt.rarity.normal",
+        "magic" => "opt.rarity.magic",
+        "rare" => "opt.rarity.rare",
+        "unique" => "opt.rarity.unique",
+        _ => "opt.rarity.nonunique",
+    }
+}
+
+/// PC2: the label of a buyout-currency choice.
+fn price_currency_key(c: &str) -> &'static str {
+    match c {
+        "exalted_divine" => "opt.price_currency.exalted_divine",
+        "exalted" => "opt.price_currency.exalted",
+        "divine" => "opt.price_currency.divine",
+        "chaos" => "opt.price_currency.chaos",
+        _ => "opt.price_currency.any",
+    }
+}
+
+/// V1: the Search options block as the page sees it: the controls with their options, and one
+/// rendered line for every other part of the request.
+fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> Value {
+    let opt = |value: &str, key: &str| json!({ "value": value, "label": i18n::key(lang, key) });
+    let mut lines: Vec<String> = Vec::new();
+    let mut v = json!({ "title": i18n::key(lang, "search.title"), "item_search": so.item_search });
+    if so.item_search {
+        v["status"] = json!({
+            "label": i18n::key(lang, "search.status"),
+            "value": so.status,
+            "options": STATUS_OPTIONS.iter().map(|s| opt(s, status_key(s))).collect::<Vec<_>>(),
+        });
+        v["price_currency"] = json!({
+            "label": i18n::key(lang, "search.price_currency"),
+            "value": so.price_currency,
+            "options": PRICE_CURRENCIES
+                .iter()
+                .map(|c| opt(c, price_currency_key(c)))
+                .collect::<Vec<_>>(),
+        });
+    } else {
+        // LT4, fix 1: an exchange check shows, as plain lines, the listing status of the item
+        // search Search would send, and the exchange request with its own status
+        lines.push(t(
+            lang,
+            &Msg::new("search.status_line").k("status", status_key(&so.status)),
+        ));
+        if let Some(e) = &so.exchange {
+            lines.push(t(
+                lang,
+                &Msg::new("search.exchange")
+                    .p("want", &e.want)
+                    .p("have", &e.have)
+                    .k("status", status_key(&e.status)),
+            ));
+        }
+    }
+    match (&so.rarity_choice, &so.rarity) {
+        (Some(choice), _) => {
+            // RR3: "as copied" names the copied item's rarity, not the current choice
+            let copied = Msg::new("opt.rarity.as_copied").k(
+                "rarity",
+                search_rarity_key(so.copied_rarity.as_deref().unwrap_or("")),
+            );
+            let options: Vec<Value> = RARITY_CHOICES
+                .iter()
+                .map(|r| match *r {
+                    "as-copied" => json!({ "value": r, "label": t(lang, &copied) }),
+                    _ => opt(r, search_rarity_key(r)),
+                })
+                .collect();
+            v["rarity"] = json!({
+                "label": i18n::key(lang, "search.rarity"),
+                "value": choice,
+                "options": options,
+            });
+        }
+        (None, Some(r)) => lines.push(t(
+            lang,
+            &Msg::new("search.rarity_line").k("rarity", search_rarity_key(r)),
+        )),
+        (None, None) => {}
+    }
+    if let Some(c) = &so.category {
+        lines.push(t(
+            lang,
+            &Msg::new("search.category").p("category", class_text.unwrap_or(c)),
+        ));
+    }
+    if let Some(n) = &so.name {
+        lines.push(t(lang, &Msg::new("search.name").p("name", n)));
+    }
+    if let Some(b) = &so.base_type {
+        lines.push(t(lang, &Msg::new("search.base_type").p("base", b)));
+    }
+    if let Some(i) = &so.ilvl {
+        let text = match (i.min, i.item_level) {
+            (Some(m), _) => t(lang, &Msg::new("search.ilvl").p("level", m)),
+            (None, l) => t(
+                lang,
+                &Msg::new("search.ilvl_off")
+                    .p("level", l.map(|x| x.to_string()).unwrap_or_default()),
+            ),
+        };
+        v["ilvl"] = json!({ "text": text, "on": i.min.is_some(), "toggle": i.toggle });
+    }
+    if let Some(g) = so.gem_level {
+        lines.push(t(lang, &Msg::new("search.gem_level").p("level", fmt(g))));
+    }
+    if let Some((a, b)) = so.map_tier {
+        let range = match (a, b) {
+            (Some(a), Some(b)) if a == b => fmt(a),
+            (a, b) => format!(
+                "{}–{}",
+                a.map(fmt).unwrap_or_default(),
+                b.map(fmt).unwrap_or_default()
+            ),
+        };
+        lines.push(t(lang, &Msg::new("search.map_tier").p("range", range)));
+    }
+    match so.corrupted {
+        Some(true) => lines.push(i18n::key(lang, "search.corrupted_yes")),
+        Some(false) => lines.push(i18n::key(lang, "search.corrupted_no")),
+        None => {}
+    }
+    for (name, min, max) in &so.properties {
+        let range = match (min, max) {
+            (Some(a), Some(b)) => format!("{}–{}", fmt(*a), fmt(*b)),
+            (Some(a), None) => format!("≥ {}", fmt(*a)),
+            (None, Some(b)) => format!("≤ {}", fmt(*b)),
+            (None, None) => String::new(),
+        };
+        lines.push(t(
+            lang,
+            &Msg::new("search.property")
+                .p("name", name)
+                .p("range", range),
+        ));
+    }
+    for (ids, min, max) in &so.count_groups {
+        let range = match (min, max) {
+            (Some(a), Some(b)) => format!("min {} max {}", fmt(*a), fmt(*b)),
+            (Some(a), None) => format!("min {}", fmt(*a)),
+            (None, Some(b)) => format!("max {}", fmt(*b)),
+            (None, None) => String::new(),
+        };
+        lines.push(t(
+            lang,
+            &Msg::new("search.count_group")
+                .p("ids", ids.join(", "))
+                .p("range", range),
+        ));
+    }
+    v["lines"] = json!(lines);
+    v
 }
 
 fn rarity_key(r: Option<&str>) -> &'static str {
@@ -224,7 +424,10 @@ fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
     }
     .p("rarity", t(lang, &rarity))
     .p("name", &m.name_line);
-    let notes: Vec<String> = m.notes.iter().map(|n| t(lang, n)).collect();
+    let mut notes: Vec<String> = m.notes.iter().map(|n| t(lang, n)).collect();
+    if m.link_copied {
+        notes.push(i18n::key(lang, "note.link_copied"));
+    }
     json!({
         "open": true,
         "header": t(lang, &header),
@@ -241,6 +444,12 @@ fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
         "notes": notes,
         "trade_link": m.trade_link,
         "search_id": m.search_id,
+        "search": search_json(&m.search_options, m.class_text.as_deref(), lang),
+        "result_status": m
+            .result_status
+            .as_deref()
+            .map(|s| t(lang, &Msg::new("price.searched_as").k("status", status_key(s)))),
+        "offer_available": m.offer_available,
     })
 }
 
@@ -370,6 +579,14 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("refresh_leagues", &[]),
             ("refresh_data", &["realm"]),
             ("set_display_currency", &["currency"]),
+            ("set_status", &["status"]),
+            ("set_rarity", &["rarity"]),
+            ("set_price_currency", &["currency"]),
+            ("set_ilvl_filter", &["on"]),
+            ("select_all", &[]),
+            ("clear_all", &[]),
+            ("copy_link", &[]),
+            ("search_as", &["status"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -387,6 +604,41 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
         }
         UiAction::DragTo { x, y } if bad(*x) || bad(*y) || x.abs() > 1e6 || y.abs() > 1e6 => {
             return Err("a position must be finite".into());
+        }
+        UiAction::SetStatus { status } | UiAction::SearchAs { status }
+            if !STATUS_OPTIONS.contains(&status.as_str()) =>
+        {
+            return Err(format!("unknown listing type {status}"));
+        }
+        UiAction::SetRarity { rarity } if !RARITY_CHOICES.contains(&rarity.as_str()) => {
+            return Err(format!("unknown rarity {rarity}"));
+        }
+        UiAction::SetPriceCurrency { currency }
+            if !PRICE_CURRENCIES.contains(&currency.as_str()) =>
+        {
+            return Err(format!("unknown buyout currency {currency}"));
+        }
+        UiAction::SetStatus { .. }
+        | UiAction::SetPriceCurrency { .. }
+        | UiAction::SearchAs { .. }
+            if app.panel().is_some_and(|m| !m.search_options.item_search) =>
+        {
+            // LT4, PC3: no listing-type or currency control on an exchange check
+            return Err("not offered for a bulk-exchange check".into());
+        }
+        UiAction::SetRarity { .. }
+            if app
+                .panel()
+                .is_some_and(|m| m.search_options.rarity_choice.is_none()) =>
+        {
+            return Err("no rarity choice for this item".into());
+        }
+        UiAction::SetIlvlFilter { .. }
+            if !app
+                .panel()
+                .is_some_and(|m| m.search_options.ilvl.as_ref().is_some_and(|i| i.toggle)) =>
+        {
+            return Err("no item-level choice for this item".into());
         }
         _ => {}
     }
@@ -416,6 +668,14 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::RefreshLeagues => app.refresh_leagues(),
         UiAction::RefreshData { realm } => app.refresh_data(&realm)?,
         UiAction::SetDisplayCurrency { currency } => app.set_display_currency(&currency)?,
+        UiAction::SetStatus { status } => app.act(PanelAction::SetStatus(status)),
+        UiAction::SetRarity { rarity } => app.act(PanelAction::SetRarity(rarity)),
+        UiAction::SetPriceCurrency { currency } => app.act(PanelAction::SetPriceCurrency(currency)),
+        UiAction::SetIlvlFilter { on } => app.act(PanelAction::SetIlvlFilter(on)),
+        UiAction::SelectAll => app.act(PanelAction::SelectAll),
+        UiAction::ClearAll => app.act(PanelAction::ClearAll),
+        UiAction::CopyLink => app.copy_link()?,
+        UiAction::SearchAs { status } => app.act(PanelAction::SearchAs(status)),
     }
     Ok(get_view(app))
 }

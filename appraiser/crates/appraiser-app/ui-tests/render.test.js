@@ -85,7 +85,8 @@ test("hostile item names stay text", () => {
     mount(doc, root, d, (a) => sent.push(a));
     assert.ok(doc.textNodes.some((t) => t.includes(v.hostile)), `${f}: text node`);
     for (const e of doc.elements) {
-      assert.ok(["div", "span", "label", "input", "button", "h1", "h2", "ul", "li", "a", "p"].includes(e.tagName), e.tagName);
+      // (l) V1 adds the closed-set selects of the Search options block (deliberate update)
+      assert.ok(["div", "span", "label", "input", "button", "h1", "h2", "ul", "li", "a", "p", "select", "option"].includes(e.tagName), e.tagName);
     }
   }
 });

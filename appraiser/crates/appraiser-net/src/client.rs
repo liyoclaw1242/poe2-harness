@@ -36,6 +36,10 @@ pub const SEARCH_CACHE_MS: u64 = 5 * 60 * 1000;
 /// Invalid (4xx) responses tolerated within `INVALID_WINDOW_MS` before refusing.
 pub const MAX_INVALID: usize = 3;
 pub const INVALID_WINDOW_MS: u64 = 10 * 60 * 1000;
+/// QC2: a body refused as too complex is not sent again for this long.
+pub const TOO_COMPLEX_REMEMBER_MS: u64 = 5 * 60 * 1000;
+/// QC2: this many "too complex" answers within `INVALID_WINDOW_MS` trigger the general stop.
+pub const MAX_TOO_COMPLEX: usize = 4;
 /// Longest wait the client sleeps through; a longer one is returned as `RateLimited`.
 pub const MAX_SLEEP_MS: u64 = 60_000;
 
@@ -69,6 +73,13 @@ pub enum ApiError {
     /// The client refuses to send (invalid-request limit, host not allowed, …).
     Refused(String),
     Decode(String),
+    /// QC1: a 4xx whose site message says the query is too complex; never retried, not counted
+    /// toward the invalid stop. `repeat` is true when the same body was refused less than five
+    /// minutes ago and nothing was sent (QC2).
+    TooComplex {
+        message: String,
+        repeat: bool,
+    },
 }
 
 impl std::fmt::Display for ApiError {
@@ -99,6 +110,14 @@ impl std::fmt::Display for ApiError {
             ApiError::Server { status } => write!(f, "the trade site had an error ({status})"),
             ApiError::Refused(m) => write!(f, "request not sent: {m}"),
             ApiError::Decode(m) => write!(f, "unexpected response: {m}"),
+            ApiError::TooComplex { message, repeat } => {
+                if *repeat {
+                    write!(f, "the same search was refused as too complex less than five minutes ago, so it was not sent again")?;
+                } else {
+                    write!(f, "the trade site refused the search as too complex ({message})")?;
+                }
+                write!(f, "; untick some modifiers, prefer the pseudo totals to their separate lines, or set a modifier's mechanism back from any (each any adds a group)")
+            }
         }
     }
 }
@@ -127,7 +146,7 @@ pub struct WaitInfo {
 }
 
 type WaitHook = Box<dyn FnMut(&WaitInfo)>;
-type PersistHook<G> = Box<dyn FnMut(&G, &[u64])>;
+type PersistHook<G> = Box<dyn FnMut(&G, &[u64], &[(u64, u64)])>;
 
 pub struct TradeClient<G: Gate> {
     pub(crate) base: String,
@@ -138,6 +157,8 @@ pub struct TradeClient<G: Gate> {
     pub(crate) gate: G,
     pub(crate) cache: HashMap<String, (u64, SearchResult)>,
     pub(crate) invalid: Vec<u64>,
+    /// QC2: (time, body fingerprint) of recent "too complex" answers.
+    pub(crate) too_complex: Vec<(u64, u64)>,
     pub(crate) on_wait: Option<WaitHook>,
     pub(crate) on_persist: Option<PersistHook<G>>,
     /// A poe.ninja client (N3, N5).
@@ -238,6 +259,7 @@ impl<G: Gate> TradeClient<G> {
             gate,
             cache: HashMap::new(),
             invalid: Vec::new(),
+            too_complex: Vec::new(),
             on_wait: None,
             on_persist: None,
             ninja,
@@ -249,15 +271,25 @@ impl<G: Gate> TradeClient<G> {
         self.on_wait = Some(Box::new(hook));
     }
 
-    /// Called with the limiter and the recent invalid-request times after every recorded
-    /// response and before every sleep, so a caller can persist them.
-    pub fn on_persist(&mut self, hook: impl FnMut(&G, &[u64]) + 'static) {
+    /// Called with the limiter, the recent invalid-request times and the recent "too complex"
+    /// marks after every recorded response and before every sleep, so a caller can persist them.
+    pub fn on_persist(&mut self, hook: impl FnMut(&G, &[u64], &[(u64, u64)]) + 'static) {
         self.on_persist = Some(Box::new(hook));
     }
 
     /// Restores invalid-request times saved by an earlier run (C6 across runs).
     pub fn set_invalid(&mut self, times: Vec<u64>) {
         self.invalid = times;
+    }
+
+    /// Restores "too complex" marks saved by an earlier run (QC2 across runs).
+    pub fn set_too_complex(&mut self, marks: Vec<(u64, u64)>) {
+        self.too_complex = marks;
+    }
+
+    /// (time, body fingerprint) of recent "too complex" answers.
+    pub fn too_complex_marks(&self) -> &[(u64, u64)] {
+        &self.too_complex
     }
 
     /// Invalid-request (4xx) times within the last ten minutes.
@@ -275,7 +307,7 @@ impl<G: Gate> TradeClient<G> {
 
     fn persist(&mut self) {
         if let Some(mut hook) = self.on_persist.take() {
-            hook(&self.gate, &self.invalid);
+            hook(&self.gate, &self.invalid, &self.too_complex);
             self.on_persist = Some(hook);
         }
     }
@@ -397,6 +429,25 @@ impl<G: Gate> TradeClient<G> {
                 "{MAX_INVALID} invalid requests within ten minutes; the client stops to protect access to the trade site"
             )));
         }
+        self.too_complex
+            .retain(|(t, _)| t + INVALID_WINDOW_MS > now);
+        if self.too_complex.len() >= MAX_TOO_COMPLEX {
+            return Err(ApiError::Refused(format!(
+                "{MAX_TOO_COMPLEX} searches refused as too complex within ten minutes; the client stops to protect access to the trade site"
+            )));
+        }
+        let print = fingerprint(&req.url, req.body.as_deref());
+        if req.body.is_some()
+            && self
+                .too_complex
+                .iter()
+                .any(|(t, f)| *f == print && t + TOO_COMPLEX_REMEMBER_MS > now)
+        {
+            return Err(ApiError::TooComplex {
+                message: String::new(),
+                repeat: true,
+            });
+        }
         self.check_url(&req.url)?;
         if self.ninja {
             return self.execute_ninja(policy, req);
@@ -473,12 +524,20 @@ impl<G: Gate> TradeClient<G> {
                 403 if looks_like_html(&resp) => return Err(ApiError::Blocked { url }),
                 503 if looks_like_html(&resp) => return Err(ApiError::Challenge { url }),
                 400..=499 => {
-                    self.invalid.push(now);
-                    self.persist();
                     let message = serde_json::from_str::<Value>(&resp.body)
                         .ok()
                         .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
                         .unwrap_or_else(|| format!("HTTP {}", resp.status));
+                    if message.to_lowercase().contains("too complex") {
+                        self.too_complex.push((now, print));
+                        self.persist();
+                        return Err(ApiError::TooComplex {
+                            message,
+                            repeat: false,
+                        });
+                    }
+                    self.invalid.push(now);
+                    self.persist();
                     return Err(ApiError::BadRequest {
                         status: resp.status,
                         message,
@@ -665,6 +724,21 @@ pub fn listings_from_fetch(body: &str) -> Result<Vec<Listing>, ApiError> {
             }
         })
         .collect())
+}
+
+/// QC2: a stable 64-bit FNV-1a fingerprint of a request's URL and body (stable across runs, unlike
+/// the standard hasher, so a persisted mark still matches).
+fn fingerprint(url: &str, body: Option<&str>) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in url
+        .bytes()
+        .chain(std::iter::once(0u8))
+        .chain(body.unwrap_or("").bytes())
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 #[cfg(test)]

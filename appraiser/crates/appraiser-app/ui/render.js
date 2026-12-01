@@ -54,6 +54,37 @@ function unitToggle(view) {
   );
 }
 
+/** One closed-set choice of the Search options block (LT1, RR3, PC2): label, then a select. */
+function choice(c, action, key) {
+  return el("label", "opt", [
+    el("span", "opt-label", [t(c.label)]),
+    el(
+      "select",
+      "opt-select",
+      (c.options || []).map((o) => el("option", "", [t(o.label)], { value: o.value })),
+      { value: c.value, choose: { action, key } },
+    ),
+  ]);
+}
+
+/** V1: the Search options block: every part of the request besides the modifier rows. */
+export function searchOptions(s) {
+  if (!s) return [];
+  const kids = [];
+  if (s.status) kids.push(choice(s.status, "set_status", "status"));
+  if (s.rarity) kids.push(choice(s.rarity, "set_rarity", "rarity"));
+  if (s.price_currency) kids.push(choice(s.price_currency, "set_price_currency", "currency"));
+  if (s.ilvl) {
+    const line = [el("span", "text", [t(s.ilvl.text)])];
+    if (s.ilvl.toggle) {
+      line.unshift(el("input", "check", [], { type: "checkbox", checked: !!s.ilvl.on, action: { action: "set_ilvl_filter", on: !s.ilvl.on } }));
+    }
+    kids.push(el("label", "opt", line));
+  }
+  for (const l of s.lines || []) kids.push(el("p", "opt-line", [t(l)]));
+  return [el("h2", "section", [t(s.title)]), el("div", "search-options", kids)];
+}
+
 /** The panel. */
 export function render(view) {
   const out = [];
@@ -86,20 +117,31 @@ export function render(view) {
     out.push(el("div", "buttons", [button("btn.download_zh", "refresh_data", { realm: "tw" })]));
   }
   if (view.rate) out.push(el("p", "rate", [t(view.rate)]));
+  out.push(...searchOptions(view.search));
   out.push(...list("sec.totals", (view.pseudo || []).map((p) => p.text)));
   if (view.rows.length > 0) {
     out.push(el("h2", "section", [t(S("sec.modifiers"))]));
+    // SA1: tick every modifier with a trade stat, or none; neither sends a request
+    out.push(el("div", "buttons small", [button("sa.select_all", "select_all"), button("sa.clear_all", "clear_all")]));
     out.push(el("div", "rows", view.rows.map(rowView)));
   }
   out.push(...list("sec.absorbed", view.absorbed));
   out.push(...list("sec.unmatched", view.unmatched));
   if ((view.prices || []).length > 0) out.push(unitToggle(view));
   for (const p of view.prices || []) {
-    out.push(el("div", `price ${p.kind}`, [el("h2", "section", [t(p.title)]), ...p.lines.map((l) => el("p", "", [t(l)]))]));
+    // LT3: the listing block names the listing type it was searched with
+    const head = p.kind === "listings" && view.result_status ? [el("p", "searched-as", [t(view.result_status)])] : [];
+    out.push(el("div", `price ${p.kind}`, [el("h2", "section", [t(p.title)]), ...head, ...p.lines.map((l) => el("p", "", [t(l)]))]));
+  }
+  // LT2: an empty Instant Buyout result offers one wider search, pressed by the user
+  if (view.offer_available) {
+    out.push(el("p", "hint", [t(S("lt.empty_securable"))]));
+    out.push(el("div", "buttons", [button("lt.search_available", "search_as", { status: "available" })]));
   }
   out.push(...list("sec.notes", view.notes));
   const controls = [button("btn.search", "search")];
-  if (!view.need_league) controls.push(button("btn.trade", "trade"));
+  // CL3: no league, no link: neither Trade nor Copy link
+  if (!view.need_league) controls.push(button("btn.trade", "trade"), button("cl.copy_link", "copy_link"));
   controls.push(button("btn.report", "report"), button("btn.close", "close"));
   out.push(el("div", "buttons", controls));
   return el("div", "panel", out);
@@ -209,6 +251,18 @@ export const SETTINGS_FIELDS = [
       onlineleague: "opt.status.onlineleague",
       online: "opt.status.online",
       any: "opt.status.any",
+    },
+  },
+  {
+    name: "price_currency",
+    label: "set.price_currency",
+    help: "help.price_currency",
+    options: {
+      any: "opt.price_currency.any",
+      exalted_divine: "opt.price_currency.exalted_divine",
+      exalted: "opt.price_currency.exalted",
+      divine: "opt.price_currency.divine",
+      chaos: "opt.price_currency.chaos",
     },
   },
   {

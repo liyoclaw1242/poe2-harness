@@ -3,5 +3,5 @@
     { "id": "explicit.stat_2974417149", "value": { "min": 20 } },
     { "id": "explicit.stat_1050105434", "value": { "min": 17 } }
   ] }],
-  "filters": { "type_filters": { "filters": { "category": { "option": "weapon.wand" }, "rarity": { "option": "nonunique" } } } } },
+  "filters": { "type_filters": { "filters": { "category": { "option": "weapon.wand" }, "rarity": { "option": "magic" } } } } },
   "sort": { "price": "asc" } }
