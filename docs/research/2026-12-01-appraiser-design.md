@@ -3188,3 +3188,216 @@ All `--search-only`, international realm, synthetic items, no retry:
 3. Waystone property names are a table with assumed entries marked; anything unrecognised is shown and unused.
 4. Tier lines always say the item level the tier needs.
 5. Three live requests, search only, through the built binary.
+
+## (r) Size and memory round (registered 2026-12-02, before implementation; base cf3d5b4)
+
+Owner question: how large is the exe and how much memory does it use; then "start on the improvements".
+Measured on macOS (release build, offline via `APPRAISER_NO_NETWORK=1`, 15 s idle):
+
+| | before |
+|---|---|
+| `appraiser-tray` | 15.0 MB (11.8 MB stripped) |
+| `appraiser` (CLI) | 6.1 MB |
+| tray footprint, idle / peak | 35 MB / 99 MB |
+| WebKit content processes | 4, about 13–14 MB each |
+| CLI `parse` with the whole pack loaded, peak footprint | 24 MB |
+
+Five windows (panel, paste, settings, log, menu) are built at start-up, hidden.
+
+### RS — release profile
+
+- RS1. The workspace gets a `[profile.release]` with `strip = "symbols"`, `lto = "fat"`, `codegen-units = 1`.
+  `opt-level` stays 3 and `panic` stays `unwind` (a panic inside a command keeps its current behaviour).
+- RS2. `appraiser-tray` release on macOS is at most 10 MB; the before/after sizes of both binaries are in the
+  hand-off, measured on one architecture named there. If over 10 MB, report the number; `opt-level` and
+  `panic` are not changed without the owner. No CI change (CI builds debug; the owner reads the Windows size).
+- RS3. The debug and test profiles are unchanged.
+
+### LW — windows built when needed
+
+- LW1. `winspec` marks each window eager or lazy. Eager: `panel` and `menu` (the hotkey paths, whose latency
+  is logged). Lazy: `paste`, `settings`, `log`. A unit test pins the split for both panel modes.
+- LW2. Showing a lazy window that does not exist builds it from the same `WindowDef` through the same
+  `build_window` (navigation lock, new-window deny unchanged), with its title already in the current language.
+  No window is built inside an event handler or a synchronous command: the tray-menu entries queue a
+  `WindowRequest::Show`, and the timer thread builds with no state lock held. A failed build is logged under
+  `LogCategory::Error`.
+- LW3. Closing a lazy window destroys it (its web content process ends); closing an eager window still hides
+  it. The app still lives in the tray after every window is closed (exit is prevented as before).
+- LW4. Rust-held state survives a rebuild: saved settings, localhost server running, background image, log
+  lines. Page-only state is discarded on close, and this is accepted: unsaved settings edits and hotkey
+  capture, the paste textarea, the log category and text filters, and the settings status message. A unit
+  test pins that `get_settings` reports the localhost running state, or the hand-off states that it does not.
+- LW5. On macOS the paste window is still shown at start-up (development entry point).
+- LW6. After closing the start-up paste window and waiting 30 s, the WebKit content-process count is 2. Open
+  and close settings, wait 30 s, and it is 2 again. If WebKit keeps a prewarmed process, report the observed
+  count and do not adjust the gate. Windows is not measured, since WebView2 shares processes differently.
+  Idle and peak footprints before/after are in the hand-off.
+
+### PK — data pack: no change this round
+
+- PK1. The CLI loads the whole pack at a 24 MB peak, so the 99 MB peak is not the pack. The pack's format
+  stays JSON; whether to ship it minified or compressed is decided with distribution (phase 8), where its
+  size on disk matters.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/` and this document; the Windows crate is unchanged.
+- Z2. Every path that showed a window by label now shows-or-builds (tray menu, `WindowRequest::Show`,
+  `OpenMenu`, the start-up paste window); none can silently do nothing because the window is missing.
+- Z3. The language-switch retitle loop tolerates missing windows.
+- Z4. Windows-only risk, for the owner's next report: building a window from the timer thread, and the settings page's localhost toggle after the window was destroyed and rebuilt.
+- Z5. `ui9_window_definitions` and `phase4_app.rs` still pass (one asserts `main.rs` contains `window_defs()`
+  and the five-label order).
+- Z6. A lazy window's close handler does not call `prevent_close`; an eager window's still does, including the
+  panel in window mode.
+- Z7. Showing a window during its own teardown (label still registered) either shows it or logs; a second
+  show succeeds.
+
+Fable gate review 2026-12-02: CHANGES applied (LW2 no build in handlers, LW4 rewritten, LW6, RS2, Z5–Z7).
+
+### Hand-off (round (r), measured on macOS arm64, release, offline)
+
+| | before | after |
+|---|---|---|
+| `appraiser-tray` | 15.0 MB | 9.1 MB (RS2 met) |
+| `appraiser` (CLI) | 6.1 MB | 3.8 MB |
+| tray footprint idle / peak | 35 / 99 MB | 35 / 98 MB |
+| WebKit content processes, paste open | 4 | 4 (panel, menu, paste, one more) |
+| after closing paste, 30 s | — | 3 (observed; reported per LW6, not adjusted) |
+
+- The 98 MB start-up peak is neither the pack (PK1) nor the lazy windows: it is Tauri/WebKit start-up in the main
+  process and falls back within seconds. Not pursued this round.
+- On Windows the start-up count drops from five webviews to two (paste is not shown there at start-up).
+- LW4: `get_settings` does not report whether the localhost page is running; a rebuilt settings window shows it
+  only after the next start/stop click (pre-existing; unchanged).
+- Settings open/close was not driven on macOS (tray menu only); paste open/close was.
+- Red on old: `round_r.rs` does not compile on cf3d5b4 (no `lazy`, no `window_def`, no release profile).
+
+## (s) Release round: a versioned download, update checks, product wrap-up (registered 2026-12-02, before implementation; base: round (r))
+
+Owner: "put an artifact on GitHub that others can download and run, with a version number; check the repo for
+new versions and ask the user whether to update"; "close this version out as a product, and think about later
+updates and other problems".
+
+### Defaults chosen (owner may overrule)
+
+1. A portable zip for Windows x64, no installer. Settings and cache stay in the user's AppData folder, so
+   replacing the folder keeps them.
+2. One version source: `[workspace.package] version`. The first public release is `0.1.0`, tag `appraiser-v0.1.0`
+   (the prefix keeps the harness free to tag its own releases in the same repo).
+3. The update check is on by default, can be switched off in settings, runs at start-up and then at most once
+   per 24 h, plus a tray entry "check for updates".
+4. On a newer version the app asks; "update" opens that release's page, where the user downloads the zip.
+   "Skip this version" and "later" are offered. In-place download and swap is round (t), after the owner has run
+   a released zip on Windows (Fable gate review: too much for one round while nothing has run there yet).
+5. The exe is not code-signed (cost); the README says what SmartScreen shows and how to proceed.
+
+### VR — version
+
+- VR1. Every binary reports the workspace version (`--version`, tray "version" entry, settings footer, the
+  User-Agent already does). A test pins that the tray and CLI print the same string as `Cargo.toml`.
+- VR2. The release workflow refuses a tag whose version differs from `Cargo.toml` (`appraiser-v{version}`).
+- VR3. `appraiser/CHANGELOG.md` (Traditional Chinese first, English below) with a `0.1.0` entry summarising
+  phases 1–4.3 and rounds 1–5 and (r). The release notes are that entry.
+
+### RL — release workflow (`.github/workflows/appraiser-release.yml`)
+
+- RL1. Triggered only by pushing a tag `appraiser-v*` (and `workflow_dispatch` that builds without publishing).
+  `permissions: contents: write` on the publishing job only; no third-party actions beyond the pinned
+  `actions/checkout`; `gh release create` with the built-in token. No other secrets. The publish job has
+  `if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/appraiser-v')` and fails unless the
+  tagged commit is an ancestor of `origin/main`. The release is created with `--draft`; the owner publishes by
+  hand. Checkout uses `persist-credentials: false`. A dispatch run uploads the zip only as a workflow artifact.
+- RL2. windows-latest builds `appraiser-tray.exe` and `appraiser.exe` in release, runs the same fmt/clippy/test
+  steps as CI first, and fails the release on any failure. `cargo build --release --locked`.
+- RL3. The data pack is generated in the workflow from PathOfBuilding-PoE2 at a commit pinned in the workflow
+  file (`601768bd105869618c3d6581b883e5d7aeec91b2`, the commit the local pack came from), cloned read-only. The
+  datagen tests that were skipped in CI run here against that clone. PoB is cloned to
+  `vendor/PathOfBuilding-PoE2` (the path the tests read), fetched by SHA; `git rev-parse HEAD` must equal the
+  pin. The zip's `data/meta.json` `pob_commit` equals the pin and `schema_version` equals `SCHEMA_VERSION`; both
+  are checked in the workflow.
+- RL4. The zip `appraiser-{version}-windows-x64.zip` holds: the two exes, `data/` (the pack), `README.txt`
+  (zh-TW then English: run, SmartScreen, WebView2 requirement, where settings live, how to uninstall, what the
+  app connects to), `CHANGELOG.md`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` (Path of Building's MIT notice for the
+  pack; the Rust crates' names, versions and license identifiers from `cargo metadata`, followed by the full
+  text of each distinct license, MIT and Apache-2.0 included). Nothing else: no PDB, no `.d` files. Release
+  builds remap paths (`--remap-path-prefix` for workspace and cargo home) and the checkout fallback is compiled
+  out of release builds. RL6 greps both exes and all text files for `D:\a\`, `C:\Users\`, `/Users/`,
+  `/home/` and fails on a hit.
+- RL5. `SHA256SUMS.txt` is published beside the zip; the release body is the CHANGELOG entry plus the hash.
+- RL6. A script check in the workflow lists the zip and fails on any unexpected entry.
+
+### UP — update check
+
+- UP1. One endpoint: `https://api.github.com/repos/liyoclaw1242/poe2-harness/releases?per_page=20`, GET, the
+  app's existing honest User-Agent, `Accept: application/vnd.github+json`, no token, no cookie. It goes through
+  the existing transport and its limiter, and through `APPRAISER_NO_NETWORK` like everything else. Its own
+  limiter key, response capped at 1 MB, 10 s timeout. Sends `If-None-Match` with the stored ETag; 304 means no
+  change. 403/429 is a failed check with no retry, and the next attempt is not before
+  `x-ratelimit-reset`/`retry-after`.
+- UP2. A pure function picks the newest release whose tag is `appraiser-v{semver}`, not a draft, not a
+  prerelease, greater than the running version, and that has both the zip asset for this platform and
+  `SHA256SUMS.txt`. Malformed entries are skipped, never fatal (tolerant decoding as in round 2).
+- UP3. When newer: the panel and the tray show "版本 X 可以更新" with three buttons: open the release page
+  (`…/releases/tag/appraiser-v{semver}`, URL built from the parsed version, never from the response), skip this
+  version, later. Skip is stored in settings; later hides it until the next check. Release notes (the body,
+  text only, length-capped) can be expanded. A failed check is logged and shown nowhere else.
+- UP4. Setting `update_check` (on/off) with a help line, and the tray entry "check for updates" that also
+  reports "already up to date".
+- UP5. The check runs at most once per 24 h unattended (timestamp in the cache folder); the tray entry may run
+  it at once. The timestamp is written on every attempt, success or failure. The start-up check runs off the
+  hotkey path, at least 30 s after start. The tray entry is limited to once per 60 s.
+- UP6. The opener allows exactly `/liyoclaw1242/poe2-harness/releases` and `/releases/tag/appraiser-v{semver}`
+  on github.com; a test rejects other github.com paths.
+
+### PD — product wrap-up
+
+- PD1. The settings page footer shows version, data pack date and PoB commit, and links to the release page
+  and the issue page (existing opener rules).
+- PD2. A missing WebView2 runtime is not detectable from inside the webview; README documents it with
+  Microsoft's download page name (no link to anything else).
+- PD3. A missing or mismatched data pack beside the exe shows the existing "no data pack" state with text that
+  says "re-download the zip" when running from a release folder (no `cargo` hint there). A schema mismatch
+  names both versions.
+- PD4. Privacy: README lists the four hosts the app contacts (trade sites, poe.ninja, api.github.com and the
+  GitHub download hosts) and that it never sends account data.
+- PD5. Pack and app ship together only. A game patch gets a patch release with a new PoB pin; no separate pack
+  download. Rollback: older zips stay on the releases page (README says so). Withdrawing a bad release means
+  marking it prerelease, which UP2 ignores; a test pins this.
+
+### Z — for the independent reviewer
+
+- Z1. The diff touches only `appraiser/`, `.github/workflows/appraiser-release.yml`, the existing CI workflow
+  (only if needed) and this document.
+- Z2. The release workflow cannot publish from a branch push or a pull request; `contents: write` exists in
+  one job only.
+- Z3. NET: every new request path is behind the kill switch; tests use the mock.
+- Z4. The update flow only opens a page built from the parsed version; it downloads nothing.
+- Z5. A `workflow_dispatch` dry run is green before the first tag is pushed; the zip from that run is listed in
+  the hand-off. The owner runs the dry-run zip on Windows from a fresh folder before the first tag.
+
+Fable gate review 2026-12-02: CHANGES applied (split: UD moves to (t); RL1–RL4, UP1, UP3, UP5, UP6, PD3, PD5, Z5).
+
+## (t) In-place update (registered 2026-12-02; starts only after the owner has run a released zip on Windows)
+
+- UD1. Download only from the asset's `browser_download_url`, host `github.com`, through a separate
+  byte-streaming download path with manual redirects (at most 3 hops, each checked against `github.com`,
+  `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, https only, before it is followed),
+  its own timeout (connect 10 s, total 5 min), and a 50 MB cap enforced while streaming. `SHA256SUMS.txt`
+  follows the same rules. Saved under the cache folder.
+- UD2. The SHA-256 must equal the zip's line in that release's `SHA256SUMS.txt`; otherwise the file is deleted
+  and the user is told. (This protects against a broken download, not a compromised repository; README says so.)
+- UD3. Extract to a staging folder beside the exe; entry names checked (no absolute paths, no `..`, only the
+  RL4 set). No helper exe and no script (.bat or PowerShell). The running tray renames its own files to `*.old`
+  (allowed on Windows; deleting is not), moves the new ones in, replaces `data/`, starts the new exe with
+  `--after-update`, releases `tray.lock` and exits. With that flag the new instance waits up to 10 s for the lock
+  instead of exiting as already running. `*.old` deletion is retried and tolerant. Any failure restores the old
+  files and logs.
+- UD5. Tests offline with the mock: host allow-list including redirects, hash mismatch, hostile zip entries, the
+  swap plan as data (renames and moves in order, and the rollback).
+- UD6. Before offering in-place update, a write probe in the exe folder; on failure (Program Files, read-only,
+  a running `appraiser.exe`) the release page is opened instead.
+- UD7. ZIP crate: `zip` with default features off and `deflate` only, passing `deny.toml`; uncompressed total
+  capped at 100 MB.
+- Z. Plan-as-data tests plus an owner Windows checklist: kill mid-swap, read-only folder, Defender on.

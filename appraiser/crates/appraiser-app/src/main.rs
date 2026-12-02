@@ -10,7 +10,7 @@
 mod layout_check;
 
 use appraiser_app::nav::navigation_allowed;
-use appraiser_app::winspec::{window_defs, window_defs_for, WindowDef};
+use appraiser_app::winspec::{window_def, window_defs, window_defs_for, WindowDef};
 use appraiser_app::{bridge, AppConfig, AppState, Startup, TransportFactory, WindowRequest};
 use appraiser_net::{ReqwestTransport, SystemClock, Transport};
 use appraiser_shell::hotkeys::HotkeySlot;
@@ -32,6 +32,12 @@ use tauri::{
 };
 
 const TICK_MS: u64 = 50;
+
+/// A show that did not take is queued again at most this many times in a row (one second of
+/// ticks), then given up with a log line (Z7).
+const MAX_SHOW_RETRIES: u32 = 20;
+static SHOW_RETRIES: Mutex<std::collections::BTreeMap<String, u32>> =
+    Mutex::new(std::collections::BTreeMap::new());
 
 /// The application state shared by the commands and the timer thread.
 struct Shared(Arc<Mutex<AppState>>);
@@ -97,9 +103,9 @@ fn localhost(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, St
     bridge::localhost(&mut state.lock(), action)
 }
 
-fn build_window(app: &AppHandle, d: &WindowDef) -> tauri::Result<WebviewWindow> {
+fn build_window(app: &AppHandle, d: &WindowDef, title: &str) -> tauri::Result<WebviewWindow> {
     let w = WebviewWindowBuilder::new(app, d.label, WebviewUrl::App(d.url.into()))
-        .title(d.title)
+        .title(title)
         .inner_size(d.width, d.height)
         .decorations(d.decorations)
         .always_on_top(d.always_on_top)
@@ -110,14 +116,17 @@ fn build_window(app: &AppHandle, d: &WindowDef) -> tauri::Result<WebviewWindow> 
         .on_navigation(|url| navigation_allowed(url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
-    // closing a window hides it; the app lives in the tray
-    let w2 = w.clone();
-    w.on_window_event(move |e| {
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = w2.hide();
-        }
-    });
+    // closing an eager window hides it; closing a lazy one destroys it and its web content
+    // process (round (r) LW3); the app lives in the tray either way
+    if !d.lazy {
+        let w2 = w.clone();
+        w.on_window_event(move |e| {
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                let _ = w2.hide();
+            }
+        });
+    }
     Ok(w)
 }
 
@@ -149,15 +158,86 @@ fn make_platform() -> (Box<dyn Platform>, Option<Receiver<HotkeySlot>>) {
     (Box::new(appraiser_app::dev::DevPlatform), None)
 }
 
-fn show_window(app: &AppHandle, label: &str) {
-    if let Some(w) = app.get_webview_window(label) {
-        let _ = w.show();
+/// The window key whose text is a window's title in the current language.
+fn title_key(label: &str) -> String {
+    format!("window.{label}")
+}
+
+/// Shows and focuses a window, building it first when it is a lazy window that does not exist
+/// (round (r) LW2). Called from the timer thread only, with no state lock held; a failure is
+/// logged.
+fn show_window(
+    app: &AppHandle,
+    state: &Arc<Mutex<AppState>>,
+    mode: PanelMode,
+    label: &'static str,
+) {
+    let log = |text: String| {
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .log_event(LogCategory::Error, &text)
+    };
+    let w = match app.get_webview_window(label) {
+        Some(w) => w,
+        None => {
+            let Some(d) = window_def(mode, label) else {
+                log(format!("no window named {label}"));
+                return;
+            };
+            // eager windows carry handlers attached in setup; they are never rebuilt here
+            if !d.lazy {
+                log(format!("window {label} is missing"));
+                return;
+            }
+            let lang = state.lock().unwrap_or_else(|e| e.into_inner()).language();
+            match build_window(app, &d, &appraiser_app::i18n::key(lang, &title_key(label))) {
+                Ok(w) => w,
+                Err(e) => {
+                    log(format!("window {label} not built: {e}"));
+                    return;
+                }
+            }
+        }
+    };
+    // show() off the main thread only posts a message, which a window in its own teardown drops
+    // silently; the visibility getter answers after the show was handled, and errs for a dead
+    // window. Either failure is logged and the request queued again, so the next tick builds the
+    // window once its label is gone (Z7).
+    let shown = w.show().is_ok() && w.is_visible().unwrap_or(false);
+    let mut retries = SHOW_RETRIES.lock().unwrap_or_else(|e| e.into_inner());
+    if shown {
+        retries.remove(label);
+        drop(retries);
         let _ = w.set_focus();
+        return;
+    }
+    let n = retries.entry(label.to_string()).or_insert(0);
+    *n += 1;
+    let again = *n <= MAX_SHOW_RETRIES;
+    if !again {
+        retries.remove(label);
+    }
+    drop(retries);
+    log(format!(
+        "window {label} not shown{}",
+        if again { "; trying again" } else { "" }
+    ));
+    if again {
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .request_window(WindowRequest::Show(label));
     }
 }
 
 /// Carries out the state's window requests (FT2, FM1, menu entries).
-fn do_window_requests(app: &AppHandle, reqs: Vec<WindowRequest>, mode: PanelMode) {
+fn do_window_requests(
+    app: &AppHandle,
+    state: &Arc<Mutex<AppState>>,
+    reqs: Vec<WindowRequest>,
+    mode: PanelMode,
+) {
     for r in reqs {
         match r {
             WindowRequest::FocusPanel => {
@@ -177,13 +257,13 @@ fn do_window_requests(app: &AppHandle, reqs: Vec<WindowRequest>, mode: PanelMode
                     }
                 }
             }
-            WindowRequest::OpenMenu => show_window(app, "menu"),
+            WindowRequest::OpenMenu => show_window(app, state, mode, "menu"),
             WindowRequest::CloseMenu => {
                 if let Some(m) = app.get_webview_window("menu") {
                     let _ = m.hide();
                 }
             }
-            WindowRequest::Show(label) => show_window(app, label),
+            WindowRequest::Show(label) => show_window(app, state, mode, label),
         }
     }
 }
@@ -225,7 +305,7 @@ fn run_timer(
                 s.take_window_requests(),
             )
         };
-        do_window_requests(&app, reqs, mode);
+        do_window_requests(&app, &state, reqs, mode);
         // F1-2: a language switch relabels the tray menu at once
         let lang = view["language"].as_str().unwrap_or("en").to_string();
         if lang != last_lang {
@@ -421,8 +501,9 @@ fn main() {
                 PanelMode::Overlay => window_defs(),
                 PanelMode::Window => window_defs_for(mode),
             };
-            for d in defs {
-                let w = build_window(&handle, &d)?;
+            // round (r) LW1: only the eager windows (panel, menu) exist from the start
+            for d in defs.into_iter().filter(|d| !d.lazy) {
+                let w = build_window(&handle, &d, d.title)?;
                 if d.label == "panel" && mode == PanelMode::Overlay {
                     if let Err(e) = panel_no_activate(&w, true) {
                         timer_state
@@ -492,9 +573,18 @@ fn main() {
                 .tooltip("appraiser")
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "paste" => show_window(app, "paste"),
-                    "settings" => show_window(app, "settings"),
-                    "log" => show_window(app, "log"),
+                    // queued for the timer thread: no window is built in an event handler (LW2)
+                    "paste" | "settings" | "log" => {
+                        let label = match event.id().as_ref() {
+                            "paste" => "paste",
+                            "settings" => "settings",
+                            _ => "log",
+                        };
+                        tray_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .request_window(WindowRequest::Show(label));
+                    }
                     "folder" => {
                         tray_state
                             .lock()
@@ -512,7 +602,10 @@ fn main() {
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .refresh_leagues();
-                        show_window(app, "settings");
+                        tray_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .request_window(WindowRequest::Show("settings"));
                     }
                     "quit" => {
                         tray_state
@@ -525,7 +618,10 @@ fn main() {
                 })
                 .build(app)?;
             #[cfg(not(windows))]
-            show_window(&handle, "paste");
+            timer_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .request_window(WindowRequest::Show("paste"));
             let st = timer_state.clone();
             std::thread::spawn(move || run_timer(handle, st, hotkeys, mode, tray_items));
             Ok(())

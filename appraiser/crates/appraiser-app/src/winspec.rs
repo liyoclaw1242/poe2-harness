@@ -16,6 +16,9 @@ pub struct WindowDef {
     pub visible: bool,
     pub focused: bool,
     pub focusable: bool,
+    /// Built when first shown and destroyed when closed (round (r) LW1); eager windows are built at
+    /// start-up and hidden when closed.
+    pub lazy: bool,
 }
 
 /// The windows in overlay mode (the default).
@@ -39,6 +42,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
         visible: false,
         focused: true,
         focusable: true,
+        lazy: true,
     };
     let panel = match mode {
         PanelMode::Overlay => WindowDef {
@@ -53,8 +57,12 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             visible: false,
             focused: false,
             focusable: false,
+            lazy: false,
         },
-        PanelMode::Window => ordinary("panel", "panel.html", "appraiser", 440.0, 600.0),
+        PanelMode::Window => WindowDef {
+            lazy: false,
+            ..ordinary("panel", "panel.html", "appraiser", 440.0, 600.0)
+        },
     };
     vec![
         panel,
@@ -85,6 +93,12 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             visible: false,
             focused: true,
             focusable: true,
+            lazy: false,
         },
     ]
+}
+
+/// The definition of one window by label, for building a lazy window when it is first shown.
+pub fn window_def(mode: PanelMode, label: &str) -> Option<WindowDef> {
+    window_defs_for(mode).into_iter().find(|d| d.label == label)
 }
