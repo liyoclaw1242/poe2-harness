@@ -10,7 +10,10 @@ fn ws() -> PathBuf {
 
 fn read(rel: &str) -> String {
     let p = ws().join(rel);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    // a Windows checkout may turn line ends into CRLF
+    std::fs::read_to_string(&p)
+        .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+        .replace("\r\n", "\n")
 }
 
 fn workspace_version() -> String {
