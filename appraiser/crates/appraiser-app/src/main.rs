@@ -279,6 +279,7 @@ fn run_timer(
 ) {
     let mut last_view = Value::Null;
     let mut last_lang = String::new();
+    let mut last_labels: Vec<(String, String)> = Vec::new();
     let mut shown = false;
     let mut placed: Option<appraiser_shell::platform::Rect> = None;
     let mut hotkey_at: Option<Instant> = None;
@@ -307,17 +308,21 @@ fn run_timer(
         };
         do_window_requests(&app, &state, reqs, mode);
         // F1-2: a language switch relabels the tray menu at once
+        // round (s) UP3: also when the update entry's label changes
         let lang = view["language"].as_str().unwrap_or("en").to_string();
-        if lang != last_lang {
-            let labels = state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .tray_labels();
+        let labels = state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tray_labels();
+        if labels != last_labels {
             for item in &tray_items {
                 if let Some((_, l)) = labels.iter().find(|(id, _)| id == item.id().as_ref()) {
                     let _ = item.set_text(l);
                 }
             }
+            last_labels = labels;
+        }
+        if lang != last_lang {
             // the windows' own titles follow too
             for (label, key) in [
                 ("panel", "window.panel"),
@@ -380,8 +385,29 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
         .cloned()
 }
 
+/// Round (s) VR1: `--version` prints the workspace version, as the command line does.
+fn version_line() -> String {
+    format!("appraiser-tray {}", appraiser_core::version::CURRENT)
+}
+
+/// RL4: the checkout's pack as the last fallback, in debug builds only; a release build does
+/// not carry the build machine's path.
+#[cfg(debug_assertions)]
+fn checkout_pack() -> Option<PathBuf> {
+    Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"))
+}
+
+#[cfg(not(debug_assertions))]
+fn checkout_pack() -> Option<PathBuf> {
+    None
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("{}", version_line());
+        return;
+    }
     // one context per binary: tauri embeds it once
     let context = tauri::generate_context!();
     #[cfg(feature = "layout-check")]
@@ -432,13 +458,13 @@ fn main() {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf));
-    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/generated");
+    let checkout = checkout_pack();
     let cli_dir = arg_value(&args, "--data-dir").map(PathBuf::from);
     let data_dir = appraiser_shell::datadir::resolve(
         cli_dir.as_deref(),
         exe_dir.as_deref(),
         std::env::var_os("APPRAISER_DATA_DIR").as_deref(),
-        Some(&checkout),
+        checkout.as_deref(),
         &|p: &Path| p.is_dir(),
     );
     let transport: TransportFactory = Arc::new(|| {
@@ -457,6 +483,12 @@ fn main() {
             clock: Arc::new(SystemClock),
             trade_base: None,
             ninja_base: None,
+            release: appraiser_app::update::ReleaseConfig {
+                github_base: None,
+                platform: appraiser_core::version::release_platform().map(str::to_string),
+                unattended: true,
+                release_folder: appraiser_data::release_folder(exe_dir.as_deref()),
+            },
         },
         || {
             let (p, h) = make_platform();
@@ -546,6 +578,8 @@ fn main() {
             let folder = item("folder", true)?;
             let refresh = item("refresh", true)?;
             let reload = item("reload", true)?;
+            // round (s) UP4: check for updates; says "version X can be updated" when offered
+            let update = item("update", true)?;
             let version = item("version", false)?;
             let quit = item("quit", true)?;
             let tray_items: Vec<MenuItem<tauri::Wry>> = vec![
@@ -555,6 +589,7 @@ fn main() {
                 folder.clone(),
                 refresh.clone(),
                 reload.clone(),
+                update.clone(),
                 version.clone(),
                 quit.clone(),
             ];
@@ -562,7 +597,8 @@ fn main() {
             let menu = Menu::with_items(
                 app,
                 &[
-                    &paste, &settings, &log, &folder, &refresh, &reload, &sep, &version, &quit,
+                    &paste, &settings, &log, &folder, &refresh, &reload, &sep, &update, &version,
+                    &quit,
                 ],
             )?;
             let n = 32;
@@ -590,6 +626,12 @@ fn main() {
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .open_settings_folder();
+                    }
+                    "update" => {
+                        tray_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .check_updates_now();
                     }
                     "reload" => {
                         tray_state

@@ -8,6 +8,7 @@ pub mod hub;
 pub mod i18n;
 pub mod icon;
 pub mod nav;
+pub mod update;
 pub mod winspec;
 pub mod worker;
 
@@ -51,6 +52,9 @@ pub struct AppConfig {
     /// Loopback overrides for tests.
     pub trade_base: Option<String>,
     pub ninja_base: Option<String>,
+    /// Round (s): the update check and the release folder (tests keep the default: no
+    /// unattended check).
+    pub release: update::ReleaseConfig,
 }
 
 /// The shell's clock over the network crate's clock.
@@ -250,6 +254,8 @@ pub struct AppState {
     /// UL3: the Data line's facts (pack date, PoB commit, per-realm stat fetch time), read once
     /// and again after a refresh, not on every view build.
     data_info: std::cell::RefCell<Option<DataInfo>>,
+    /// Round (s) UP3–UP5.
+    update: update::Tracker,
 }
 
 impl AppState {
@@ -323,6 +329,10 @@ impl AppState {
             site_changed_run: HashMap::new(),
             zh_stack: None,
             data_info: std::cell::RefCell::new(None),
+            update: update::Tracker {
+                started_ms: now,
+                ..update::Tracker::default()
+            },
         };
         app.leagues = app
             .hub
@@ -453,22 +463,17 @@ impl AppState {
         let mut v = self.hub.view(&self.notes);
         v["first_launch"] = serde_json::json!(self.first_launch);
         v["data_line"] = serde_json::json!(self.data_line());
+        // round (s) UP3, UP4, PD1: the offer, the check's state and the footer
+        v["update"] = self.update_view();
+        v["update_status"] = serde_json::json!(self.update_status());
+        v["about"] = serde_json::json!(self.about_line());
         v
     }
 
     /// UL3: the pack's date and PoB commit, and per realm the fetch date of the refreshed
     /// lists or "not refreshed". Reads files only; no request.
     pub fn data_line(&self) -> String {
-        let cached = self.data_info.borrow().clone();
-        let info = match cached {
-            Some(i) => i,
-            None => {
-                let i = self.read_data_info();
-                *self.data_info.borrow_mut() = Some(i.clone());
-                i
-            }
-        };
-        let (date, commit, intl, tw) = info;
+        let (date, commit, intl, tw) = self.data_info_cached();
         let mut m = Msg::new("data.line")
             .p("pack_date", date)
             .p("commit", commit);
@@ -479,6 +484,18 @@ impl AppState {
             };
         }
         i18n::text(self.language(), &m).0
+    }
+
+    fn data_info_cached(&self) -> DataInfo {
+        let cached = self.data_info.borrow().clone();
+        match cached {
+            Some(i) => i,
+            None => {
+                let i = self.read_data_info();
+                *self.data_info.borrow_mut() = Some(i.clone());
+                i
+            }
+        }
     }
 
     fn read_data_info(&self) -> DataInfo {
@@ -624,6 +641,13 @@ impl AppState {
         .iter()
         .map(|(id, k)| (id.to_string(), i18n::key(lang, k)))
         .collect();
+        // UP3/UP4: the update entry says what it would do
+        let key = self.update.tray_key();
+        let mut m = Msg::new(key);
+        if let Some(o) = self.update.visible() {
+            m = m.p("version", o.version.to_string());
+        }
+        v.push(("update".into(), i18n::text(lang, &m).0));
         v.push((
             "version".into(),
             i18n::text(
@@ -930,6 +954,221 @@ impl AppState {
         }
     }
 
+    /// UP1, UP5: submits one update check; the stamp is written on every attempt.
+    fn start_update_check(&mut self, manual: bool) {
+        let now = self.now();
+        let mut stamp = self
+            .cfg
+            .cache_dir
+            .as_deref()
+            .map(update::read_stamp)
+            .unwrap_or_default();
+        stamp.last_attempt_ms = now;
+        if let Some(c) = self.cfg.cache_dir.as_deref() {
+            if let Err(e) = update::write_stamp(c, &stamp) {
+                self.log(
+                    LogCategory::Error,
+                    &format!("update check stamp not written: {e}"),
+                );
+            }
+        }
+        // without a stamp file there is no copy to compare, so no ETag either
+        let etag = stamp.etag.filter(|_| stamp.body.is_some());
+        let base = self
+            .cfg
+            .release
+            .github_base
+            .clone()
+            .unwrap_or_else(|| appraiser_net::update::API_BASE.to_string());
+        self.update.checking = true;
+        self.update.up_to_date = false;
+        self.log(
+            LogCategory::Net,
+            if manual {
+                "update check (asked for)"
+            } else {
+                "update check"
+            },
+        );
+        self.submit(Job::Releases { base, etag, manual });
+    }
+
+    /// UP4: the tray entry (and the settings button): a check now, at most once a minute; while
+    /// an update is offered it opens the settings window, where the choice is.
+    pub fn check_updates_now(&mut self) -> bool {
+        if self.update.visible().is_some() {
+            self.requests.push(WindowRequest::Show("settings"));
+            return false;
+        }
+        let now = self.now();
+        if self.update.checking || !update::manual_allowed(now, self.update.last_manual_ms) {
+            self.log(
+                LogCategory::Net,
+                "update check not sent: at most one a minute",
+            );
+            return false;
+        }
+        self.update.last_manual_ms = Some(now);
+        self.start_update_check(true);
+        true
+    }
+
+    /// UP2, UP3: an update check's answer. A failed check is logged and shown nowhere else.
+    fn on_releases(
+        &mut self,
+        manual: bool,
+        result: Result<appraiser_net::update::Fetched, appraiser_net::ApiError>,
+    ) {
+        use appraiser_net::update::{pick_update, Fetched};
+        self.update.checking = false;
+        let cache = self.cfg.cache_dir.clone();
+        let mut stamp = cache.as_deref().map(update::read_stamp).unwrap_or_default();
+        let body = match result {
+            Err(e) => {
+                self.log(LogCategory::Error, &format!("update check failed: {e}"));
+                return;
+            }
+            Ok(Fetched::Body { body, etag }) => {
+                stamp.etag = etag;
+                stamp.body = Some(body.clone());
+                if let Some(c) = cache.as_deref() {
+                    let _ = update::write_stamp(c, &stamp);
+                }
+                body
+            }
+            Ok(Fetched::NotModified) => match stamp.body.clone() {
+                Some(b) => b,
+                None => {
+                    // a 304 with no copy kept: the next check asks for the whole list
+                    stamp.etag = None;
+                    if let Some(c) = cache.as_deref() {
+                        let _ = update::write_stamp(c, &stamp);
+                    }
+                    String::from("[]")
+                }
+            },
+        };
+        let Some(platform) = self.cfg.release.platform.clone() else {
+            self.log(
+                LogCategory::Net,
+                "update check: no release is made for this platform",
+            );
+            self.update.offer = None;
+            self.update.up_to_date = manual;
+            return;
+        };
+        let current = appraiser_core::version::Version::current();
+        match pick_update(&body, current, &platform) {
+            Err(e) => self.log(LogCategory::Error, &format!("update check failed: {e}")),
+            Ok(o) => match update::offered(o, &self.settings.update_skip, manual) {
+                Some(o) => {
+                    self.log(
+                        LogCategory::Net,
+                        &format!("update check: version {} is available", o.version),
+                    );
+                    self.update.offer = Some(o);
+                    self.update.hidden = false;
+                    if manual {
+                        self.requests.push(WindowRequest::Show("settings"));
+                    }
+                }
+                None => {
+                    self.log(LogCategory::Net, "update check: up to date");
+                    self.update.offer = None;
+                    self.update.up_to_date = manual;
+                }
+            },
+        }
+    }
+
+    /// UP3: open the offered release's page (built from the parsed version), skip it, or hide
+    /// it until the next check. Downloads nothing (Z4).
+    pub fn update_choice(&mut self, choice: &str) -> Result<(), String> {
+        let Some(o) = self.update.visible().cloned() else {
+            return Err("no update is offered".into());
+        };
+        match choice {
+            "open" => self.open_github(&appraiser_net::update::release_page(o.version)),
+            "skip" => {
+                self.set_settings(&serde_json::json!({"update_skip": o.version.to_string()}))
+                    .map_err(|e| {
+                        e.iter()
+                            .map(|f| f.message.clone())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })?;
+                self.update.offer = None;
+                self.log(
+                    LogCategory::Settings,
+                    &format!("update {} skipped", o.version),
+                );
+            }
+            "later" => self.update.hidden = true,
+            _ => return Err(format!("unknown choice {choice}")),
+        }
+        Ok(())
+    }
+
+    /// PD1: the releases page or the new-issue page (the opener's rules apply).
+    pub fn open_project_page(&mut self, page: &str) -> Result<(), String> {
+        let url = match page {
+            "releases" => appraiser_net::update::releases_page(),
+            "issues" => format!(
+                "https://{}{}",
+                appraiser_shell::opener::GITHUB_HOST,
+                appraiser_shell::opener::GITHUB_ISSUE_PATH
+            ),
+            _ => return Err(format!("unknown page {page}")),
+        };
+        self.open_github(&url);
+        Ok(())
+    }
+
+    fn open_github(&mut self, url: &str) {
+        if !appraiser_shell::opener::url_openable(url) {
+            self.log(LogCategory::Error, &format!("not opened: {url}"));
+            return;
+        }
+        match self.platform.open_url(url) {
+            Ok(()) => self.opened.push(url.to_string()),
+            Err(e) => self.log(LogCategory::Error, &format!("page not opened: {e}")),
+        }
+    }
+
+    /// UP3: the offer on show, for the panel and the settings window, in a language.
+    pub fn update_view(&self) -> serde_json::Value {
+        let lang = self.language();
+        match self.update.visible() {
+            Some(o) => serde_json::json!({
+                "text": i18n::text(lang, &Msg::new("update.available").p("version", o.version.to_string())).0,
+                "notes": o.notes,
+            }),
+            None => serde_json::Value::Null,
+        }
+    }
+
+    /// UP4: the state of the update check, for the settings window.
+    pub fn update_status(&self) -> Option<String> {
+        let lang = self.language();
+        if self.update.checking {
+            Some(i18n::key(lang, "update.checking"))
+        } else if self.update.up_to_date {
+            Some(i18n::key(lang, "update.up_to_date"))
+        } else {
+            None
+        }
+    }
+
+    /// PD1: the settings footer: version, data pack date and PoB commit.
+    pub fn about_line(&self) -> String {
+        let (date, commit, _, _) = self.data_info_cached();
+        let m = Msg::new("about.line")
+            .p("version", appraiser_core::version::CURRENT)
+            .p("pack_date", date)
+            .p("commit", commit);
+        i18n::text(self.language(), &m).0
+    }
+
     fn log_rate(&mut self, r: RateState) {
         let sent = self.requests_sent();
         if let Some(s) = self.session.as_mut() {
@@ -957,6 +1196,23 @@ impl AppState {
             }
         }
         self.sync_settings();
+        // UP5: the unattended check, from the timer only, never on the hotkey path
+        if self.cfg.release.unattended && !self.update.checking {
+            let last = self
+                .cfg
+                .cache_dir
+                .as_deref()
+                .map(|c| update::read_stamp(c).last_attempt_ms)
+                .unwrap_or(0);
+            if update::unattended_due(
+                self.settings.update_check,
+                now,
+                self.update.started_ms,
+                last,
+            ) {
+                self.start_update_check(false);
+            }
+        }
         if self.server.as_ref().is_some_and(|s| !s.is_running()) {
             self.server = None;
             appraiser_shell::opener::set_local_page(None);
@@ -1031,6 +1287,7 @@ impl AppState {
                 );
                 self.hub.set_leagues_error(Some(reason));
             }
+            Event::Releases { manual, result } => self.on_releases(manual, result),
             Event::Request { line, headers } => {
                 self.log(LogCategory::Net, &line);
                 let now = self.cfg.clock.now_ms();
@@ -1593,11 +1850,12 @@ impl AppState {
     fn catalog(&mut self, realm: Realm) -> Result<&Catalog, ErrorState> {
         let key = realm.name();
         if !self.catalogs.contains_key(key) {
-            let c = catalog::load(
+            let c = catalog::load_in(
                 self.cfg.data_dir.as_deref(),
                 self.cfg.cache_dir.as_deref(),
                 realm,
                 self.now(),
+                self.cfg.release.release_folder,
             )?;
             for n in &c.notes {
                 if !self.notes.contains(n) {
@@ -2424,6 +2682,7 @@ pub fn self_test() -> Result<String, String> {
             clock: Arc::new(appraiser_net::SystemClock),
             trade_base: None,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(dev::DevPlatform),
     );
@@ -2504,6 +2763,7 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
             clock: Arc::new(appraiser_net::SystemClock),
             trade_base: None,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(dev::DevPlatform),
     );

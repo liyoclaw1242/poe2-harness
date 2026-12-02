@@ -137,6 +137,7 @@ fn app_logged(
             clock: Arc::new(SystemClock),
             trade_base: trade,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(p),
     );
@@ -153,6 +154,7 @@ fn app(s: &Setup, transport: TransportFactory, trade: Option<String>) -> AppStat
             clock: Arc::new(SystemClock),
             trade_base: trade,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(FakePlatform::default()),
     )
@@ -216,6 +218,8 @@ fn c4_3_each_window_has_exactly_its_commands() {
                 "localhost",
                 "get_strings",
                 "set_background",
+                // round (s) (deliberate update): the update and project-page buttons
+                "menu_action",
             ],
         ),
         ("log", &["get_log", "get_strings"]),

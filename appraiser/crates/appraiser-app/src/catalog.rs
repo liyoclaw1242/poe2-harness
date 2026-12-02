@@ -4,7 +4,7 @@ use appraiser_core::exchange::StaticEntry;
 use appraiser_core::msg::Msg;
 use appraiser_core::pack::Pack;
 use appraiser_core::query::Realm;
-use appraiser_data::{load_pack, refresh, DATAGEN_COMMAND};
+use appraiser_data::{load_pack, refresh, LoadError, DATAGEN_COMMAND};
 use appraiser_shell::model::ErrorState;
 use std::collections::HashSet;
 use std::path::Path;
@@ -55,9 +55,33 @@ pub fn load(
     realm: Realm,
     now_ms: u64,
 ) -> Result<Catalog, ErrorState> {
-    let dir = data_dir.ok_or_else(|| ErrorState::NoDataPack(DATAGEN_COMMAND.to_string()))?;
-    let (pob, meta) =
-        load_pack(dir).map_err(|_| ErrorState::NoDataPack(DATAGEN_COMMAND.to_string()))?;
+    load_in(data_dir, cache, realm, now_ms, false)
+}
+
+/// Round (s) PD3: the error state of a pack that cannot be used; in a release folder it says to
+/// download the zip again (no `cargo` command), and a schema mismatch names both versions.
+pub fn pack_error(e: Option<&LoadError>, release: bool) -> ErrorState {
+    match e {
+        Some(LoadError::SchemaMismatch { found, expected }) => ErrorState::PackSchema {
+            found: *found,
+            expected: *expected,
+            release,
+        },
+        _ if release => ErrorState::NoDataPackRelease,
+        _ => ErrorState::NoDataPack(DATAGEN_COMMAND.to_string()),
+    }
+}
+
+/// [`load`], knowing whether the program runs from a release folder.
+pub fn load_in(
+    data_dir: Option<&Path>,
+    cache: Option<&Path>,
+    realm: Realm,
+    now_ms: u64,
+    release: bool,
+) -> Result<Catalog, ErrorState> {
+    let dir = data_dir.ok_or_else(|| pack_error(None, release))?;
+    let (pob, meta) = load_pack(dir).map_err(|e| pack_error(Some(&e), release))?;
     let pack_stats = pob.stats().len();
     let mut notes = Vec::new();
     let mut stats = |r: &str| -> Option<Vec<appraiser_core::pack::StatEntry>> {

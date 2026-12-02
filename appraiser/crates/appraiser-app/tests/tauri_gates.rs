@@ -101,6 +101,7 @@ fn app_in(name: &str, cache: &Path, trade: Option<String>, platform: FakePlatfor
             clock: Arc::new(SystemClock),
             trade_base: trade,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(platform),
     )

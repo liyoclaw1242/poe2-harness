@@ -1,0 +1,193 @@
+# appraiser release (design doc section (s), RL1–RL6).
+#
+# - A pushed tag `appraiser-v*` runs `publish`: it builds the Windows zip and opens a DRAFT
+#   release; the owner publishes it by hand.
+# - A manual run (workflow_dispatch) runs `build`: the same steps, no write permission, nothing
+#   published; the zip's listing and checksum are in the log.
+#
+# No action besides the pinned actions/checkout, no secret besides the built-in token, and
+# `contents: write` in the publish job only. The two jobs share their steps through YAML anchors,
+# so a dry run builds exactly what a tag would.
+#
+# Not here (reported in the design doc's hand-off): keeping a dispatch run's zip as a workflow
+# artifact needs GitHub's actions/upload-artifact, which this repository's rule (only the pinned
+# actions/checkout) leaves out until the owner decides.
+name: appraiser-release
+
+on:
+  push:
+    tags:
+      - "appraiser-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # RL3: the Path of Building commit the data pack is generated from (the local pack's commit)
+  POB_COMMIT: 601768bd105869618c3d6581b883e5d7aeec91b2
+  POB_REPO: https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git
+  PLATFORM: windows-x64
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  build:
+    # the dry run (Z5): never publishes
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: appraiser
+        shell: bash
+    steps:
+      # actions/checkout v4.2.2
+      - &checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - &toolchain
+        name: Toolchain 1.95.0
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.95.0
+      # RL4: no build-machine path in a binary: the workspace and cargo home are remapped, for
+      # the whole job, so the test and release builds share one configuration
+      - &remap
+        name: Path remapping
+        run: |
+          ws="$(cygpath -w "$(cd .. && pwd)")"
+          home="$(cygpath -w "${CARGO_HOME:-$USERPROFILE/.cargo}")"
+          echo "RUSTFLAGS=--remap-path-prefix=${ws}=/build --remap-path-prefix=${home}=/cargo" >> "$GITHUB_ENV"
+          echo "workspace ${ws}; cargo home ${home}"
+      # RL3: PoB at the pinned commit, fetched by SHA, read-only, where the datagen tests read it
+      - &pob
+        name: Path of Building at the pin
+        working-directory: .
+        run: |
+          git init -q vendor/PathOfBuilding-PoE2
+          git -C vendor/PathOfBuilding-PoE2 remote add origin "$POB_REPO"
+          git -C vendor/PathOfBuilding-PoE2 fetch -q --depth 1 origin "$POB_COMMIT"
+          git -C vendor/PathOfBuilding-PoE2 checkout -q --detach FETCH_HEAD
+          head="$(git -C vendor/PathOfBuilding-PoE2 rev-parse HEAD)"
+          test "$head" = "$POB_COMMIT" || { echo "PoB is at $head, not $POB_COMMIT"; exit 1; }
+          chmod -R a-w vendor/PathOfBuilding-PoE2
+      - &fetch
+        name: Fetch
+        run: cargo fetch --locked
+      # RL2: the CI steps first; any failure fails the release
+      - &fmt
+        name: Format
+        run: cargo fmt --check
+      - &clippy
+        name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - &pack
+        name: Generate the data pack
+        run: cargo run --locked -p appraiser-datagen -- --pob ../vendor/PathOfBuilding-PoE2 --out data/generated
+      # RL3: here the datagen tests run too (PoB is present), nothing is skipped
+      - &test
+        name: Test
+        run: cargo test --workspace --locked
+      - &selftest
+        name: Self-test
+        run: cargo run --locked -p appraiser-app --bin appraiser-tray -- --self-test
+      - &release
+        name: Build release
+        run: |
+          # the tray with tauri's production context (custom-protocol: without it tauri embeds
+          # its config folder's path); built on its own so the feature is applied
+          cargo build --release --locked -p appraiser-app --features custom-protocol
+          cargo build --release --locked -p appraiser-cli
+          ./target/release/appraiser.exe --version
+          ./target/release/appraiser-tray.exe --version
+      # RL4: the crates' licences from cargo metadata, and Path of Building's MIT notice
+      - &notices
+        name: Third-party notices
+        run: python release/release.py notices --target "$TARGET" --pob ../vendor/PathOfBuilding-PoE2 --out target/THIRD-PARTY-NOTICES.txt
+      # Code signing. Owner decision: unsigned for now. The step runs only when the repository
+      # variable SIGNING_ENABLED is 'true'. PLACEHOLDER for SignPath: the future step submits the
+      # unsigned exes through SignPath's GitHub action and puts the signed ones back before the
+      # zip is assembled. Nothing is wired yet, so a set variable fails the run on purpose.
+      - &sign
+        name: Code signing (placeholder)
+        if: vars.SIGNING_ENABLED == 'true'
+        run: |
+          echo "signing not configured"
+          exit 1
+      - &unsigned
+        name: Unsigned build
+        if: vars.SIGNING_ENABLED != 'true'
+        run: echo "unsigned build"
+      - &assemble
+        name: Assemble the zip
+        run: >
+          python release/release.py assemble --bin-dir target/release --exe-suffix .exe
+          --platform "$PLATFORM" --data data/generated --notices target/THIRD-PARTY-NOTICES.txt
+          --out-dir dist
+      # RL3, RL4, RL6: the listing (fails on any unexpected entry), the meta pin and schema, and
+      # no build-machine path in the exes or any text file
+      - &check
+        name: Check the zip
+        run: |
+          for z in dist/appraiser-*.zip; do
+            python release/release.py check --zip "$z" --exe-suffix .exe --pob-commit "$POB_COMMIT"
+          done
+      # RL5: after signing, over the final zip
+      - &sums
+        name: Checksums
+        run: python release/release.py sums --dir dist
+      - &notes
+        name: Release notes
+        run: python release/release.py notes > dist/NOTES.md
+
+  publish:
+    # Z2: only a pushed appraiser-v* tag; never a branch push, a pull request or a dispatch run
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/appraiser-v')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: appraiser
+        shell: bash
+    steps:
+      - *checkout
+      # RL1: the tagged commit must be on main (public repository: fetched without credentials)
+      - name: Tagged commit is on main
+        run: |
+          git fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
+      # VR2: the tag names the workspace version
+      - name: Tag matches Cargo.toml
+        run: python release/release.py tag-check --tag "$GITHUB_REF_NAME"
+      - *toolchain
+      - *remap
+      - *pob
+      - *fetch
+      - *fmt
+      - *clippy
+      - *pack
+      - *test
+      - *selftest
+      - *release
+      - *notices
+      - *sign
+      - *unsigned
+      - *assemble
+      - *check
+      - *sums
+      - *notes
+      # RL1, RL5: a DRAFT release with the built-in token; the body is the CHANGELOG entry and
+      # the hash. The token reaches this step only.
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { cat dist/NOTES.md; echo; echo "SHA-256 (SHA256SUMS.txt):"; echo; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } > dist/body.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "appraiser ${GITHUB_REF_NAME#appraiser-v}" --notes-file dist/body.md \
+            dist/appraiser-*.zip dist/SHA256SUMS.txt

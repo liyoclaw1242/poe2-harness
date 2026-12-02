@@ -9,9 +9,22 @@ static LOCAL_PAGE: Mutex<Option<(u16, String)>> = Mutex::new(None);
 pub const OPENABLE_HOSTS: [&str; 3] = ["www.pathofexile.com", "pathofexile.tw", "poe.ninja"];
 pub const GITHUB_HOST: &str = "github.com";
 pub const GITHUB_ISSUE_PATH: &str = "/liyoclaw1242/poe2-harness/issues/new";
-/// SC5: the project's releases page, shown as text (nothing opens it, so the opener does not
-/// allow it).
+/// SC5: the project's releases page; round (s) UP6/PD1 opens it.
 pub const RELEASES_URL: &str = "https://github.com/liyoclaw1242/poe2-harness/releases";
+/// UP6: the releases page path, and the prefix of one release's page.
+pub const GITHUB_RELEASES_PATH: &str = "/liyoclaw1242/poe2-harness/releases";
+pub const GITHUB_RELEASE_TAG_PREFIX: &str = "/liyoclaw1242/poe2-harness/releases/tag/";
+
+/// UP6: the github.com paths the app may open: the new-issue page, the releases page, and
+/// `/releases/tag/appraiser-v{MAJOR.MINOR.PATCH}`; nothing else on github.com.
+pub fn github_path_openable(path: &str) -> bool {
+    if path == GITHUB_ISSUE_PATH || path == GITHUB_RELEASES_PATH {
+        return true;
+    }
+    path.strip_prefix(GITHUB_RELEASE_TAG_PREFIX)
+        .and_then(appraiser_core::version::Version::from_tag)
+        .is_some()
+}
 
 pub fn url_openable(url: &str) -> bool {
     if is_local_page_url(url) {
@@ -29,7 +42,7 @@ pub fn url_openable(url: &str) -> bool {
         return true;
     }
     let path = tail.split(['?', '#']).next().unwrap_or("");
-    authority == GITHUB_HOST && path == GITHUB_ISSUE_PATH
+    authority == GITHUB_HOST && github_path_openable(path)
 }
 
 /// Records the running localhost page, or that none runs (LH10).

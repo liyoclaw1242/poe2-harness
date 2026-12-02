@@ -180,6 +180,7 @@ fn app_in_ninja(name: &str, lang: &str, trade: Option<String>, ninja: Option<Str
             clock: Arc::new(SystemClock),
             trade_base: trade,
             ninja_base: ninja,
+            release: Default::default(),
         },
         Box::new(FakePlatform::default()),
     )
@@ -217,6 +218,7 @@ pub fn app_intl_both(
             clock: Arc::new(SystemClock),
             trade_base: trade,
             ninja_base: ninja,
+            release: Default::default(),
         },
         Box::new(FakePlatform::default()),
     )
@@ -262,6 +264,7 @@ pub fn app_in(
             clock: Arc::new(SystemClock),
             trade_base: trade,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(platform),
     )

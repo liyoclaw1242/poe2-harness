@@ -22,6 +22,7 @@ pub mod stats;
 pub mod text;
 pub mod tiers;
 pub mod uniques;
+pub mod version;
 pub mod zh_intl;
 
 pub use item::{parse, Item, Modifier, ParseError};

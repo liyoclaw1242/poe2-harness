@@ -54,7 +54,21 @@ impl std::fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// `data/generated` of this checkout, when the binary was built from one.
+impl LoadError {
+    /// Round (s) PD3: the same problem in a release folder, where the fix is the zip.
+    pub fn release_text(&self) -> String {
+        match self {
+            LoadError::SchemaMismatch { found, expected } => format!(
+                "data pack schema {found} does not match this program ({expected}); download the zip again and extract the whole folder"
+            ),
+            _ => "the data pack beside the program is missing or damaged; download the zip again and extract the whole folder".to_string(),
+        }
+    }
+}
+
+/// `data/generated` of this checkout, when the binary was built from one. Round (s) RL4: a
+/// release build has no checkout fallback, so the build machine's path is not in the binary.
+#[cfg(debug_assertions)]
 pub fn checkout_default_dir() -> Option<PathBuf> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if workspace.join("Cargo.toml").is_file() {
@@ -62,6 +76,26 @@ pub fn checkout_default_dir() -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// Round (s) RL4: a release build has no checkout fallback.
+#[cfg(not(debug_assertions))]
+pub fn checkout_default_dir() -> Option<PathBuf> {
+    None
+}
+
+/// Round (s): `data` beside the running executable, when that folder exists (the release zip's
+/// layout).
+pub fn exe_data_dir() -> Option<PathBuf> {
+    let d = std::env::current_exe().ok()?.parent()?.join("data");
+    d.is_dir().then_some(d)
+}
+
+/// Round (s) PD3: whether the program runs from an unpacked release folder: a release build, or
+/// an executable with the zip's `README.txt` beside it. There the fix for a pack problem is to
+/// download the zip again, not a `cargo` command.
+pub fn release_folder(exe_dir: Option<&Path>) -> bool {
+    !cfg!(debug_assertions) || exe_dir.is_some_and(|d| d.join("README.txt").is_file())
 }
 
 /// D5 order: `--data-dir`, else `APPRAISER_DATA_DIR`, else the checkout default.

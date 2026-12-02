@@ -130,6 +130,10 @@ pub enum UiAction {
     ChooseUnique {
         index: usize,
     },
+    /// Round (s) UP3: the offered release's page, skip it, or later. No URL is taken.
+    UpdateOpen,
+    UpdateSkip,
+    UpdateLater,
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -185,6 +189,22 @@ pub fn error_msg(e: &ErrorState) -> Msg {
         ErrorState::NeedLeague => Msg::new("err.need_league"),
         ErrorState::NeedZhData(cmd) => Msg::new("err.need_zh_data").p("command", cmd),
         ErrorState::NoDataPack(cmd) => Msg::new("err.no_data_pack").p("command", cmd),
+        ErrorState::NoDataPackRelease => Msg::new("err.no_data_pack_release"),
+        ErrorState::PackSchema {
+            found,
+            expected,
+            release: true,
+        } => Msg::new("err.pack_schema_release")
+            .p("found", found)
+            .p("expected", expected),
+        ErrorState::PackSchema {
+            found,
+            expected,
+            release: false,
+        } => Msg::new("err.pack_schema")
+            .p("found", found)
+            .p("expected", expected)
+            .p("command", appraiser_data::DATAGEN_COMMAND),
         ErrorState::Unsupported(t) => {
             if t.starts_with("the item text is empty") || t.starts_with("no 'Rarity:' line") {
                 Msg::new("err.not_an_item")
@@ -911,6 +931,8 @@ pub fn get_view(app: &AppState) -> Value {
     v["locked"] = json!(app.panel_locked());
     v["display_currency"] = json!(app.display_currency());
     v["message"] = json!(app.message().map(|m| t(lang, m)));
+    // round (s) UP3: a newer release, with or without an item
+    v["update"] = app.update_view();
     // B1-2, B1-3: the league step, with the stored list for the chooser
     if app.panel().and_then(|m| m.error.as_ref()) == Some(&ErrorState::NeedLeague) {
         v["need_league"] = json!({ "leagues": app.stored_leagues(&app.settings().realm) });
@@ -1030,6 +1052,9 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("expand_listing", &["index"]),
             ("collapse_listing", &[]),
             ("choose_unique", &["index"]),
+            ("update_open", &[]),
+            ("update_skip", &[]),
+            ("update_later", &[]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -1145,6 +1170,13 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
 
 pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
     let a = parse_action(app, action)?;
+    // round (s) UP3: the update strip shows with or without an item
+    match a {
+        UiAction::UpdateOpen => return update_choice(app, "open"),
+        UiAction::UpdateSkip => return update_choice(app, "skip"),
+        UiAction::UpdateLater => return update_choice(app, "later"),
+        _ => {}
+    }
     if app.panel().is_none() {
         return Err("no panel is open".into());
     }
@@ -1182,6 +1214,7 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::ExpandListing { index } => app.expand_listing(Some(index))?,
         UiAction::CollapseListing => app.expand_listing(None)?,
         UiAction::ChooseUnique { index } => app.act(PanelAction::ChooseUnique(index)),
+        UiAction::UpdateOpen | UiAction::UpdateSkip | UiAction::UpdateLater => {}
         UiAction::SetCorrupted { value } => {
             app.act(PanelAction::SetCorrupted(match value.as_str() {
                 "yes" => Some(true),
@@ -1190,6 +1223,11 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
             }))
         }
     }
+    Ok(get_view(app))
+}
+
+fn update_choice(app: &mut AppState, choice: &str) -> Result<Value, String> {
+    app.update_choice(choice)?;
     Ok(get_view(app))
 }
 
@@ -1263,6 +1301,13 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
             ("refresh_data", &["realm"]),
             ("set_ui_language", &["language"]),
             ("close", &[]),
+            // round (s) UP3, UP4, PD1 (the settings window's buttons)
+            ("check_updates", &[]),
+            ("update_open", &[]),
+            ("update_skip", &[]),
+            ("update_later", &[]),
+            ("open_releases", &[]),
+            ("open_issues", &[]),
         ],
     )?;
     match action["action"].as_str().unwrap_or("") {
@@ -1288,6 +1333,14 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
             app.refresh_data(realm)?;
         }
         "close" => app.menu_closed(),
+        "check_updates" => {
+            app.check_updates_now();
+        }
+        "update_open" => app.update_choice("open")?,
+        "update_skip" => app.update_choice("skip")?,
+        "update_later" => app.update_choice("later")?,
+        "open_releases" => app.open_project_page("releases")?,
+        "open_issues" => app.open_project_page("issues")?,
         "set_league" => {
             let league = action["league"].as_str().ok_or("league must be text")?;
             let realm = app.settings().realm.clone();

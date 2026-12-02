@@ -55,14 +55,49 @@ impl std::fmt::Display for TransportError {
     }
 }
 
+/// Round (s) UP1: a tighter timeout and a body cap for one request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Total time for the request, response body included.
+    pub timeout: Duration,
+    /// Most body bytes read; a longer body is an error, not a truncated answer.
+    pub max_body: usize,
+}
+
+/// The error of a body over its cap.
+pub fn body_too_large(max: usize) -> TransportError {
+    TransportError::Other(format!("the response is larger than {max} bytes"))
+}
+
 /// Sends one request. Implementations must not follow redirects or keep cookies.
 pub trait Transport {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError>;
+
+    /// The same, within `limits`. The default checks the cap after the answer is read; the real
+    /// transport enforces both while reading.
+    fn send_limited(
+        &self,
+        req: &HttpRequest,
+        limits: Limits,
+    ) -> Result<HttpResponse, TransportError> {
+        let r = self.send(req)?;
+        if r.body.len() > limits.max_body {
+            return Err(body_too_large(limits.max_body));
+        }
+        Ok(r)
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
         (**self).send(req)
+    }
+    fn send_limited(
+        &self,
+        req: &HttpRequest,
+        limits: Limits,
+    ) -> Result<HttpResponse, TransportError> {
+        (**self).send_limited(req, limits)
     }
 }
 
@@ -118,8 +153,12 @@ impl ReqwestTransport {
     }
 }
 
-impl Transport for ReqwestTransport {
-    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+impl ReqwestTransport {
+    fn send_with(
+        &self,
+        req: &HttpRequest,
+        limits: Option<Limits>,
+    ) -> Result<HttpResponse, TransportError> {
         // the kill switch is checked before anything touches the network
         if network_disabled() && !is_loopback_url(&req.url) {
             return Err(TransportError::NetworkDisabled(req.url.clone()));
@@ -134,6 +173,9 @@ impl Transport for ReqwestTransport {
         if let Some(b) = &req.body {
             rb = rb.body(b.clone());
         }
+        if let Some(l) = limits {
+            rb = rb.timeout(l.timeout);
+        }
         let resp = rb.send().map_err(map_err)?;
         let status = resp.status().as_u16();
         let headers = resp
@@ -141,12 +183,46 @@ impl Transport for ReqwestTransport {
             .iter()
             .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
             .collect();
-        let body = resp.text().map_err(map_err)?;
+        let body = match limits {
+            None => resp.text().map_err(map_err)?,
+            Some(l) => {
+                use std::io::Read;
+                // UP1: read at most one byte past the cap, so a longer body is refused while
+                // it streams, never held whole
+                let mut bytes = Vec::new();
+                resp.take(l.max_body as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::TimedOut {
+                            TransportError::Timeout
+                        } else {
+                            TransportError::Other(e.to_string())
+                        }
+                    })?;
+                if bytes.len() > l.max_body {
+                    return Err(body_too_large(l.max_body));
+                }
+                String::from_utf8_lossy(&bytes).into_owned()
+            }
+        };
         Ok(HttpResponse {
             status,
             headers,
             body,
         })
+    }
+}
+
+impl Transport for ReqwestTransport {
+    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        self.send_with(req, None)
+    }
+    fn send_limited(
+        &self,
+        req: &HttpRequest,
+        limits: Limits,
+    ) -> Result<HttpResponse, TransportError> {
+        self.send_with(req, Some(limits))
     }
 }
 

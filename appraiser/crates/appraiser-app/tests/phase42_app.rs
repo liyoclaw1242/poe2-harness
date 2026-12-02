@@ -152,6 +152,7 @@ fn r1_lock_unavailable_is_its_own_outcome() {
         clock: Arc::new(SystemClock),
         trade_base: None,
         ninja_base: None,
+        release: Default::default(),
     };
     let mut called = false;
     let r = appraiser_app::startup(cfg, || {

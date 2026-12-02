@@ -24,7 +24,10 @@ use appraiser_core::related;
 use appraiser_core::tiers::{infer_tiers, TierInference, TIER_ONE_IS_LOWEST};
 use appraiser_core::uniques::{candidates, Candidate, TradeItemEntry};
 use appraiser_core::Num;
-use appraiser_data::{checkout_default_dir, load_pack, refresh, resolve_data_dir, DATAGEN_COMMAND};
+use appraiser_data::{
+    checkout_default_dir, exe_data_dir, load_pack, refresh, release_folder, resolve_data_dir,
+    DATAGEN_COMMAND,
+};
 use appraiser_net::{ApiError, Clock, Transport, Url, INTL_BASE};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
@@ -381,20 +384,43 @@ pub(crate) fn cache_dir(env: &Env) -> Option<PathBuf> {
     base.map(|b| b.join(APP_DIR))
 }
 
+/// Round (s): the checkout's pack, else (a release folder) `data` beside the executable.
+fn fallback_data_dir() -> Option<PathBuf> {
+    checkout_default_dir().or_else(exe_data_dir)
+}
+
+/// Round (s) PD3: in a release folder the fix is the zip, not `cargo`.
+fn in_release_folder() -> bool {
+    let exe = std::env::current_exe().ok();
+    release_folder(exe.as_deref().and_then(std::path::Path::parent))
+}
+
 fn load_base_pack(dir: &Option<PathBuf>, io: &mut Io, env: &Env) -> Result<Pack, i32> {
-    let checkout = checkout_default_dir();
+    let checkout = fallback_data_dir();
     let envdir = env.vars.get("APPRAISER_DATA_DIR").map(OsStr::new);
+    let release = in_release_folder();
     let Some(d) = resolve_data_dir(dir.as_deref(), envdir, checkout.as_deref()) else {
-        say!(
-            io.err,
-            "error: no data pack; generate one from appraiser/ with: {DATAGEN_COMMAND}"
-        );
+        if release {
+            say!(
+                io.err,
+                "error: no data pack beside the program; download the zip again and extract the whole folder"
+            );
+        } else {
+            say!(
+                io.err,
+                "error: no data pack; generate one from appraiser/ with: {DATAGEN_COMMAND}"
+            );
+        }
         return Err(exit::USAGE);
     };
     match load_pack(&d) {
         Ok((p, _)) => Ok(p),
         Err(e) => {
-            say!(io.err, "error: {e}");
+            if release {
+                say!(io.err, "error: {}", e.release_text());
+            } else {
+                say!(io.err, "error: {e}");
+            }
             Err(exit::USAGE)
         }
     }
@@ -2496,7 +2522,7 @@ fn cmd_refresh(a: RefreshArgs, io: &mut Io, env: &Env) -> i32 {
     // TW realm has no list in the pack (its stats come only from a refresh), so a first TW
     // refresh is measured only by "parses and is not empty"; later ones by the previous refresh.
     let pack_stats = if realm == Realm::Intl {
-        let checkout = checkout_default_dir();
+        let checkout = fallback_data_dir();
         let envdir = env.vars.get("APPRAISER_DATA_DIR").map(OsStr::new);
         resolve_data_dir(a.data_dir.as_deref(), envdir, checkout.as_deref())
             .and_then(|d| load_pack(&d).ok())

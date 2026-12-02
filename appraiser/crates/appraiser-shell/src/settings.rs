@@ -89,6 +89,10 @@ pub struct Settings {
     pub auto_search: bool,
     /// Remembered panel position per mode (LK4).
     pub panel_pos: BTreeMap<String, (i32, i32)>,
+    /// Round (s) UP4: look for a newer release at start-up and once a day (on by default).
+    pub update_check: bool,
+    /// UP3: the version the user chose to skip (`MAJOR.MINOR.PATCH`), or empty.
+    pub update_skip: String,
     /// Keys this version does not know, kept on rewrite.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -123,6 +127,8 @@ impl Default for Settings {
             price_currency: "any".into(),
             auto_search: false,
             panel_pos: BTreeMap::new(),
+            update_check: true,
+            update_skip: String::new(),
             extra: Map::new(),
         }
     }

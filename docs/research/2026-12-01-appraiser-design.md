@@ -3379,6 +3379,123 @@ updates and other problems".
 
 Fable gate review 2026-12-02: CHANGES applied (split: UD moves to (t); RL1–RL4, UP1, UP3, UP5, UP6, PD3, PD5, Z5).
 
+### Hand-off (round (s))
+
+Built per gate (base e9bebc7; nothing committed, tagged or pushed):
+
+- VR1. `appraiser_core::version` (strict `MAJOR.MINOR.PATCH`, tags `appraiser-v…`, zip names) from
+  `CARGO_PKG_VERSION` (the workspace version). `appraiser-tray --version` prints `appraiser-tray 0.1.0`
+  (before anything else starts), the CLI prints `appraiser 0.1.0` (clap); tray "version" entry and the
+  settings footer use the same constant. Tests run both binaries and compare with `Cargo.toml`.
+- VR2. `release/release.py tag-check` (workflow step in `publish`); tested with good and bad tags.
+- VR3. `appraiser/CHANGELOG.md` 0.1.0, zh-TW then English inside the entry; `release.py notes` prints that entry,
+  which is the release body (plus the hashes).
+- RL1/RL2/RL3/RL5/Z2. `.github/workflows/appraiser-release.yml`: two jobs sharing their steps by YAML anchors —
+  `build` (workflow_dispatch only, `contents: read`) and `publish` (tag push only, the exact `if:` of RL1,
+  `contents: write`, ancestry check against `main`, `gh release create --draft`, token in that step only). Only
+  the pinned `actions/checkout`, `persist-credentials: false`. PoB fetched by SHA into `vendor/PathOfBuilding-PoE2`,
+  `rev-parse HEAD` compared with the pin; fmt, clippy, pack generation, the full test suite (no `--skip`),
+  self-test, then release builds. Signing: a placeholder step runs only when `vars.SIGNING_ENABLED == 'true'`
+  and then fails with "signing not configured"; otherwise a step logs "unsigned build"; `SHA256SUMS.txt` is made
+  after it. A test pins this shape.
+- RL4/RL6. `release.py assemble|check|notices|sums` (stdlib Python). The zip holds exactly the two exes, `data/`
+  (5 files), `README.txt`, `CHANGELOG.md`, `LICENSE`, `PRIVACY.md` (added to the allowed set at the owner's
+  request), `THIRD-PARTY-NOTICES.txt`. `check` fails on any other entry, unsafe names, `meta.json` off the pin or
+  schema, and any of `D:\a\`, `C:\Users\`, `/Users/`, `/home/` (UTF-8 and UTF-16LE, Windows forms
+  case-insensitive) in any entry. Notices: PoB's MIT notice, the 296 crates linked into the two binaries for
+  `x86_64-pc-windows-msvc` (normal dependencies only, from `cargo metadata --offline`), then every distinct licence
+  file text shipped by those crates with the crates using it (185 texts, ~690 KB; identifiers 0BSD, Apache-2.0,
+  BSD-3-Clause, BSL-1.0, CC0-1.0, ISC, MIT, MIT-0, MPL-2.0, Unicode-3.0, Unlicense, Zlib); it fails if an
+  identifier has no full text. Checkout fallback: `checkout_default_dir` and the tray's checkout path are
+  `#[cfg(debug_assertions)]` (test pins it); RUSTFLAGS remaps workspace and cargo home.
+- UP1. `appraiser_net::update::fetch_releases`: one GET of
+  `/repos/liyoclaw1242/poe2-harness/releases?per_page=20` on `https://api.github.com` (or loopback in tests),
+  honest UA, `Accept: application/vnd.github+json`, no token or cookie, `If-None-Match` with the stored ETag, key
+  `api.github.com|releases` in the worker's shared limiter, 10 s per-request timeout and a 1 MB cap enforced while
+  reading (`Transport::send_limited`, new default method; the real transport reads at most cap+1 bytes). 403/429:
+  one failure, key blocked until `retry-after`, else `x-ratelimit-reset`, else 1 h; never retried. Sent by the
+  worker through the counted, logged transport; under the kill switch like everything else.
+- UP2/PD5. `pick_update`: array required, entries tolerant; tag `appraiser-v{X.Y.Z}` only, `draft` and `prerelease`
+  exactly false, assets include the platform zip and `SHA256SUMS.txt`, greater than the running version.
+- UP3. Panel (with or without an item) and settings show "版本 X 可以更新" with open page / skip / later and the
+  notes (text only, 4000 characters, collapsed). The tray entry relabels to the same line and opens the settings
+  window. Actions are closed tags (`act`: `update_open|update_skip|update_later`; `menu_action`: the same plus
+  `check_updates`, `open_releases`, `open_issues`); the page URL is built from the parsed version. Skip is the
+  setting `update_skip`; later hides until the next check. Failed checks: log only.
+- UP4/UP5. Setting `update_check` (default on) with its help line and the privacy line beneath it; tray entry
+  "檢查更新" (reports "已是最新版本"). Unattended: ≥30 s after start, ≤ once per 24 h, stamp
+  `update-check.json` in the cache folder written on every attempt (also keeps ETag and the last list, read on a 304).
+  Tray entry: once per 60 s. Unattended checks are on only in the binary (`ReleaseConfig::unattended`), so tests
+  never send one by accident.
+- UP6. Opener: github.com allows exactly `/issues/new`, `/releases`, `/releases/tag/appraiser-v{X.Y.Z}`.
+- PD1. Settings footer: version, pack date, PoB commit; buttons check / all versions / report a problem (app only;
+  the localhost page shows the line without buttons). Settings capability gains `allow-menu-action` (deliberate
+  update of C4-3's table).
+- PD2/PD4/PD5. `release/README.txt` (zh-TW then English; run, SmartScreen, WebView2 by Microsoft's product name, no
+  links, folders, uninstall, hosts, rollback, links PRIVACY.md); `appraiser/PRIVACY.md` (per host what it receives,
+  no account data/cookies/telemetry, local files, how to switch the check off).
+- PD3. Release folder (release build, or `README.txt` beside the exe): missing/damaged pack → "re-download the
+  zip"; schema mismatch names both versions (with the `cargo` command only in a checkout). The CLI also finds
+  `data/` beside the exe when there is no checkout, with the same wording.
+- `release/CHECKLIST.md` (zh-TW then English): dry run, fresh-folder Windows run, VirusTotal for both exes and
+  false positives reported to the vendor (Defender through Microsoft's submission portal), tag, publish the draft.
+
+Owner decisions recorded: stay unsigned for now (no CODE_SIGNING.md; the guarded placeholder stays); PRIVACY.md and
+the settings privacy line kept as product practice. Windows version info: the tray's resource comes from
+tauri-build (productName "appraiser", version from the workspace); the CLI has none and none was added (it would
+need a resource-compiler build dependency) — reported, not fixed.
+
+Deviations:
+- No workflow artifact for the dry run: uploading one needs `actions/upload-artifact`, outside the "only the pinned
+  checkout" rule, so the dispatch run shows the listing and hashes in its log only. Z5's "owner runs the dry-run
+  zip" needs that action (owner decision) or a zip assembled locally with `release.py`.
+- The tray is built with tauri's `custom-protocol` feature in the workflow (new crate feature, no new crate):
+  without it tauri's dev context embeds the config folder path, which the RL6 check caught on the local build.
+  Windows behaviour of a production context is untested until the dry run.
+- A tray "check for updates" also shows a skipped version (the user asked); unattended checks honour the skip.
+- PD3 "release folder" = release build or `README.txt` beside the exe.
+
+Untested and why: the workflow itself (no runner locally; YAML anchors need GitHub's anchor support, which is
+recent — the dry run will tell); Windows build, remapping on `D:\a\` paths, version resource and SmartScreen;
+the real api.github.com (kill switch; all tests use the loopback mock).
+
+Local zip (macOS arm64 release build standing in for the exes, `RUSTFLAGS` remapping as in the workflow, tray with
+`custom-protocol`; `release.py check` passed; the tray's `--self-test` passed from the unpacked folder, and the CLI
+read `data/` beside it and gave the re-download message with `data/` removed):
+
+```
+appraiser-0.1.0-macos-arm64-standin.zip:
+     9141680  appraiser-0.1.0-macos-arm64-standin/appraiser-tray
+     3799280  appraiser-0.1.0-macos-arm64-standin/appraiser
+        6367  appraiser-0.1.0-macos-arm64-standin/README.txt
+        3560  appraiser-0.1.0-macos-arm64-standin/CHANGELOG.md
+        1069  appraiser-0.1.0-macos-arm64-standin/LICENSE
+        4293  appraiser-0.1.0-macos-arm64-standin/PRIVACY.md
+      693073  appraiser-0.1.0-macos-arm64-standin/THIRD-PARTY-NOTICES.txt
+      568575  appraiser-0.1.0-macos-arm64-standin/data/bases.json
+         128  appraiser-0.1.0-macos-arm64-standin/data/meta.json
+     5065059  appraiser-0.1.0-macos-arm64-standin/data/mods.json
+     1047137  appraiser-0.1.0-macos-arm64-standin/data/stats.json
+      184267  appraiser-0.1.0-macos-arm64-standin/data/uniques.json
+ok: 12 entries, meta pinned to 601768bd1058, schema 4, no build-machine paths
+```
+
+The same check failed the first build (no `custom-protocol`) on `/Users/` in the tray, which is how the deviation
+above was found. Red on old: the new tests do not compile on e9bebc7 (no `version`, `update`, `ReleaseConfig`,
+`send_limited`, `update_check`), and the workflow/release files do not exist there.
+
+### Review and lead fixes (round (s), 2026-12-02)
+
+- Fable review: PASS with Z5 open. Lead fixes after it: the notices check credits a licence text only to the
+  identifier it recognisably is (marker phrases), and a crate passes when every AND identifier or one OR
+  alternative has a text (the old check let an MIT file cover Apache-2.0; the new one first caught `dunce`'s
+  MIT-0, which is an OR alternative); the zip-check test now also proves an extra entry, an unsafe name and
+  each forbidden prefix fail; `gh release create --verify-tag`; `timeout-minutes: 60` on both jobs.
+- Owner decision (Z5): no `actions/upload-artifact`. The dry run keeps no zip; the owner tests the zip of the
+  draft release created by the tag, and deletes draft and tag if it fails. CHECKLIST.md reordered to match.
+- Recommended to the owner, not done: a tag ruleset on `appraiser-v*` (the ancestry check lives in the tagged
+  commit's own workflow).
+
 ## (t) In-place update (registered 2026-12-02; starts only after the owner has run a released zip on Windows)
 
 - UD1. Download only from the asset's `browser_download_url`, host `github.com`, through a separate

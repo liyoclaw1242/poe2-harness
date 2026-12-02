@@ -53,6 +53,12 @@ pub enum Job {
     Leagues {
         base: String,
     },
+    /// Round (s) UP1: the release list, with the ETag of the copy kept.
+    Releases {
+        base: String,
+        etag: Option<String>,
+        manual: bool,
+    },
     /// B2-3: the three data lists of a realm (DR1), saved into the cache.
     RefreshData {
         base: String,
@@ -68,7 +74,7 @@ impl Job {
             Job::Search { session, .. }
             | Job::Exchange { session, .. }
             | Job::Ninja { session, .. } => *session,
-            Job::Leagues { .. } | Job::RefreshData { .. } => 0,
+            Job::Leagues { .. } | Job::RefreshData { .. } | Job::Releases { .. } => 0,
         }
     }
 }
@@ -125,6 +131,11 @@ pub enum Event {
         /// SC1: (what was read, key skeleton) of an answer this version does not understand.
         site: Option<(String, String)>,
     },
+    /// Round (s) UP1: the answer of an update check.
+    Releases {
+        manual: bool,
+        result: Result<appraiser_net::update::Fetched, ApiError>,
+    },
     /// One request went out (for the log).
     Request {
         line: String,
@@ -179,6 +190,25 @@ impl Transport for Counting {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
         self.sent.fetch_add(1, Ordering::SeqCst);
         let r = self.inner.send(req);
+        self.logged(req, r)
+    }
+    fn send_limited(
+        &self,
+        req: &HttpRequest,
+        limits: appraiser_net::Limits,
+    ) -> Result<HttpResponse, TransportError> {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        let r = self.inner.send_limited(req, limits);
+        self.logged(req, r)
+    }
+}
+
+impl Counting {
+    fn logged(
+        &self,
+        req: &HttpRequest,
+        r: Result<HttpResponse, TransportError>,
+    ) -> Result<HttpResponse, TransportError> {
         // LG2: method, host, path and status; the rate-limit headers for the verbose level.
         // Never the query string, the body or any other header.
         let rest = req.url.split_once("://").map(|x| x.1).unwrap_or("");
@@ -194,7 +224,9 @@ impl Transport for Counting {
                     .iter()
                     .filter(|(k, _)| {
                         let k = k.to_ascii_lowercase();
-                        k.starts_with("x-rate-limit") || k == "retry-after"
+                        k.starts_with("x-rate-limit")
+                            || k.starts_with("x-ratelimit")
+                            || k == "retry-after"
                     })
                     .map(|(k, v)| format!("{k}: {v}"))
                     .collect::<Vec<_>>()
@@ -548,6 +580,28 @@ impl State {
                     error,
                     rejected,
                 });
+            }
+            Job::Releases { base, etag, manual } => {
+                // UP1: the same transport factory, counted and logged like every request, and
+                // the shared limiter (its own key); never through a trade client
+                let result = (self.transport)()
+                    .map_err(ApiError::Network)
+                    .and_then(|inner| {
+                        let t = Counting {
+                            inner,
+                            sent: self.sent.clone(),
+                            events: self.events.clone(),
+                        };
+                        let mut gate = self.gate.clone();
+                        appraiser_net::update::fetch_releases(
+                            &t,
+                            &*self.clock,
+                            &mut gate,
+                            &base,
+                            etag.as_deref(),
+                        )
+                    });
+                let _ = self.events.send(Event::Releases { manual, result });
             }
             Job::Leagues { base } => match self.client(&base, false).and_then(|c| c.leagues()) {
                 Ok(l) => {

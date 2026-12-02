@@ -183,6 +183,7 @@ fn app(
             clock,
             trade_base: trade,
             ninja_base: ninja,
+            release: Default::default(),
         },
         Box::new(FakePlatform::default()),
     )
@@ -578,6 +579,7 @@ fn pm7_error_states() {
             clock: Arc::new(SystemClock),
             trade_base: None,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(FakePlatform::default()),
     );
@@ -686,6 +688,7 @@ fn pm8_start_up_and_idle_make_no_request() {
             clock: Arc::new(clock.clone()),
             trade_base: None,
             ninja_base: None,
+            release: Default::default(),
         },
         Box::new(FakePlatform::with_game("x")),
     );

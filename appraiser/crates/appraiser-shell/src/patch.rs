@@ -38,7 +38,7 @@ pub const DISPLAY_CURRENCIES: [&str; 3] = ["chaos", "exalted", "divine"];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 26] = [
+pub const FIELDS: [&str; 28] = [
     "realm",
     "leagues",
     "status",
@@ -65,6 +65,8 @@ pub const FIELDS: [&str; 26] = [
     "display_currency",
     "price_currency",
     "auto_search",
+    "update_check",
+    "update_skip",
 ];
 
 /// The English sentence of a field error (the localhost API and the log); the tray renders
@@ -94,6 +96,7 @@ fn english(m: &Msg) -> String {
         "field.hotkey" => format!("'{}' is not a usable hotkey", p("chord")),
         "field.hotkey_differ" => "must differ from the other hotkeys".into(),
         "field.patch" => "must be an object of fields".into(),
+        "field.version" => "must be a version written 1.2.3, or empty".into(),
         "warn.game_key" => format!("{}: this key is often bound in the game", p("key")),
         _ => "unknown field".into(),
     }
@@ -145,6 +148,15 @@ fn position(v: &Value) -> Result<(i32, i32), Msg> {
         .ok_or_else(|| Msg::new("field.position"))?;
     let n = |x: &Value| int_in(x, -100_000, 100_000).map(|x| x as i32);
     Ok((n(&a[0])?, n(&a[1])?))
+}
+
+/// UP3: a skipped version is `MAJOR.MINOR.PATCH` or empty.
+fn version_or_empty(v: &Value) -> Result<String, Msg> {
+    match v.as_str() {
+        Some("") => Ok(String::new()),
+        Some(s) if appraiser_core::version::Version::parse(s).is_some() => Ok(s.to_string()),
+        _ => Err(Msg::new("field.version")),
+    }
 }
 
 /// Applies a patch to the current settings, or returns every field error.
@@ -260,6 +272,8 @@ pub fn apply_patch_typed(
                 "ui_language" => s.ui_language = one_of(v, &UI_LANGUAGES)?,
                 "display_currency" => s.display_currency = one_of(v, &DISPLAY_CURRENCIES)?,
                 "auto_search" => s.auto_search = boolean(v)?,
+                "update_check" => s.update_check = boolean(v)?,
+                "update_skip" => s.update_skip = version_or_empty(v)?,
                 "price_currency" => {
                     s.price_currency = one_of(v, &appraiser_core::query::PRICE_CURRENCIES)?
                 }

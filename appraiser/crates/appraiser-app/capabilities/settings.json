@@ -11,6 +11,7 @@
     "allow-refresh-leagues",
     "allow-localhost",
     "allow-get-strings",
+    "allow-menu-action",
     "allow-set-background"
   ]
 }

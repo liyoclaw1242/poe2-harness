@@ -8,12 +8,13 @@ pub mod limiter;
 #[cfg(feature = "mock")]
 pub mod mock;
 pub mod transport;
+pub mod update;
 
 pub use client::{ApiError, League, SearchResult, TradeClient, WaitInfo, INTL_BASE, INTL_HOST};
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use limiter::{Acquire, Gate, RateLimiter, Verdict};
 pub use transport::{
-    HttpRequest, HttpResponse, Method, ReqwestTransport, Transport, TransportError,
+    HttpRequest, HttpResponse, Limits, Method, ReqwestTransport, Transport, TransportError,
 };
 
 /// The User-Agent sent on every request. This is the only place the string is defined.

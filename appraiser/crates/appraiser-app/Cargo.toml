@@ -15,6 +15,9 @@ path = "src/main.rs"
 # B10-5: `appraiser-tray --layout-check` measures the panel at 420 px on this machine's webview.
 # Off by default, and absent from CI and release commands.
 layout-check = []
+# round (s) RL4: tauri's production context (assets only, no build-machine config path); the
+# release workflow builds with it
+custom-protocol = ["tauri/custom-protocol"]
 # exposes test hooks (a capture marked busy) to this crate's own integration tests
 test-support = ["appraiser-shell/test-support"]
 

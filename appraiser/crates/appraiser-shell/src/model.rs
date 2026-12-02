@@ -82,6 +82,15 @@ pub enum ErrorState {
     /// B2-2: Traditional Chinese text without the TW lists; the command to fetch them.
     NeedZhData(String),
     NoDataPack(String),
+    /// Round (s) PD3: running from a release folder, the pack beside the program is missing or
+    /// damaged; the fix is to download the zip again.
+    NoDataPackRelease,
+    /// PD3: the pack's schema is not this build's; both versions are named.
+    PackSchema {
+        found: u32,
+        expected: u32,
+        release: bool,
+    },
     Unsupported(String),
     Challenge {
         message: String,
@@ -121,6 +130,10 @@ impl ErrorState {
             ErrorState::NoDataPack(cmd) => {
                 format!("No data pack was found. Generate one with: {cmd}")
             }
+            ErrorState::NoDataPackRelease => "The data pack beside the program is missing or damaged. Download the zip again and extract the whole folder.".to_string(),
+            ErrorState::PackSchema { found, expected, .. } => format!(
+                "The data pack has schema {found}; this program needs schema {expected}."
+            ),
             ErrorState::Unsupported(m) | ErrorState::NeedsEnglishName(m) => {
                 format!("Not supported: {m}")
             }

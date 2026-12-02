@@ -190,10 +190,29 @@ export function searchOptions(s) {
   return [el("h2", "section", [t(s.title)]), el("div", "search-options", kids)];
 }
 
+/**
+ * Round (s) UP3: a newer release: its line, the notes (text only, collapsed) and three
+ * buttons. `act` names the action of each button; nothing here holds a URL.
+ */
+export function updateStrip(u) {
+  if (!u || !u.text) return [];
+  const kids = [el("p", "update-line", [t(u.text)])];
+  if (u.notes) kids.push(el("details", "update-notes", [el("summary", "", [t(S("update.notes"))]), el("pre", "notes-text", [t(u.notes)])]));
+  kids.push(
+    el("div", "buttons", [
+      button("btn.update_open", "update_open"),
+      button("btn.update_skip", "update_skip"),
+      button("btn.update_later", "update_later"),
+    ]),
+  );
+  return [el("div", "update", kids)];
+}
+
 /** The panel. */
 export function render(view) {
   const out = [];
   if (!view || !view.open) {
+    out.push(...updateStrip(view && view.update));
     if (view && view.message) out.push(el("p", "error", [t(view.message)]));
     out.push(el("p", "idle", [t(S("panel.idle"))]));
     for (const n of (view && view.notes) || []) out.push(el("p", "note", [t(n)]));
@@ -206,6 +225,7 @@ export function render(view) {
   if (!view.locked) top.push(button("btn.pin", "pin"));
   if (view.focused) top.push(button("btn.back_to_game", "focus_game"));
   out.push(el("div", "top", top));
+  out.push(...updateStrip(view.update));
   const realmKey = view.realm === "tw" ? "opt.realm.tw" : "opt.realm.intl";
   out.push(el("p", "meta", [t(S(realmKey))]));
   // B13 S1: an item that waits for Search says so first
@@ -428,6 +448,8 @@ export const SETTINGS_FIELDS = [
   { name: "background_file", label: "set.background_file", help: "help.background_file", webHelp: "help.background_file_web", kind: "file" },
   { name: "localhost", label: "set.localhost", help: "help.localhost", kind: "bool" },
   { name: "log_level", label: "set.log_level", help: "help.log_level", options: { errors: "opt.log_level.errors", normal: "opt.log_level.normal", verbose: "opt.log_level.verbose" } },
+  // round (s) UP4: with the privacy summary beneath its help line
+  { name: "update_check", label: "set.update_check", help: "help.update_check", kind: "bool", extraHelp: "help.privacy" },
 ];
 
 function control(f, s, v, web) {
@@ -479,7 +501,9 @@ export function renderSettings(s, edited, status, opts = {}) {
     const kids = [el("label", "field-label", [t(S(f.label))]), control(f, s, v, opts.web)];
     if (restartFields.includes(f.name)) kids.push(el("span", "restart", [t(S("set.restart"))]));
     const help = opts.web && f.webHelp ? f.webHelp : f.help;
-    return el("div", "field", [el("div", "field-line", kids), el("p", "help", [t(S(help))], { help: f.name })]);
+    const helps = [el("p", "help", [t(S(help))], { help: f.name })];
+    if (f.extraHelp) helps.push(el("p", "help privacy", [t(S(f.extraHelp))]));
+    return el("div", "field", [el("div", "field-line", kids), ...helps]);
   });
   // B1-4, B5-4: the first start names the hotkeys and the league step
   const welcome =
@@ -503,6 +527,20 @@ export function renderSettings(s, edited, status, opts = {}) {
   // UL3, LG1: the Data line, and why the league list could not be fetched
   const status1 = [el("p", "data-line", [t((s && s.data_line) || "")])];
   if (s && s.leagues_error) status1.push(el("p", "error", [t(s.leagues_error)]));
+  // round (s) UP3: a newer release (the app only; the localhost page has no menu commands)
+  if (!opts.web) status1.push(...updateStrip(s && s.update));
+  // PD1: version, data pack and PoB commit; the project's pages
+  const about = [el("p", "about", [t((s && s.about) || "")])];
+  if (s && s.update_status) about.push(el("p", "update-status", [t(s.update_status)]));
+  if (!opts.web) {
+    about.push(
+      el("div", "buttons small", [
+        button("btn.check_updates", "check_updates"),
+        button("btn.open_releases", "open_releases"),
+        button("btn.open_issues", "open_issues"),
+      ]),
+    );
+  }
   return el("div", "settings", [
     el("h1", "header", [t(S("set.title"))]),
     ...status1,
@@ -518,5 +556,6 @@ export function renderSettings(s, edited, status, opts = {}) {
     el("p", "status", [t(status || "")]),
     ...list("sec.restart_pending", pendingLabels),
     ...list("sec.notes", (s && s.notes) || []),
+    el("div", "footer", about),
   ]);
 }

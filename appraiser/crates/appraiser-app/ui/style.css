@@ -141,3 +141,7 @@ textarea.log { min-height: 420px; }
 .btn.search.primary { font-weight: 700; }
 .press-search, .price-placeholder, .zh-unique { overflow-wrap: anywhere; }
 .opt.disabled { opacity: 0.6; }
+/* round (s) UP3, PD1: the update strip and the settings footer */
+.update { border: 1px solid var(--accent); padding: 4px 6px; margin: 4px 0; }
+.update .notes-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; margin: 4px 0; }
+.footer { margin-top: 12px; opacity: 0.85; }

@@ -4,7 +4,10 @@ import { renderSettings, formPatch } from "./render.js";
 import { mount, applyAppearance } from "./mount.js";
 import { chordFromEvent } from "./keys.js";
 import { setStrings, applyLabels, S } from "./strings.js";
-import { getSettings, setSettings, refreshLeagues, localhost, getStrings, setBackground, isWeb } from "./bridge.js";
+import { getSettings, setSettings, refreshLeagues, localhost, getStrings, setBackground, menuAction, isWeb } from "./bridge.js";
+
+/** Round (s) UP3, UP4, PD1: the settings window's buttons that go through menu_action. */
+const MENU_ACTIONS = ["check_updates", "update_open", "update_skip", "update_later", "open_releases", "open_issues"];
 
 const root = document.getElementById("root");
 let current = null;
@@ -66,6 +69,9 @@ function onAction(a) {
     localhost("start").then((r) => say(r.running ? "settings.page_open" : "settings.page_not_started"), fail);
   } else if (a.action === "localhost_stop") {
     localhost("stop").then(() => say("settings.page_stopped"), fail);
+  } else if (MENU_ACTIONS.includes(a.action)) {
+    // a closed tag only; the settings view is read again for the new state
+    menuAction({ action: a.action }).then(() => setTimeout(load, a.action === "check_updates" ? 1500 : 0), fail);
   } else if (a.action === "upload_background") {
     setBackground({ action: "set", data_b64: a.data_b64 }).then((s) => {
       adopt(s);
