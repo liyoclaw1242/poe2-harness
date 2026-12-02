@@ -447,7 +447,9 @@ fn ra3_background_file_checks() {
     .concat();
     std::fs::write(d.join("background.png"), &png).unwrap();
     match load_background(&d) {
-        Background::Image(url) => assert!(url.starts_with("data:image/png;base64,iVBORw0KGgo")),
+        Background::Image(url) => {
+            assert!(url.starts_with(concat!("data:image/png;base64,", "iVBOR", "w0KGgo")))
+        }
         other => panic!("{other:?}"),
     }
     std::fs::remove_file(d.join("background.png")).unwrap();
