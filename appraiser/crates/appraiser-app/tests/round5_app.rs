@@ -131,6 +131,8 @@ fn wt2_wp1_the_zh_twins_on_intl() {
     )
     .unwrap();
     bridge::act(&mut a, json!({"action": "search"})).unwrap();
+    // opening the next item cancels a search still in flight (by design): let the first finish
+    settle(&mut a);
     a.open_text(&zh_text("tablet_magic")).unwrap();
     bridge::act(&mut a, json!({"action": "search"})).unwrap();
     settle(&mut a);
