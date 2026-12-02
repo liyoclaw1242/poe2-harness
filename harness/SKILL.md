@@ -85,6 +85,16 @@ keep-up casts per minute, the main skill's kept-up states (kept by a piece, or "
 verdict; the same section appears in `checkup` as `### Play feel`. No ranking and no verdict: dodge roll, positioning
 and triggers PoB does not mark are not counted.
 
+**H. "Which notable should I instill on my amulet?"**
+```
+pob-agent anoint <build> [--top 15] [--json]
+```
+Every notable an amulet can be instilled with (PoB's recipe data: three Liquid Emotions, highest drop level, Potent
+marked), each measured alone by PoB on the build's main skill, granted with no path against the build without the
+current anoint: main-skill multiple, life, ES, elemental resistance and mana regen, plus the current anoint's own row.
+Notables PoB cannot calculate are counted and named, never ranked. The same section appears in `checkup` as
+`### Anoint (amulet)` (`--anoint-top N`, default 8). Emotion prices are not looked up.
+
 ## Caveats to state when relevant
 - Trigger/meta gems, minion behaviour and uptime are approximations in PoB.
 - "No cap in PoB" on a ramp curve means PoB does not limit that stack; check the in-game maximum.

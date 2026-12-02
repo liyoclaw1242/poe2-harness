@@ -126,11 +126,14 @@ def reference_outputs(tmp: Path, root: Path = ROOT) -> dict:
 
 
 def _without_feel(key, text):
+    # the anoint section (test_anoint.py, AN8) came after this reference was recorded: removed the same way
     if key.startswith("checkup:") and key.endswith(":json"):
         d = json.loads(text)
         d.pop("feel", None)
+        d.pop("anoint", None)
         return json.dumps(d, ensure_ascii=False, indent=1) + "\n"     # the CLI's own json.dump settings
     if key.startswith("checkup:"):
+        text = re.sub(r"\n### Anoint \(amulet\)\n.*?(?=\n### )", "", text, flags=re.S)
         return re.sub(r"\n### Play feel\n.*?(?=\n### )", "", text, flags=re.S)
     return text
 
@@ -397,7 +400,7 @@ def test_fl6_html_section_is_zh(fl2_checkup):
 
 def test_fl6_json_gains_only_feel(fl2_checkup):
     _, _, r, _ = fl2_checkup
-    assert list(r)[-1] == "feel"
+    assert [k for k in r if k != "anoint"][-1] == "feel"     # the anoint key (AN6) is appended after it
     assert {"groups", "buttons", "counts", "always_on", "keep_up_cpm", "states", "enemy_states", "sustain"} <= set(r["feel"])
 
 

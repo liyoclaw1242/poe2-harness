@@ -962,7 +962,8 @@ def _next_rows(nx):
     return [(", ".join(t), n) for t, n in out], dmg
 
 
-def _render_next(nx, cite):
+def _render_next(nx, cite, after=None):
+    """after: printed right after the Next passives table (the anoint section)."""
     def per_pt(n):
         m = n.get("mult")
         return f"+{100 * (m - 1) / n['cost']:.1f}%/pt" if m and m > 1 + nx["noise"] else "—"
@@ -976,6 +977,8 @@ def _render_next(nx, cite):
                [(t, n["name"], n["cost"], fx(n.get("mult")), per_pt(n), _delta(n["life"]), _delta(n["es"]),
                  _delta(n["res"]), _rate(n.get("regen") or 0, signed=True)) for t, n in rows])
         print("\nEach group is sorted by its own gain per point " + cite("alone") + ".")
+    if after:
+        after()
     name = nx.get("ascendancyName")
     if not name or name == "None":
         return False
@@ -1001,6 +1004,95 @@ def _render_next(nx, cite):
     _table(("notable", "pts", "main skill", "life", "ES", "ele res", "mana regen", "mana cost", "mana"), rows)
     print("\n" + cite("asc") + " " + cite("mana"))
     return cost_changed
+
+
+ANOINT_NOTES = (
+    "Each row is measured alone: the notable granted on the amulet with no path, against the build without the anoint "
+    "it would replace; rows are not additive.",
+    "Emotion prices are not looked up (no network).",
+    "The recipe (three Liquid Emotions, in PoB's order) is PoB's data.",
+    "Whether a corrupted or unique amulet can be instilled is not modelled.",
+    "Level is the highest emotion's drop level, not a price; Potent emotions are marked `Potent`.",
+    "A notable whose stats PoB parses only in part is measured only for what PoB parses.",
+    "Conditional notables follow the export's configuration.",
+)
+ANOINT_ENCHANT_NOTE = ("This build counts allocated notables, so every row is measured with the amulet's "
+                       "`Allocates <notable>` line itself (PoB does not count an anoint as an allocated notable).")
+ANOINT_CORRUPTED = "corrupted: can it still be instilled? not modelled"
+ANOINT_ALSO = "can also be instilled; not ranked separately — the same list applies"
+ANOINT_RESOLVES_ELSEWHERE = " (its name resolves to another node in PoB)"
+
+
+def _anoint_recipe(x):
+    return " + ".join(e["name"] for e in x.get("recipe") or []) or "—"
+
+
+def _anoint_level(x):
+    lvl = x.get("level")
+    if lvl is None:
+        return "—"
+    return f"{lvl}, Potent" if x.get("potent") else str(lvl)
+
+
+def _anoint_current(a):
+    """The current-anoint line(s) of the section."""
+    am = a["amulet"]
+    if not am["filled"]:
+        return ["No amulet equipped: every row is measured on the build as is and needs an amulet."]
+    def one(x):
+        if x.get("unresolved"):
+            return f"`{x['unresolved']}` (not a notable PoB resolves; not measured)"
+        return f"{x['name']} {fx(x.get('mult'))} ({_anoint_recipe(x)}; level {_anoint_level(x)})"
+    lines = []
+    anoints = a.get("anoints") or []
+    slots = f" ({am['slots']} instill slots)" if am["slots"] > 1 else ""
+    if not anoints:
+        lines.append(f"Amulet: {am['name']}{slots}; no anoint: every row is measured on the build as is.")
+    elif len(anoints) == 1 and am["slots"] == 1:
+        x = anoints[0]
+        tail = "; every row replaces it." if a.get("replaced") else "; every row is measured on the build as is."
+        lines.append(f"Amulet: {am['name']}; current anoint: {one(x)}{tail}")
+    else:
+        lines.append(f"Amulet: {am['name']}{slots}; anoints: " + "; ".join(one(x) for x in anoints) + ".")
+        if a.get("free_slot"):
+            lines.append("An instill slot is free: every row is measured on top of the build as is.")
+        elif a.get("replaced"):
+            lines.append(f"Every slot is full: every row replaces the lowest-multiple anoint, {a['replaced']}.")
+    if am.get("corrupted"):
+        lines.append(f"Note: {ANOINT_CORRUPTED}.")
+    return lines
+
+
+def render_anoint(a, heading="### Anoint (amulet)"):
+    """The anoint section (gates AN6/AN7/AN9/AN12): the current anoint, the shown rows, the unmeasured line, notes."""
+    print(f"\n{heading}")
+    for line in _anoint_current(a):
+        print(line)
+    for o in a.get("also_instillable") or []:
+        print(f"{o['slot']}: {o['name']} {ANOINT_ALSO}.")
+    rows = a.get("rows") or []
+    skill = a.get("main_skill") or "the main skill"
+    if not rows:
+        print(f"No anointable notable adds to {skill} or to life, energy shield or resistances.")
+    else:
+        _table(("best for", "notable", "main skill", "life", "ES", "ele res", "mana regen", "recipe", "level",
+                "tree pts"),
+               [(", ".join(x["best_for"]), x["name"] + (ANOINT_RESOLVES_ELSEWHERE if x.get("name_unresolved") else ""),
+                 fx(x.get("mult")), _delta(x["life"]), _delta(x["es"]), _delta(x["res"]),
+                 _rate(x.get("regen") or 0, signed=True), _anoint_recipe(x), _anoint_level(x),
+                 x.get("path") if x.get("path") is not None else "—") for x in rows])
+        print(f"\nMain skill = {skill} value; {a['candidates']} notables can be instilled, the main-skill group is "
+              "sorted by its multiple, the others by their own gain.")
+    if a.get("unmeasured"):
+        print(f"{a['unmeasured']} notables PoB cannot calculate (not ranked): " + ", ".join(a["unmeasured_names"]) + ".")
+    notes = list(ANOINT_NOTES) + ([ANOINT_ENCHANT_NOTE] if a.get("mode") == "enchant" else [])
+    print("\nAnoint notes:\n" + "\n".join(f"- {n}" for n in notes))
+
+
+def cmd_anoint(args):
+    """Which notable to instill on the amulet, measured on the build's main skill."""
+    from . import checkup
+    emit(args, checkup.anoint_build(args.build, top=args.top, verbose=args.verbose), render_anoint)
 
 
 def _support_diff(sc):
@@ -1503,7 +1595,10 @@ def render_checkup(r):
         if not top and not idle:
             print("No allocated node is measured.")
 
-    cost_changed = _render_next(nx, cite) if nx else False
+    ano = (lambda: render_anoint(r["anoint"])) if r.get("anoint") else None
+    cost_changed = _render_next(nx, cite, ano) if nx else False
+    if ano and not nx:
+        ano()
 
     # ---- Gear
     gear = r.get("gear")
@@ -1745,7 +1840,7 @@ def cmd_checkup(args):
     """What to change on a leveling character, measured on its own build."""
     from . import checkup
     r = checkup.run(args.build, top=args.top, spirit=not args.no_spirit, verbose=args.verbose, nxt=not args.no_next,
-                    gear_check=not args.no_gear, act=args.act)
+                    gear_check=not args.no_gear, act=args.act, anoint_top=args.anoint_top)
     if args.guide:
         r["guide"] = checkup.guide(args.build, r, verbose=args.verbose)
         emit(args, r, render_guide)
@@ -2101,7 +2196,11 @@ def main(argv=None):
                         "runs the guide pass; stdout is unchanged")
     p.add_argument("--no-icons", action="store_true",
                    help="with --html: no skill or passive icons (Grinding Gear Games' art) in the page, e.g. to share it")
+    p.add_argument("--anoint-top", type=int, default=8, help="main-skill rows in the Anoint (amulet) section")
     p.set_defaults(fn=cmd_checkup)
+    p = build_cmd("anoint", cmd_anoint, "amulet anoint (Instill): every anointable notable measured alone on the build")
+    p.add_argument("--top", type=int, default=15, help="main-skill rows (default 15)")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="raw JSON output")
     p = sub.add_parser("feel", help="play feel: buttons, kept-up states and mana per build, side by side (no ranking)")
     p.add_argument("builds", nargs="+", help="files (.code/.xml), share codes or pobb.in links")
     p.set_defaults(fn=cmd_feel)

@@ -3545,6 +3545,247 @@ function commands.feel_skills(req)
 	return res
 end
 
+-- ---------------------------------------------------------------------------
+-- Anoint (Instill), gates AN1-AN13 in docs/research/2026-12-02-anoint.md: every anointable notable measured alone on
+-- the amulet, granted with no path (PoB's misc calculator addNodes), against a base with the amulet's anoint removed
+-- by node id (removeNodes = { [id] = true }, CalcSetup.lua:1763). When the build counts allocated notables
+-- (Multiplier:AllocatedNotable) addNodes would count the anoint and PoB's enchant does not (CalcSetup.lua:1104-1108,
+-- 1759-1766), so then every row is measured by the enchant line itself (repItem on a calculator of its own, never with
+-- requirementsItems: CalcSetup.lua:1182 ignores repItem under it).
+-- ---------------------------------------------------------------------------
+local ANOINT_FAST = { requirementsItems = true, requirementsGems = true, skipEHP = true }
+local ANOINT_ITEM = { requirementsGems = true, skipEHP = true }   -- repItem rows: items rebuilt on every call
+
+-- recipe short name ("Ire") -> { name = full currency name, level = tier level, potent }: by suffix among the
+-- non-radius entries of data.emotions (Modules/Data.lua:720); unique for all 13
+local function anointEmotion(short, cache)
+	if cache[short] then return cache[short] end
+	local hit, n = nil, 0
+	for _, e in pairs(data.emotions or {}) do
+		if e.radiusJewel == false and e.name:sub(-(#short + 1)) == " " .. short then hit, n = e, n + 1 end
+	end
+	local r = (hit and n == 1) and { name = hit.name, level = hit.tierLevel, potent = hit.name:match("^Potent ") ~= nil }
+		or { name = short, level = json.null, potent = false, unresolved = true }
+	cache[short] = r
+	return r
+end
+
+local function tagsAllocatedNotable(mod)
+	for _, tag in ipairs(mod) do
+		if type(tag) == "table" and tag.type == "Multiplier"
+			and (tag.var == "AllocatedNotable" or (tag.varList and table.concat(tag.varList, ","):find("AllocatedNotable", 1, true))) then
+			return true
+		end
+	end
+	return false
+end
+
+local function modDBCountsNotables(db)
+	while db do
+		for _, list in pairs(db.mods or {}) do
+			for _, mod in ipairs(list) do
+				if tagsAllocatedNotable(mod) then return true end
+			end
+		end
+		db = db.parent
+	end
+	return false
+end
+
+local function nodeCountsNotables(node)
+	for _, mod in ipairs(node.modList or {}) do
+		if tagsAllocatedNotable(mod) then return true end
+	end
+	return false
+end
+
+-- req.group: the check-up's main group (default: the build's selected group). The build's state is restored.
+function commands.anoint_candidates(req)
+	local savedMain = build.mainSocketGroup
+	if req.group then build.mainSocketGroup = req.group end
+	recalc()
+	local spec = build.spec
+	local env = build.calcsTab.mainEnv
+	local granted = env.grantedPassives or {}
+	local slot = build.itemsTab.slots["Amulet"]
+	local item = slot and slot.selItemId and slot.selItemId ~= 0 and build.itemsTab.items[slot.selItemId] or nil
+	local enchantMode = modDBCountsNotables(env.player and env.player.modDB)
+		or (env.minion and modDBCountsNotables(env.minion.modDB)) or false
+
+	-- the amulet: slots, its anoints (enchant lines only), corrupted, the other items that can be instilled
+	local slots = 1
+	if item then
+		if item.canHaveTwoEnchants then slots = slots + 1 end
+		if item.canHaveThreeEnchants then slots = slots + 1 end
+		if item.canHaveFourEnchants then slots = slots + 1 end
+	end
+	local amulet = { filled = item ~= nil, name = item and item.name or json.null, corrupted = item and item.corrupted or false,
+		slots = slots, has_anoint = false }
+	local cur = {}
+	if item then
+		for i, ml in ipairs(item.enchantModLines or {}) do
+			local nm = ml.line:match("^Allocates (.+)$")
+			if nm then
+				local node = spec:ResolveGrantedPassiveNodes(nm)[1]
+				cur[#cur + 1] = { line = ml.line, name = nm, index = i, node = node }
+			end
+		end
+	end
+	amulet.has_anoint = #cur > 0
+	local others = {}
+	for slotName, it in pairs(activeEquipSlots()) do
+		if slotName ~= "Amulet" and it.canBeAnointed then others[#others + 1] = { slot = slotName, name = it.name } end
+	end
+	table.sort(others, function(a, b) return a.slot < b.slot end)
+
+	local calcFunc = build.calcsTab:GetMiscCalculator()
+	-- repItem rows run on a calculator of their own: its reused environment never carries a replaced amulet into
+	-- calcFunc's accelerated (requirementsItems) calls
+	local itemCalc
+	local function itemFunc()
+		itemCalc = itemCalc or build.calcsTab.calcs.getMiscCalculator(build)
+		return itemCalc
+	end
+	-- the amulet with its enchant lines minus `drop` and plus `add` (both lines), parsed as PoB parses an item
+	local blankRaw = "Rarity: NORMAL\nCrimson Amulet\nImplicits: 0"
+	local function amuletWith(drop, add)
+		local it = new("Item"):Item(item and item:BuildRaw() or blankRaw)
+		it.id = item and item.id or nil
+		local keep = {}
+		for _, ml in ipairs(it.enchantModLines or {}) do
+			if ml.line ~= drop then keep[#keep + 1] = { enchant = true, line = ml.line } end
+		end
+		if add then keep[#keep + 1] = { enchant = true, line = add } end
+		it.enchantModLines = keep
+		it:BuildAndParseRaw()
+		return it
+	end
+	local function res(o)
+		return (o.FireResist or 0) + (o.ColdResist or 0) + (o.LightningResist or 0)
+	end
+	local function regen(o) return o.NetManaRegen or o.ManaRegenRecovery or 0 end
+	-- one measurement: the check-up's value and the four columns, read before the next call reuses the output table
+	local function measure(func, override, opts)
+		local v = setsValue(func, {}, override, opts)
+		local o = func(override, false, opts)
+		return { v = v or 0, life = o.Life or 0, es = o.EnergyShield or 0, res = res(o), regen = regen(o) }
+	end
+	local function delta(a, b, extra)
+		local r = { mult = b.v > 0 and a.v / b.v or json.null, life = a.life - b.life, es = a.es - b.es, res = a.res - b.res,
+			regen = a.regen - b.regen }
+		for k, v in pairs(extra or {}) do r[k] = v end
+		return r
+	end
+	local function recipeOf(node, cache)
+		local out, lvl, potent = {}, nil, false
+		for _, short in ipairs(node.recipe or {}) do
+			local e = anointEmotion(short, cache)
+			out[#out + 1] = { name = e.name, level = e.level }
+			if type(e.level) == "number" and (not lvl or e.level > lvl) then lvl = e.level end
+			if e.potent then potent = true end
+		end
+		return out, lvl or json.null, potent
+	end
+	local emoCache = {}
+	local function selfResolves(node)
+		local back = spec:ResolveGrantedPassiveNodes(node.dn)[1]
+		return back ~= nil and back.id == node.id
+	end
+
+	-- each current anoint measured the same way as a candidate: its own base (the build without it) + it
+	local currents = {}
+	for _, c in ipairs(cur) do
+		local row
+		if not c.node then
+			row = { name = c.name, unresolved = c.line, line = c.line }
+		else
+			local n = c.node
+			local recipe, lvl, potent = recipeOf(n, emoCache)
+			local extra = { name = n.dn, id = n.id, line = c.line, recipe = recipe, level = lvl, potent = potent or nil,
+				path = n.path and #n.path or json.null }
+			if enchantMode then
+				local b = measure(itemFunc(), { repSlotName = "Amulet", repItem = amuletWith(c.line) }, ANOINT_ITEM)
+				local a = measure(itemFunc(), { repSlotName = "Amulet", repItem = amuletWith(nil, nil) }, ANOINT_ITEM)
+				extra.measured = "enchant"
+				row = delta(a, b, extra)
+			else
+				local b = measure(calcFunc, { removeNodes = { [n.id] = true } }, ANOINT_FAST)
+				local a = measure(calcFunc, { removeNodes = { [n.id] = true }, addNodes = { [n] = true } }, ANOINT_FAST)
+				extra.measured = "addNodes"
+				row = delta(a, b, extra)
+			end
+		end
+		currents[#currents + 1] = row
+	end
+
+	-- the base: as is with a free instill slot (or no amulet); otherwise without the lowest-multiple current anoint
+	local replaced
+	if item and #cur >= slots then
+		for _, row in ipairs(currents) do
+			if row.id and (not replaced or (row.mult ~= json.null and (replaced.mult == json.null or row.mult < replaced.mult))) then
+				replaced = row
+			end
+		end
+	end
+	local baseFastOv = replaced and { removeNodes = { [replaced.id] = true } } or {}
+	local baseFast = measure(calcFunc, baseFastOv, ANOINT_FAST)
+	local baseItem
+	local function itemBase()
+		baseItem = baseItem or measure(itemFunc(), { repSlotName = "Amulet",
+			repItem = amuletWith(replaced and replaced.line or nil) }, ANOINT_ITEM)
+		return baseItem
+	end
+	if enchantMode then itemBase() end
+	local curMult = replaced and replaced.mult ~= json.null and replaced.mult or 1
+
+	local rows, unmeasured = {}, {}
+	for id, node in pairs(spec.nodes) do
+		if node.type == "Notable" and node.recipe and #node.recipe >= 1 and not node.ascendancyName and not node.alloc
+			and not granted[id] then
+			if node.modKey == "" then
+				unmeasured[#unmeasured + 1] = node.dn
+			else
+				local recipe, lvl, potent = recipeOf(node, emoCache)
+				local extra = { name = node.dn, id = node.id, recipe = recipe, level = lvl, potent = potent or nil,
+					path = node.path and #node.path or json.null }
+				local own = selfResolves(node)
+				if not own then extra.name_unresolved = true end
+				local r
+				if (enchantMode or nodeCountsNotables(node)) and own then
+					local ov = { repSlotName = "Amulet", repItem = amuletWith(replaced and replaced.line or nil, "Allocates " .. node.dn) }
+					extra.measured = "enchant"
+					r = delta(measure(itemFunc(), ov, ANOINT_ITEM), itemBase(), extra)
+				else
+					local ov = { addNodes = { [node] = true } }
+					if replaced then ov.removeNodes = { [replaced.id] = true } end
+					extra.measured = "addNodes"
+					r = delta(measure(calcFunc, ov, ANOINT_FAST), baseFast, extra)
+				end
+				r.beats_current = r.mult ~= json.null and r.mult > curMult
+				rows[#rows + 1] = r
+			end
+		end
+	end
+	-- multiples equal to 1e-10 tie (floating noise between two calculations never decides the order)
+	local function q(m) return m ~= json.null and math.floor(m * 1e10 + 0.5) or -1 end
+	table.sort(rows, function(a, b)
+		local ma, mb = q(a.mult), q(b.mult)
+		if ma ~= mb then return ma > mb end
+		return tieBreak(a, b)
+	end)
+	table.sort(unmeasured)
+	table.sort(currents, function(a, b) return (a.name or "") < (b.name or "") end)
+
+	build.mainSocketGroup = savedMain
+	recalc() -- node and item overrides leave later fast calcs stale until the next full calculation
+	return { base = baseFast.v, base_item = baseItem and baseItem.v or json.null, noise = NEXT_NOISE,
+		mode = enchantMode and "enchant" or "addNodes", amulet = amulet,
+		current = replaced or (#currents > 0 and currents[1]) or json.null, anoints = currents,
+		replaced = replaced and replaced.name or json.null, free_slot = item ~= nil and #cur < slots,
+		needs_amulet = item == nil, also_instillable = others, rows = rows,
+		candidates = #rows + #unmeasured, unmeasured = #unmeasured, unmeasured_names = unmeasured }
+end
+
 function commands.eval(req)
 	local f = assert(loadstring(req.code))
 	setfenv(f, setmetatable({ recalc = recalc, skillDps = skillDps, req = req }, { __index = _G }))

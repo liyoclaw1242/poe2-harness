@@ -69,6 +69,7 @@ harness/tools/                 research scripts (build harvesting, overnight sca
 
 - 頁面沒有 script，也不連網（Content-Security-Policy 由瀏覽器強制）；同一份資料產生同樣的位元組。
 - 健檢多了「操作手感」段落（`### Play feel`）：依 PoB 技能類型列出要按幾個鍵、哪些要維持、哪些常駐；`feel <build> [<build> ...]` 把多個 build 並列比較，不排名、不給結論。
+- 健檢多了「項鍊灌注」段落（`### Anoint (amulet)`）：每個可灌注的核心天賦由 PoB 在你的 build 上單獨量測（取代目前的灌注），附配方與情緒等級；`anoint <build>` 單獨列出（`--top N`，預設 15），不查價格。
 - 技能與天賦圖示是 Grinding Gear Games 的美術，執行時才從本機的 PoB（`vendor/`）解碼並嵌入**你自己的**檔案；本專案不收錄任何圖檔。這樣的檔案僅供個人使用，要分享時請加 `--no-icons`。技能圖示依 PoB 寶石資料（`Data/Gems.lua` 的 grantedEffectId）對應；天賦圖示取自 PoB 最新的天賦樹版本（`GameVersions.lua` 的最後一版），角色若用舊版天賦樹，個別節點可能顯示佔位圖。輔助寶石在 PoB 沒有圖示，以寶石顏色顯示；裝備欄位圖示是本專案原創的線條圖。
 - 解碼 PoB 的 zstd 圖集：Python 3.14 內建 `compression.zstd`；3.11–3.13 可安裝選用套件 `pip install 'pob-agent[icons]'`（`backports.zstd`），或系統上有 `zstd` 指令即可。都沒有時頁面改用佔位圖，stderr 會多一行說明。
 

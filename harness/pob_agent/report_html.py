@@ -281,6 +281,37 @@ L = {
     "fl_note_4": "{blink} 取代閃避翻滾：會列出，並標示「取代閃避翻滾」。",
     "fl_note_5": "印記在觸發時消耗，所以印記的間隔是上限。",
     "fl_note_6": "操作手感不計入任何價值、分數或排名。",
+    # anoint section (rendered from r["anoint"], not captured); emotion names stay English
+    "toc_anoint": "項鍊灌注", "h_anoint": "項鍊灌注（<span lang=\"en\">Instill</span>）",
+    "an_none": "未裝備項鍊：每一列都以目前的 build 量測，且需要一條項鍊。",
+    "an_slots": "（{n} 個灌注欄位）",
+    "an_no_anoint": "項鍊：{name}{slots}；沒有灌注：每一列都以目前的 build 量測。",
+    "an_current": "項鍊：{name}；目前的灌注：{cur}；每一列都取代它。",
+    "an_current_asis": "項鍊：{name}；目前的灌注：{cur}；每一列都以目前的 build 量測。",
+    "an_multi": "項鍊：{name}{slots}；灌注：{list}。",
+    "an_one": "{name} {x}（{recipe}；等級 {lvl}）",
+    "an_unresolved": "{line}（PoB 無法解析為天賦，未量測）",
+    "an_free": "有空的灌注欄位：每一列都加在目前的 build 上量測。",
+    "an_full": "欄位已滿：每一列都取代倍數最低的灌注 {name}。",
+    "an_corrupted": "注意：已汙染：是否仍可灌注？未模擬。",
+    "an_also": "{slot}：{name} 也可以灌注；不另外排名，適用同一份清單。",
+    "an_col_recipe": "配方", "an_col_level": "等級", "an_col_path": "天賦樹點數",
+    "an_potent": "{lvl}，<span lang=\"en\">Potent</span>",
+    "an_elsewhere": "（PoB 會把此名稱解析為另一個天賦）",
+    "an_no_rows": "沒有可灌注的天賦會增加 {skill}，或生命、能量護盾、抗性。",
+    "an_foot": "主技能 = {skill} 的價值；共 {n} 個天賦可以灌注，主技能組依倍數排序，其他組依各自的增益排序。",
+    "an_unmeasured": "{n} 個天賦 PoB 無法計算（不排名）：{names}。",
+    "an_notes": "灌注註解：",
+    # anoint notes, same order and content as cli.ANOINT_NOTES, then cli.ANOINT_ENCHANT_NOTE
+    "an_note_0": "每一列都單獨量測：該天賦不需路徑、直接賦予在項鍊上，對比移除將被取代之灌注的 build；各列不可相加。",
+    "an_note_1": "不查詢情緒的價格（不連網）。",
+    "an_note_2": "配方（三個液態情緒，依 PoB 的順序）來自 PoB 的資料。",
+    "an_note_3": "未模擬已汙染或傳奇項鍊是否仍可灌注。",
+    "an_note_4": "等級是配方中最高情緒的掉落等級，不是價格；<span lang=\"en\">Potent</span> 情緒會標示。",
+    "an_note_5": "PoB 只解析部分屬性的天賦，只量測 PoB 解析的部分。",
+    "an_note_6": "有條件的天賦依匯出 build 的設定計算。",
+    "an_note_enchant": "此 build 會計算已配置的核心天賦數量，所以每一列都以項鍊上的 <code>Allocates &lt;notable&gt;</code> "
+                       "詞綴本身量測（PoB 不把灌注算作已配置的核心天賦）。",
 }
 
 
@@ -1090,7 +1121,7 @@ def render(r: dict, icons=None, names=None) -> str:
     add(f'<header class="top"><div class="eyebrow">{L["eyebrow"]}</div><h1>{title}</h1>'
         f'<div class="chips">{"".join(chips)}</div></header>')
     toc = [("do", "toc_do"), ("skills", "toc_skills")] + ([("feel", "toc_feel")] if r.get("feel") else []) + \
-        [("passives", "toc_passives"), ("gear", "toc_gear")]
+        [("passives", "toc_passives")] + ([("anoint", "toc_anoint")] if r.get("anoint") else []) + [("gear", "toc_gear")]
     if gd is not None:
         toc.append(("jewels", "toc_jewels"))
     toc += [("sustain", "toc_sustain")] + ([("survival", "toc_survival")] if r.get("survival") else []) + [("notes", "toc_notes")]
@@ -1341,6 +1372,9 @@ def render(r: dict, icons=None, names=None) -> str:
         add(f"<h3>{h}</h3>" + p.lines(lines, tabs, lambda ci, c, rw: node_cell(ci, c, rw, 0)))
     add("</section>")
 
+    if r.get("anoint"):
+        add(render_anoint(p, r["anoint"]))
+
     # ---- 3. gear
     add(f'<section class="sec" id="gear"><h2><span class="n">3</span>{L["h_gear"]}</h2>')
     if gd is not None:
@@ -1563,6 +1597,81 @@ def render_feel(p, fl) -> str:
     out.append(f'<p class="small">{L["fl_notes"]}</p><ul class="plain">'
                + "".join("<li>" + L[f"fl_note_{i}"].format(grim=p.name("gems", "Grim Feast"), blink=p.name("gems", "Blink"))
                          + "</li>" for i in range(len(cli.FEEL_NOTES))) + "</ul></section>")
+    return "".join(out)
+
+
+def render_anoint(p, a) -> str:
+    """The anoint section from r["anoint"] (the dict the text section prints), in zh-TW; notable names as "中文 English",
+    emotion and item names in English."""
+    out = [f'<section class="sec" id="anoint"><h2><span class="n">+</span>{L["h_anoint"]}</h2>']
+    am = a["amulet"]
+
+    def en(t):
+        return f'<span lang="en">{esc(t)}</span>'
+
+    def recipe(x):
+        return " + ".join(en(e["name"]) for e in x.get("recipe") or []) or '<span class="muted">—</span>'
+
+    def level(x):
+        lvl = x.get("level")
+        if lvl is None:
+            return '<span class="muted">—</span>'
+        return L["an_potent"].format(lvl=esc(lvl)) if x.get("potent") else esc(lvl)
+
+    def one(x):
+        if x.get("unresolved"):
+            return L["an_unresolved"].format(line=f"<code>{esc(x['unresolved'])}</code>")
+        return L["an_one"].format(name=p.name("passives", x["name"]), x=mult_span(x.get("mult")), recipe=recipe(x),
+                                  lvl=level(x))
+    lines = []
+    anoints = a.get("anoints") or []
+    if not am["filled"]:
+        lines.append(L["an_none"])
+    else:
+        name = en(am["name"])
+        slots = L["an_slots"].format(n=esc(am["slots"])) if am["slots"] > 1 else ""
+        if not anoints:
+            lines.append(L["an_no_anoint"].format(name=name, slots=slots))
+        elif len(anoints) == 1 and am["slots"] == 1:
+            lines.append(L["an_current" if a.get("replaced") else "an_current_asis"].format(name=name, cur=one(anoints[0])))
+        else:
+            lines.append(L["an_multi"].format(name=name, slots=slots, list=L["sep"].join(one(x) for x in anoints)))
+            if a.get("free_slot"):
+                lines.append(L["an_free"])
+            elif a.get("replaced"):
+                lines.append(L["an_full"].format(name=p.name("passives", a["replaced"])))
+        if am.get("corrupted"):
+            lines.append(L["an_corrupted"])
+    for o in a.get("also_instillable") or []:
+        lines.append(L["an_also"].format(slot=p.slot(o["slot"]), name=en(o["name"])))
+    out += [f'<p class="small">{x}</p>' for x in lines]
+    rows = a.get("rows") or []
+    skill = p.name("gems", a["main_skill"]) if a.get("main_skill") else L["t_main"]
+    if not rows:
+        out.append(f'<p class="small">{L["an_no_rows"].format(skill=skill)}</p>')
+    else:
+        best = {"main skill": L["t_main"], "life + ES": L["t_tough"], "resistances": L["t_res"]}
+        head = [L["col_best for"], L["col_notable"], L["col_main skill"], L["col_life"], L["col_ES"], L["col_ele res"],
+                L["col_mana regen"], L["an_col_recipe"], L["an_col_level"], L["an_col_path"]]
+        num = lambda t: f'<span class="num">{esc(t)}</span>' if t != "—" else '<span class="muted">—</span>'
+        body = []
+        for x in rows:
+            nm = (f'<span class="nm">{p.node_ic(x.get("id"), name=x["name"])}{p.name("passives", x["name"])}</span>'
+                  + (L["an_elsewhere"] if x.get("name_unresolved") else ""))
+            cells = ['<span class="tag">' + L["enum"].join(best.get(b) or esc(b) for b in x["best_for"]) + "</span>", nm,
+                     mult_span(x.get("mult")), num(cli._delta(x["life"])), num(cli._delta(x["es"])),
+                     num(cli._delta(x["res"])), num(cli._rate(x.get("regen") or 0, signed=True)), recipe(x), level(x),
+                     num(str(x["path"]) if x.get("path") is not None else "—")]
+            body.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+        out.append('<div class="scroll"><table><thead><tr>' + "".join(f"<th>{h}</th>" for h in head) + "</tr></thead><tbody>"
+                   + "".join(body) + "</tbody></table></div>")
+        out.append(f'<p class="muted small">{L["an_foot"].format(skill=skill, n=esc(a["candidates"]))}</p>')
+    if a.get("unmeasured"):
+        out.append('<p class="muted small">' + L["an_unmeasured"].format(
+            n=esc(a["unmeasured"]), names=L["enum"].join(p.name("passives", n) for n in a["unmeasured_names"])) + "</p>")
+    keys = [f"an_note_{i}" for i in range(len(cli.ANOINT_NOTES))] + (["an_note_enchant"] if a.get("mode") == "enchant" else [])
+    out.append(f'<p class="small">{L["an_notes"]}</p><ul class="plain">' + "".join(f"<li>{L[k]}</li>" for k in keys)
+               + "</ul></section>")
     return "".join(out)
 
 

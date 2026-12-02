@@ -664,8 +664,55 @@ def feel_build(build: str, verbose: bool = False) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Anoint (Instill), gates AN1-AN13 in docs/research/2026-12-02-anoint.md: every notable an amulet can be instilled
+# with, measured alone by PoB on the player's build.
+
+ANOINT_TOP = 8          # main-skill rows the check-up shows (--anoint-top)
+ANOINT_GROUP = 3        # rows in the life + ES and the resistance groups, as the next-passives table
+
+
+def anoint_shown(raw: dict, top: int = ANOINT_TOP) -> list[dict]:
+    """The rows the section shows, in table order, each with `best_for`: the top rows for the main skill (the RPC's
+    order), then the top 3 by life + ES and by resistance; a notable picked by two groups is one row naming both."""
+    rows, noise = raw["rows"], raw["noise"]
+    dmg = [x for x in rows if x.get("mult") and x["mult"] > 1 + noise][:max(0, top)]
+    tough = sorted((x for x in rows if x["life"] + x["es"] > 0),
+                   key=lambda x: (-(x["life"] + x["es"]), x["name"], x["id"]))[:ANOINT_GROUP]
+    res = sorted((x for x in rows if x["res"] > 0), key=lambda x: (-x["res"], x["name"], x["id"]))[:ANOINT_GROUP]
+    out, seen = [], {}
+    for title, lst in (("main skill", dmg), ("life + ES", tough), ("resistances", res)):
+        for x in lst:
+            if x["id"] in seen:
+                seen[x["id"]]["best_for"].append(title)
+                continue
+            seen[x["id"]] = dict(x, best_for=[title])
+            out.append(seen[x["id"]])
+    return out
+
+
+def anoint_section(eng, group: int | None, main_skill: str | None, top: int = ANOINT_TOP) -> dict:
+    """anoint_candidates on the loaded build (its state is restored by the RPC), with only the shown rows kept."""
+    raw = eng.call("anoint_candidates", **({"group": group} if group else {}))
+    out = {k: v for k, v in raw.items() if k != "rows"}
+    out["main_skill"] = main_skill
+    out["rows"] = anoint_shown(raw, top)
+    return out
+
+
+def anoint_build(build: str, top: int = 15, verbose: bool = False) -> dict:
+    """The `anoint` command: the build loaded and prepared as the check-up prepares it, its highest-value group as
+    the main skill."""
+    with Engine(verbose) as eng:
+        eng.call("load", **sources.resolve(build))
+        eng.call("checkup_prepare")
+        groups = sorted(eng.call("checkup_groups")["groups"], key=lambda g: -g["value"])
+        main = groups[0] if groups else None
+        return anoint_section(eng, main["index"] if main else None, main["skill"] if main else None, top)
+
+
 def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nxt: bool = True,
-        gear_check: bool = True, act: str | None = None) -> dict:
+        gear_check: bool = True, act: str | None = None, anoint_top: int = ANOINT_TOP) -> dict:
     """act: '1'..'6' or 'endgame' (ACT_PENALTY): resistances at that penalty, with the endgame ones beside."""
     with Engine(verbose) as eng:
         info = eng.call("load", **sources.resolve(build))
@@ -687,6 +734,8 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         # next passives / next ascendancy trial / mana sustain / empty jewel sockets (after checkup_value: the call
         # selects the main group the same way)
         nexts = eng.call("checkup_next", group=main[0]["index"]) if main and nxt else None
+        # anoint: every anointable notable measured alone on the amulet (the RPC restores the build's state)
+        ano = anoint_section(eng, main[0]["index"], main[0]["skill"], anoint_top) if main else None
         th = eng.call("thresholds", label=True, **({"penalty": ACT_PENALTY[act]} if act else {}))
         unmet = eng.call("checkup_unmet_requirements", **({"group": main[0]["index"]} if main else {}))["items"]
         # the state `thresholds` reads: after checkup_prepare, the main group selected; no configuration set
@@ -725,6 +774,7 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
     if nexts:
         fl["sustain"] = nexts["sustain"]    # the verdict the check-up prints, unchanged
     out["feel"] = fl
+    out["anoint"] = ano
     return out
 
 
