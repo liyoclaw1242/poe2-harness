@@ -20,6 +20,7 @@ import json
 import re
 from pathlib import Path
 
+from . import enablers
 from . import switch
 from .drops import max_level_for  # noqa: F401 (re-exported: the stages' tier caps use the same function)
 from .engine import Engine, EngineError
@@ -595,6 +596,74 @@ def survival_section(eng) -> dict:
     return survival(eng.call("checkup_survival"))
 
 
+# ---------------------------------------------------------------------------
+# Play feel (gates in docs/research/2026-12-02-play-feel.md): what the build asks the player to press and to keep up,
+# from PoB's skill types. It enters no value, score or ranking.
+
+FEEL_KINDS = ("main", "keep up", "cooldown", "channel", "other")
+FEEL_FLAT = 1e-6   # a ramp option whose highest and lowest DPS differ by less than this share does not change the skill
+
+
+def feel_assemble(raw: dict, backed: dict) -> dict:
+    """feel_skills output + the enabler map (config var -> piece) -> button counts and kept-up states."""
+    groups = raw["groups"]
+    counts = {k: 0 for k in FEEL_KINDS}
+    for g in groups:
+        if not g["always_on"]:
+            counts[g["kind"]] += 1
+    keep_cpm = sum(g.get("casts_per_minute") or 0 for g in groups if not g["always_on"] and g["kind"] == "keep up")
+    states, enemy = [], []
+    for s in raw.get("states") or []:
+        lo, hi = s["low"], s["high"]
+        if abs(hi - lo) <= FEEL_FLAT * max(abs(hi), abs(lo), 1):
+            continue
+        first, last, at = s["first"], s["last"], s.get("at_current")
+        row = {"var": s["var"], "label": s["label"].strip().rstrip(":").rstrip(), "type": s["type"],
+               "current": s.get("current"), "low": lo, "high": hi, "first": first, "last": last,
+               "gain": last["dps"] / first["dps"] if first["dps"] else None,
+               "gain_now": at / first["dps"] if at is not None and first["dps"] else None}
+        if s["enemy"]:
+            enemy.append(row)
+        else:
+            row["kept_by"] = backed.get(s["var"])
+            states.append(row)
+    return {"main_skill": raw.get("mainSkill"), "groups": groups, "buttons": sum(counts.values()), "counts": counts,
+            "always_on": sum(1 for g in groups if g["always_on"]), "keep_up_cpm": keep_cpm, "states": states,
+            "enemy_states": enemy, "not_modelled": sum(1 for x in states if not x["kept_by"]),
+            "sustain": raw.get("sustain")}
+
+
+def feel(eng, main_group: int | None = None, main_skill: str | None = None, sustain: bool = False) -> dict:
+    """Play feel of the loaded build (its state is restored by the RPC). main_group / main_skill: the group the check-up
+    analyses as main and its skill (default: the build's selected group). sustain: also compute that group's mana
+    verdict as the check-up computes it (callers whose check-up already has it leave it off)."""
+    req = {}
+    if main_group:
+        req["mainGroup"] = main_group
+        if sustain:
+            req["sustainGroup"] = main_group
+    raw = eng.call("feel_skills", **req)
+    out = feel_assemble(raw, enablers.backed_vars(enablers.measure(eng)))
+    if main_skill:
+        out["main_skill"] = main_skill
+    out["sustain_skill"] = main_skill if main_group else None
+    return out
+
+
+def feel_build(build: str, verbose: bool = False) -> dict:
+    """The `feel` command for one build: loaded and prepared as the check-up prepares it, so the mana verdict is the
+    check-up's (its highest-value group)."""
+    with Engine(verbose) as eng:
+        info = eng.call("load", **sources.resolve(build))
+        eng.call("checkup_prepare")
+        groups = sorted(eng.call("checkup_groups")["groups"], key=lambda g: -g["value"])
+        out = feel(eng, groups[0]["index"] if groups else None, groups[0]["skill"] if groups else None, sustain=True)
+    asc = info.get("ascendancy")
+    out["class"] = info.get("className")
+    out["ascendancy"] = asc if asc and asc != "None" else None
+    return out
+
+
 def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nxt: bool = True,
         gear_check: bool = True, act: str | None = None) -> dict:
     """act: '1'..'6' or 'endgame' (ACT_PENALTY): resistances at that penalty, with the endgame ones beside."""
@@ -606,6 +675,7 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         sup_tier = max_level_for(level, switch.SUPPORT_DROP)
         groups = sorted(eng.call("checkup_groups")["groups"], key=lambda g: -g["value"])
         main = groups[:top]
+        fl = feel(eng, main[0]["index"] if main else None, main[0]["skill"] if main else None, sustain=not nxt)
         spreader = next((g["index"] for g in groups if g["skill"] in leveling.SPREAD), None)
         for g in main:
             # a skill granted by an item (a wand's Chaos Bolt) has no gem to level
@@ -652,6 +722,9 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
     if gear_rows is not None:
         out["gear"] = gear_rows
     out["survival"] = surv
+    if nexts:
+        fl["sustain"] = nexts["sustain"]    # the verdict the check-up prints, unchanged
+    out["feel"] = fl
     return out
 
 

@@ -243,7 +243,46 @@ L = {
     "sv_skill": "技能 {name}（<code>{id}</code>）",
     "sv_cond": "；PoB 只在勾選 {cond} 時套用",
     "el_Physical": "物理",
+    # play feel section (rendered from r["feel"], not captured)
+    "toc_feel": "操作手感", "h_feel": "操作手感（按鍵與需維持的狀態）",
+    "fl_head": "按鍵：{n}（主技能 {main}、需維持 {keep}、冷卻 {cd}、引導 {ch}、其他 {other}）；常駐：{m} 組；"
+               "需維持技能每分鐘施放：{x} 次。",
+    "fl_col_group": "技能組", "fl_col_kind": "類型", "fl_col_interval": "間隔", "fl_col_cpm": "每分鐘施放",
+    "fl_col_why": "依據",
+    "fl_k_main": "主技能", "fl_k_keep up": "需維持", "fl_k_cooldown": "冷卻", "fl_k_channel": "引導", "fl_k_other": "其他",
+    "fl_k_always": "常駐",
+    "fl_secs": "{s} 秒", "fl_until": "直到被取代", "fl_upto": "最多每 {s} 秒一次",
+    "fl_w_main": "健檢的主技能組（價值最高）", "fl_w_channel": "<code>Channel</code>：按住施放",
+    "fl_w_invocation": "<code>Invocation</code>：按下以釋放插入的技能", "fl_w_totem": "放置圖騰",
+    "fl_w_other": "手動按下：沒有觸發、冷卻或需維持的類型", "fl_w_cooldown": "冷卻 {cd}",
+    "fl_w_keep_up_no_cooldown": "{kt}，持續時間 {dur}，無冷卻",
+    "fl_w_keep_up_outlasts_cooldown": "{kt}，持續時間 {dur} >= 冷卻 {cd}",
+    "fl_w_keep_up_until_replaced": "{kt}，無持續時間也無冷卻",
+    "fl_w_cooldown_short_duration": "{kt}，持續時間 {dur} < 冷卻 {cd}",
+    "fl_w_cooldown_no_duration": "{kt}，冷卻 {cd}，無持續時間",
+    "fl_kt_cd": "<code>Cooldown</code> 與 <code>Duration</code>，無 <code>Damage</code>",
+    "fl_w_skill": "{name}：{why}", "fl_w_dodge": "取代閃避翻滾", "fl_w_item": "物品：{name}",
+    "fl_states": "需維持的狀態（會改變 {skill} 的 PoB 選項；增益 = {skill} 在掃描最後一點 ÷ 第一點的 DPS）：",
+    "fl_states_none": "需維持的狀態：無（沒有 PoB 層數、階段或條件選項會改變 {skill}）。",
+    "fl_state": "{label} — {gain}；{kept}",
+    "fl_kept_by": "由 {piece} 維持", "fl_not_modelled": "未模擬如何維持",
+    "fl_now_on": "開啟", "fl_now_off": "關閉", "fl_first0": "第一點 DPS 為 0，",
+    "fl_range": "{a} 到 {b}", "fl_range_check": "關閉 → 開啟", "fl_now": "；目前 {v}", "fl_now_gain": "；目前 {v}：{x}",
+    "fl_enemy": "敵人狀態（不是玩家要維持的）：", "fl_enemy_item": "{label} — {gain}",
+    "fl_mana": "魔力，{skill} 連續施放：{verdict}。",
+    "fl_notes": "操作手感註解：",
+    # play feel notes, same order and content as cli.FEEL_NOTES
+    "fl_note_0": "數量來自 PoB 的技能類型（<code>Persistent</code>、<code>Triggered</code>、<code>InbuiltTrigger</code>、"
+                 "<code>UsedByTotem</code>、<code>UsedByProxy</code>、<code>Channel</code> 等）與 PoB 的觸發欄位；"
+                 "移動（閃避翻滾）、走位、施放動作，以及 PoB 沒有標記的觸發都不計入。",
+    "fl_note_1": "「其他」按鍵可能只在特定情況使用（額外的傷害技能、手動放置的圖騰、物品賦予的技能）。",
+    "fl_note_2": "間隔是 PoB 對此 build 計算的技能持續時間，不考慮提前重新施放。",
+    "fl_note_3": "召喚物指令技能（<code>CommandableMinion</code>）與類似 {grim} 的可選主動技能依規則計入。",
+    "fl_note_4": "{blink} 取代閃避翻滾：會列出，並標示「取代閃避翻滾」。",
+    "fl_note_5": "印記在觸發時消耗，所以印記的間隔是上限。",
+    "fl_note_6": "操作手感不計入任何價值、分數或排名。",
 }
+
 
 # notes, same fields as cli.NOTES (and its optional suffixes)
 NOTES_ZH = {
@@ -1050,7 +1089,8 @@ def render(r: dict, icons=None, names=None) -> str:
                      + "</span>")
     add(f'<header class="top"><div class="eyebrow">{L["eyebrow"]}</div><h1>{title}</h1>'
         f'<div class="chips">{"".join(chips)}</div></header>')
-    toc = [("do", "toc_do"), ("skills", "toc_skills"), ("passives", "toc_passives"), ("gear", "toc_gear")]
+    toc = [("do", "toc_do"), ("skills", "toc_skills")] + ([("feel", "toc_feel")] if r.get("feel") else []) + \
+        [("passives", "toc_passives"), ("gear", "toc_gear")]
     if gd is not None:
         toc.append(("jewels", "toc_jewels"))
     toc += [("sustain", "toc_sustain")] + ([("survival", "toc_survival")] if r.get("survival") else []) + [("notes", "toc_notes")]
@@ -1229,6 +1269,9 @@ def render(r: dict, icons=None, names=None) -> str:
     if spirit_html or split < len(sus_lines):
         add(f"<h3>{L['h_spirit']}</h3>" + spirit_html + p.lines(sus_lines[split:], tabs, name_cell))
     add("</section>")
+
+    if r.get("feel"):
+        add(render_feel(p, r["feel"]))
 
     # ---- 2. passives
     add(f'<section class="sec" id="passives"><h2><span class="n">2</span>{L["h_passives"]}</h2>')
@@ -1434,6 +1477,93 @@ def render(r: dict, icons=None, names=None) -> str:
             "style-src 'unsafe-inline'\">\n<meta name=\"referrer\" content=\"no-referrer\">\n"
             f"<title>{re.sub(r'<[^>]+>', '', title)}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{GLYPH_DEFS}\n"
             '<div class="wrap">\n' + "\n".join(body) + "\n</div>\n</body>\n</html>\n")
+
+
+def render_feel(p, fl) -> str:
+    """The play feel section from r["feel"] (the dict the text section prints), in zh-TW; PoB type names, PoB
+    configuration labels and item names stay English."""
+    c = fl["counts"]
+    out = [f'<section class="sec" id="feel"><h2><span class="n">+</span>{L["h_feel"]}</h2>',
+           '<p class="small">' + L["fl_head"].format(n=esc(fl["buttons"]), main=esc(c["main"]), keep=esc(c["keep up"]),
+                                                     cd=esc(c["cooldown"]), ch=esc(c["channel"]), other=esc(c["other"]),
+                                                     m=esc(fl["always_on"]), x=f"{fl['keep_up_cpm']:.1f}") + "</p>"]
+
+    def secs(v):
+        return L["fl_secs"].format(s=esc(f"{v:.1f}")) if v else '<span class="muted">—</span>'
+
+    def interval(g):
+        v = g.get("interval")
+        if g["always_on"] or v is None:
+            return '<span class="muted">—</span>'
+        if isinstance(v, (int, float)):
+            return secs(v)
+        if v == "until replaced":
+            return L["fl_until"]
+        b = next(s for s in g["skills"] if s["name"] == g["button"] and s.get("kind"))
+        return L["fl_upto"].format(s=esc(f"{b['cooldown']:.1f}"))
+
+    def label(g):
+        return L["enum"].join(p.name("gems", x) for x in g["label"].split(", "))
+
+    def why(g):
+        if g["always_on"]:
+            w = L["sep"].join(L["fl_w_skill"].format(name=p.name("gems", s["name"]), why=f"<code>{esc(s['decided_by'])}</code>")
+                              for s in g["skills"])
+        else:
+            b = next(s for s in g["skills"] if s["name"] == g["button"] and s.get("kind"))
+            kt = L["fl_kt_cd"] if g.get("keep_type") == "Cooldown+Duration" else f"<code>{esc(g.get('keep_type'))}</code>"
+            w = L["fl_w_" + g["reason"]].format(kt=kt, dur=secs(b.get("duration")), cd=secs(b.get("cooldown")))
+            if g["reason"] != "main" and len(g["skills"]) > 1 and b["name"] != g["label"]:
+                w = L["fl_w_skill"].format(name=p.name("gems", b["name"]), why=w)
+        if g.get("replaces_dodge"):
+            w += L["sep"] + L["fl_w_dodge"]
+        if g.get("item"):
+            w += L["sep"] + L["fl_w_item"].format(name=f'<span lang="en">{esc(g["item"])}</span>')
+        return w
+    rows = [(label(g), L["fl_k_always"] if g["always_on"] else L["fl_k_" + g["kind"]], interval(g),
+             f'<span class="num">{g["casts_per_minute"]:.1f}</span>' if g.get("casts_per_minute")
+             else '<span class="muted">—</span>', why(g)) for g in fl["groups"]]
+    head = "".join(f"<th>{L['fl_col_' + c]}</th>" for c in ("group", "kind", "interval", "cpm", "why"))
+    out.append(f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>'
+               + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+               + "</tbody></table></div>")
+
+    def value(x, v):
+        return (L["fl_now_on"] if v else L["fl_now_off"]) if x["type"] == "check" else esc(f"{v:g}")
+
+    def gain(x):
+        """Same parts as cli._feel_gain: last ÷ first sweep point, its range, the gain at the build's own value."""
+        rng = (L["fl_range_check"] if x["type"] == "check"
+               else L["fl_range"].format(a=value(x, x["first"]["value"]), b=value(x, x["last"]["value"])))
+        txt = (mult_span(x["gain"]) if x.get("gain") is not None else L["fl_first0"]) + " " + rng
+        if x.get("current") is not None:
+            v = value(x, x["current"])
+            txt += (L["fl_now_gain"].format(v=v, x=mult_span(x["gain_now"])) if x.get("gain_now") is not None
+                    else L["fl_now"].format(v=v))
+        return txt
+
+    def piece(n):
+        return p.name("passives", n) if n in p.names.get("passives", {}) else f'<span lang="en">{esc(n)}</span>'
+    skill = p.name("gems", fl["main_skill"]) if fl.get("main_skill") else L["t_main"]
+    if fl["states"]:
+        out.append(f'<p class="small">{L["fl_states"].format(skill=skill)}</p><ul class="plain">' + "".join(
+            "<li>" + L["fl_state"].format(label=f'<span lang="en">{esc(x["label"])}</span>', gain=gain(x), kept=L["fl_kept_by"].format(piece=piece(x["kept_by"]))
+                                          if x["kept_by"] else L["fl_not_modelled"]) + "</li>"
+            for x in fl["states"]) + "</ul>")
+    else:
+        out.append(f'<p class="small">{L["fl_states_none"].format(skill=skill)}</p>')
+    if fl["enemy_states"]:
+        out.append(f'<p class="small">{L["fl_enemy"]}</p><ul class="plain">' + "".join(
+            "<li>" + L["fl_enemy_item"].format(label=f'<span lang="en">{esc(x["label"])}</span>', gain=gain(x)) + "</li>"
+            for x in fl["enemy_states"]) + "</ul>")
+    m = fl.get("sustain")
+    if m and fl.get("sustain_skill"):
+        out.append('<p class="small">' + L["fl_mana"].format(skill=p.name("gems", fl["sustain_skill"]),
+                                                             verdict=p.mana(cli._mana_line(m))) + "</p>")
+    out.append(f'<p class="small">{L["fl_notes"]}</p><ul class="plain">'
+               + "".join("<li>" + L[f"fl_note_{i}"].format(grim=p.name("gems", "Grim Feast"), blink=p.name("gems", "Blink"))
+                         + "</li>" for i in range(len(cli.FEEL_NOTES))) + "</ul></section>")
+    return "".join(out)
 
 
 def _sv_num(v) -> str:

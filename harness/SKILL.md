@@ -76,6 +76,15 @@ Each source of the target's DPS with how it is acquired (rare weapon, unique wit
 node, ascendancy, condition and its keeper) and the gates PoB data can date (item levels, weapon, gem level
 table, unconnected nodes). Facts only: it gives no switch level. Pair it with the player's own export (rule 5).
 
+**G. "How does this build play: how many buttons, what must I keep up?"**
+```
+pob-agent feel <build> [<build> ...]
+```
+Per build, from PoB skill types only: buttons by kind (main, keep up, cooldown, channel, other), always-on groups,
+keep-up casts per minute, the main skill's kept-up states (kept by a piece, or "not modelled") and the check-up's mana
+verdict; the same section appears in `checkup` as `### Play feel`. No ranking and no verdict: dodge roll, positioning
+and triggers PoB does not mark are not counted.
+
 ## Caveats to state when relevant
 - Trigger/meta gems, minion behaviour and uptime are approximations in PoB.
 - "No cap in PoB" on a ramp curve means PoB does not limit that stack; check the in-game maximum.

@@ -813,6 +813,130 @@ def _mana_line(m, short=False):
     return "low " + _secs(m["secs_to_low"])
 
 
+FEEL_NOTES = (
+    "Counts come from PoB skill types (`Persistent`, `Triggered`, `InbuiltTrigger`, `UsedByTotem`, `UsedByProxy`, "
+    "`Channel`, ...) and PoB's trigger fields; movement (dodge roll), positioning, cast animation and any trigger PoB "
+    "does not mark are not counted.",
+    "An `other` button may be situational (an extra damage skill, a totem placed by hand, an item-granted skill).",
+    "The interval is PoB's calculated duration for the skill on this build and ignores refreshing early.",
+    "Minion command skills (`CommandableMinion`) and Grim Feast-style optional actives are counted as the rules state.",
+    "Blink replaces dodge roll: it is shown and marked \"replaces dodge roll\".",
+    "Marks are consumed on activation, so a mark's interval is an upper bound.",
+    "Play feel enters no value, score or ranking.",
+)
+
+
+def _feel_secs(v):
+    return f"{v:.1f} s"
+
+
+def _feel_interval(g):
+    v = g.get("interval")
+    return _feel_secs(v) if isinstance(v, (int, float)) else v
+
+
+def _feel_why(g):
+    """Why a group is one button of its kind, or always on; from the RPC's reason code and PoB's numbers."""
+    if g["always_on"]:
+        why = "; ".join(f"{s['name']}: {s['decided_by']}" for s in g["skills"])
+    else:
+        b = next(s for s in g["skills"] if s["name"] == g["button"] and s.get("kind"))
+        kt = "`Cooldown` and `Duration` without `Damage`" if g.get("keep_type") == "Cooldown+Duration" \
+            else f"`{g.get('keep_type')}`"
+        dur, cd = b.get("duration"), b.get("cooldown")
+        why = {
+            "main": "the check-up's main group (highest value)",
+            "channel": "`Channel`: held down",
+            "invocation": "invocation: pressed to release the socketed skills",
+            "totem": "places a totem",
+            "other": "pressed by hand: no trigger, cooldown or keep-up type",
+            "cooldown": f"cooldown {_feel_secs(cd) if cd else '—'}",
+            "keep_up_no_cooldown": f"{kt}, duration {_feel_secs(dur) if dur else '—'}, no cooldown",
+            "keep_up_outlasts_cooldown": f"{kt}, duration {_feel_secs(dur) if dur else '—'} >= cooldown "
+                                         f"{_feel_secs(cd) if cd else '—'}",
+            "keep_up_until_replaced": f"{kt}, no duration or cooldown",
+            "cooldown_short_duration": f"{kt}, duration {_feel_secs(dur) if dur else '—'} < cooldown "
+                                       f"{_feel_secs(cd) if cd else '—'}",
+            "cooldown_no_duration": f"{kt}, cooldown {_feel_secs(cd) if cd else '—'}, no duration",
+        }[g["reason"]]
+        if g["reason"] != "main" and len(g["skills"]) > 1 and b["name"] != g["label"]:
+            why = f"{b['name']}: {why}"
+    if g.get("replaces_dodge"):
+        why += "; replaces dodge roll"
+    if g.get("item"):
+        why += f"; item: {g['item']}"
+    return why
+
+
+def _feel_value(x, v):
+    return ("on" if v else "off") if x["type"] == "check" else f"{v:g}"
+
+
+def _feel_gain(x):
+    """Last ÷ first sweep point with the range it covers, and the gain at the build's own value when it sets one."""
+    a, b = x["first"]["value"], x["last"]["value"]
+    rng = "off → on" if x["type"] == "check" else f"from {_feel_value(x, a)} to {_feel_value(x, b)}"
+    txt = (fx(x["gain"]) if x.get("gain") is not None else "0 DPS at the first point,") + " " + rng
+    if x.get("current") is not None:
+        txt += f"; now {_feel_value(x, x['current'])}" + (f": {fx(x['gain_now'])}" if x.get("gain_now") is not None else "")
+    return txt
+
+
+def _feel_cell(t):
+    return t.replace("|", "\\|") if isinstance(t, str) else t
+
+
+def render_feel(fl, heading="### Play feel"):
+    """The play feel section (gates FL6/FL9): buttons, the table per group, kept-up states, the mana verdict, notes."""
+    print(f"\n{heading}")
+    c = fl["counts"]
+    print(f"Buttons: {fl['buttons']} (main {c['main']}, keep up {c['keep up']}, cooldown {c['cooldown']}, "
+          f"channel {c['channel']}, other {c['other']}); always on: {fl['always_on']} groups; "
+          f"keep-up casts per minute: {fl['keep_up_cpm']:.1f}.")
+    _table(("group", "kind", "interval", "casts/min", "why"),
+           [(_feel_cell(g["label"]), "always on" if g["always_on"] else g["kind"],
+             "—" if g["always_on"] else _feel_interval(g),
+             f"{g['casts_per_minute']:.1f}" if g.get("casts_per_minute") else "—", _feel_cell(_feel_why(g)))
+            for g in fl["groups"]])
+    skill = fl.get("main_skill") or "the main skill"
+    if fl["states"]:
+        print(f"\nKept-up states (PoB options that change {skill}; gain = {skill} DPS at the last ÷ first sweep point):")
+        for x in fl["states"]:
+            kept = f"kept by {x['kept_by']}" if x["kept_by"] else "how it is kept up is not modelled"
+            print(f"- {x['label']} — {_feel_gain(x)}; {kept}")
+    else:
+        print(f"\nKept-up states: none (no PoB stack, stage or condition option changes {skill}).")
+    if fl["enemy_states"]:
+        print("Enemy state (not something the player keeps up):\n"
+              + "\n".join(f"- {x['label']} — {_feel_gain(x)}" for x in fl["enemy_states"]))
+    m = fl.get("sustain")
+    if m and fl.get("sustain_skill"):
+        print(f"Mana, {fl['sustain_skill']} nonstop: {_mana_line(m)}.")
+    print("\nPlay feel notes:\n" + "\n".join(f"- {n}" for n in FEEL_NOTES))
+
+
+def _feel_build_label(b):
+    return f"{b['class']} / {b['ascendancy']}" if b.get("ascendancy") else (b.get("class") or "—")
+
+
+def render_feel_compare(r):
+    print("## Play feel (from PoB skill types; no ranking)")
+    _table(("#", "class / ascendancy", "main skill", "buttons", "always-on groups", "keep-up casts/min",
+            "kept-up states not modelled", "mana"),
+           [(i, _feel_build_label(b), b.get("main_skill") or "—", b["buttons"], b["always_on"],
+             f"{b['keep_up_cpm']:.1f}", b["not_modelled"],
+             f"{b['sustain_skill']}: {_mana_line(b['sustain'])}" if b.get("sustain") and b.get("sustain_skill") else "—")
+            for i, b in enumerate(r["builds"], 1)])
+    for i, b in enumerate(r["builds"], 1):
+        render_feel(b, heading=f"### {i}. {_feel_build_label(b)}: {b.get('main_skill') or 'no main skill'}")
+
+
+def cmd_feel(args):
+    """What each build asks the player to press and to keep up, side by side."""
+    from . import checkup
+    emit(args, {"builds": [checkup.feel_build(b, verbose=args.verbose) for b in args.builds]}, render_feel_compare)
+
+
 def _table(head, rows):
     print("| " + " | ".join(head) + " |\n|" + "---|" * len(head))
     for row in rows:
@@ -1185,6 +1309,8 @@ def render_checkup(r):
         _table(("skill", "gem lvl", "value", "gem upgrade", "supports (what each adds)"), rows)
     if (r.get("minions") or {}).get("assumedOne"):
         print("\nOne minion assumed " + cite("minion") + ".")
+    if r.get("feel"):
+        render_feel(r["feel"])
 
     # ---- Supports
     print(f"\n### Supports (top {len(main)} skills)")
@@ -1976,6 +2102,9 @@ def main(argv=None):
     p.add_argument("--no-icons", action="store_true",
                    help="with --html: no skill or passive icons (Grinding Gear Games' art) in the page, e.g. to share it")
     p.set_defaults(fn=cmd_checkup)
+    p = sub.add_parser("feel", help="play feel: buttons, kept-up states and mana per build, side by side (no ranking)")
+    p.add_argument("builds", nargs="+", help="files (.code/.xml), share codes or pobb.in links")
+    p.set_defaults(fn=cmd_feel)
     p = build_cmd("readiness", cmd_readiness, "target build: each source by how it is acquired, and dated gates (facts only)")
     p.add_argument("--min", type=float, default=1.05, help="smallest multiplier listed (default 1.05)")
     p = sub.add_parser("switch", help="switch readiness: when a target skill becomes usable and what gates it")

@@ -3354,6 +3354,197 @@ function commands.checkup_blasphemy(req)
 	return out
 end
 
+-- ---------------------------------------------------------------------------
+-- Play feel: what a build asks the player to press and to keep up, from PoB's skill types only
+-- (gates in docs/research/2026-12-02-play-feel.md). Never part of a score.
+-- ---------------------------------------------------------------------------
+local FEEL_AUTO_SOURCES = { ["Default Attack"] = true, Thorns = true, Explode = true }
+local FEEL_NO_KEY_TYPES = { "Persistent", "Triggered", "InbuiltTrigger", "UsedByTotem", "UsedByProxy" }
+local FEEL_KEEP_UP_TYPES = { "Offering", "Banner", "Mark", "AppliesCurse", "CreatesMinion", "Buff" }
+local FEEL_SKILL_FIELDS = { "base_duration", "calc_duration", "duration", "base_cooldown", "calc_cooldown", "cooldown",
+	"kind", "interval", "casts_per_minute", "reason", "keep_type" }
+local FEEL_GROUP_FIELDS = { "source", "item", "button", "kind", "interval", "casts_per_minute", "reason", "keep_type" }
+
+local function feelTypeNames(as)
+	if not skillTypeName then
+		skillTypeName = {}
+		for k, v in pairs(SkillType) do skillTypeName[v] = k end
+	end
+	local t = {}
+	for k, on in pairs(as.skillTypes or {}) do
+		if on and skillTypeName[k] then t[#t + 1] = skillTypeName[k] end
+	end
+	table.sort(t)
+	return t
+end
+
+-- needs_key, and the type or field that decided it (PoB's isTriggered fields, CalcTriggers.lua:43)
+local function feelNeedsKey(as)
+	local st = as.skillTypes or {}
+	if st[SkillType.Invocation] then return true, "Invocation" end
+	if as.triggeredBy then return false, "triggeredBy" end
+	for _, t in ipairs(FEEL_NO_KEY_TYPES) do
+		if st[SkillType[t]] then return false, t end
+	end
+	local sd = as.skillData or {}
+	if sd.triggered then return false, "skillData.triggered" end
+	if sd.triggeredByUnique then return false, "skillData.triggeredByUnique" end
+	if as.activeEffect.grantedEffect.triggered then return false, "grantedEffect.triggered" end
+	if as.activeEffect.srcInstance and as.activeEffect.srcInstance.triggered then return false, "srcInstance.triggered" end
+	return true, "no trigger type or field"
+end
+
+local function feelKeepUpType(st)
+	for _, t in ipairs(FEEL_KEEP_UP_TYPES) do
+		if st[SkillType[t]] then return t end
+	end
+	if st[SkillType.Cooldown] and st[SkillType.Duration] and not st[SkillType.Damage] then return "Cooldown+Duration" end
+end
+
+local function positive(v)
+	if type(v) == "number" and v == v and v > 0 and v ~= math.huge then return v end
+end
+
+-- kind, interval (seconds or text), casts per minute, reason code and the keep-up type that decided it
+local function feelKind(s, st, isMain)
+	if isMain then return "main", nil, nil, "main" end
+	if st[SkillType.Invocation] then return "other", nil, nil, "invocation" end
+	if st[SkillType.Channel] then return "channel", nil, nil, "channel" end
+	local dur, cd = s.duration, s.cooldown
+	local kt = feelKeepUpType(st)
+	if kt then
+		if dur and (not cd or dur >= cd) then
+			return "keep up", dur, 60 / dur, cd and "keep_up_outlasts_cooldown" or "keep_up_no_cooldown", kt
+		elseif not dur and not cd then
+			return "keep up", "until replaced", nil, "keep_up_until_replaced", kt
+		end
+		return "cooldown", "up to every " .. string.format("%.1f", cd) .. " s", nil,
+			dur and "cooldown_short_duration" or "cooldown_no_duration", kt
+	end
+	if cd then return "cooldown", "up to every " .. string.format("%.1f", cd) .. " s", nil, "cooldown" end
+	if st[SkillType.SummonsTotem] then return "other", nil, nil, "totem" end
+	return "other", nil, nil, "other"
+end
+
+-- req.mainGroup: the group the check-up analyses as main (default: the build's selected group); the kept-up states are
+-- its skill's. req.sustainGroup: also the check-up's mana sustain of that group (checkup_next's o0: same calculator and
+-- options).
+function commands.feel_skills(req)
+	recalc()
+	local list = build.skillsTab.socketGroupList
+	local savedMain = build.mainSocketGroup
+	local mainGroup = req.mainGroup or savedMain
+	local savedSel, savedSelCalcs = {}, {}
+	for i, g in ipairs(list) do savedSel[i], savedSelCalcs[i] = g.mainActiveSkill, g.mainActiveSkillCalcs end
+	local snap = snapshotConfig()
+	local groups = {}
+	for gi, g in ipairs(list) do
+		if g.enabled ~= false and (not FEEL_AUTO_SOURCES[g.source or ""] or gi == mainGroup) then
+			local skills = {}
+			for si, as in ipairs(g.displaySkillList or {}) do
+				local ge = as.activeEffect and as.activeEffect.grantedEffect
+				if ge and ge.name and ge.name ~= "" then
+					local needs, by = feelNeedsKey(as)
+					local lvl = ge.levels and ge.levels[as.activeEffect.level] or {}
+					skills[#skills + 1] = { index = si, name = ge.name, id = ge.id, types = feelTypeNames(as),
+						needs_key = needs, decided_by = by,
+						base_duration = positive((as.skillData or {}).duration),
+						base_cooldown = positive(lvl.cooldown) or positive((as.skillData or {}).cooldown) }
+				end
+			end
+			if #skills > 0 then
+				local item = g.source and g.source:match("^Item:%d+:(.*)$")
+				local label = (g.displayLabel and g.displayLabel ~= "") and g.displayLabel
+					or (g.label and g.label ~= "" and g.label) or skills[1].name
+				groups[#groups + 1] = { index = gi, label = label:gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""),
+					source = g.source, item = item, main = gi == mainGroup, skills = skills }
+			end
+		end
+	end
+	-- PoB's calculated Duration / Cooldown of each listed skill, selected as main
+	for _, grp in ipairs(groups) do
+		local g = list[grp.index]
+		build.mainSocketGroup = grp.index
+		for _, s in ipairs(grp.skills) do
+			g.mainActiveSkill = s.index
+			recalc()
+			local o = build.calcsTab.mainOutput or {}
+			s.calc_duration, s.calc_cooldown = positive(o.Duration), positive(o.Cooldown)
+			s.duration = s.calc_duration or s.base_duration
+			s.cooldown = s.calc_cooldown or s.base_cooldown
+		end
+		g.mainActiveSkill = savedSel[grp.index]
+	end
+	for i, g in ipairs(list) do g.mainActiveSkill, g.mainActiveSkillCalcs = savedSel[i], savedSelCalcs[i] end
+	build.mainSocketGroup = savedMain
+	restoreConfig(snap)
+	recalc()
+
+	for _, grp in ipairs(groups) do
+		local g = list[grp.index]
+		local button
+		for _, s in ipairs(grp.skills) do
+			local as = g.displaySkillList[s.index]
+			local st = as and as.skillTypes or {}
+			if s.needs_key then
+				s.kind, s.interval, s.casts_per_minute, s.reason, s.keep_type = feelKind(s, st, grp.main)
+				if s.index == (savedSel[grp.index] or 1) then button = s end
+			end
+			if st[SkillType.DodgeReplacement] then grp.replaces_dodge = true end
+		end
+		if not button then
+			for _, s in ipairs(grp.skills) do
+				if s.needs_key then button = s break end
+			end
+		end
+		grp.always_on = button == nil
+		if button then
+			grp.button = button.name
+			grp.kind, grp.interval, grp.casts_per_minute, grp.reason, grp.keep_type =
+				button.kind, button.interval, button.casts_per_minute, button.reason, button.keep_type
+		end
+		-- every field present, null when PoB has no value, so each skill reports base and calculated numbers
+		for _, s in ipairs(grp.skills) do
+			for _, k in ipairs(FEEL_SKILL_FIELDS) do if s[k] == nil then s[k] = json.null end end
+		end
+		for _, k in ipairs(FEEL_GROUP_FIELDS) do if grp[k] == nil then grp[k] = json.null end end
+	end
+
+	-- the sweep ends and the point at the build's own value, so a gain can be printed with the range it covers
+	build.mainSocketGroup = mainGroup
+	recalc()
+	local info = mainSkillInfo()
+	local states = {}
+	if info and info.name then
+		for _, r in ipairs(computeRamp(info.name, req)) do
+			local opt = optionByVar[r.var] or {}
+			local first, last = r.curve[1], r.curve[#r.curve]
+			local atCurrent
+			for _, c in ipairs(r.curve) do
+				if r.current ~= nil and c.value == r.current then atCurrent = c.dps end
+			end
+			states[#states + 1] = { var = r.var, label = r.label, type = r.type, current = r.current, low = r.low,
+				high = r.high, first = { value = first.value, dps = first.dps }, last = { value = last.value, dps = last.dps },
+				at_current = atCurrent,
+				enemy = r.var:match("^conditionEnemy") ~= nil or opt.ifEnemyCond ~= nil or opt.ifEnemyMult ~= nil }
+		end
+	end
+	build.mainSocketGroup = savedMain
+	recalc()
+	local res = { mainSocketGroup = savedMain, mainGroup = mainGroup, mainSkill = info and info.name, groups = groups,
+		states = states }
+	if req.sustainGroup then
+		build.mainSocketGroup = req.sustainGroup
+		recalc()
+		local o0 = build.calcsTab:GetMiscCalculator()({}, false,
+			{ requirementsItems = true, requirementsGems = true, skipEHP = true })
+		res.sustain = manaSustain(o0)
+		build.mainSocketGroup = savedMain
+		recalc()
+	end
+	return res
+end
+
 function commands.eval(req)
 	local f = assert(loadstring(req.code))
 	setfenv(f, setmetatable({ recalc = recalc, skillDps = skillDps, req = req }, { __index = _G }))
