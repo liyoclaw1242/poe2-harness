@@ -311,13 +311,18 @@ def test_ic5_unreadable_text_flask_and_jewel(tmp_path):
         eng.call("eval", code=COUNT_CALCS)
         out = {k: eng.call("compare_item", raw=raw, group=1)
                for k, raw in (("zh", ZH), ("empty", ""), ("junk", "hello world"))}
-        calls = eng.call("eval", code="local n = _G.MISC_CALLS build.calcsTab.calcs.getMiscCalculator = _G.COMPARE_MISC return n")
+        calls = eng.call("eval", code="return _G.MISC_CALLS")
+        # positive control: a readable item in the same counted window does reach the calculator
+        eng.call("compare_item", raw=COPIED, group=1)
+        control = eng.call("eval", code="local n = _G.MISC_CALLS build.calcsTab.calcs.getMiscCalculator = _G.COMPARE_MISC return n")
         fl = eng.call("compare_item", raw=FLASK, group=1)
         jw = eng.call("compare_item", raw=JEWEL, group=1)
         path = _write(eng, tmp_path / "w.xml")
     assert calls == 0                                        # base-less text never reaches the calculator
+    assert control > 0
     for r in out.values():
         assert r["parsed"] is False and r["slots"] == [] and r["base"] is None
+        assert "type" in r and r["type"] is None             # the same shape as a parsed item's result
     assert fl["parsed"] and fl["slots"] == [] and fl["skipped"] == [{"slot": "Flasks", "reason": "not compared yet"}]
     assert jw["parsed"] and jw["slots"] == [] and jw["skipped"] == [{"slot": "Jewel sockets", "reason": "not compared yet"}]
     zh = _cli("compare", path, stdin=ZH)
@@ -371,3 +376,122 @@ def test_compare_on_sunder_ring():
 def test_ic10_skill_md_and_readme():
     assert "pob-agent compare <build> [ITEM_FILE|-]" in (ROOT / "harness" / "SKILL.md").read_text()
     assert "compare <build>" in (ROOT / "README.md").read_text()
+
+
+# --- follow-up to the code review ------------------------------------------------------------------------------------
+
+FOCUS = "Rarity: RARE\nF\nSacred Focus\nImplicits: 0\n+10 to maximum Life"
+INT60_RING = "Rarity: RARE\nI\nIron Ring\nImplicits: 0\n+60 to Intelligence"
+IGNORE_RING = "Rarity: RARE\nZ\nIron Ring\nImplicits: 0\nIgnore Attribute Requirements"
+STR_RING = "Rarity: RARE\nS\nIron Ring\nImplicits: 0\n+200 to Strength"
+HIGHEST_AMULET = ("Rarity: RARE\nH\nCrimson Amulet\nImplicits: 0\n"
+                  "Attribute Requirements of Gems can be satisified by your highest Attribute")
+COPIED_IGNORE_FOCUS = COPIED_FOCUS + "\nIgnore Attribute Requirements"
+RESTORE = ("recalc() local o = build.calcsTab.mainOutput return { main = build.mainSocketGroup, life = o.Life, "
+           "int = o.Int }")
+
+
+def test_gem_unmet_behind_a_higher_item_requirement():
+    # the focus needs more Intelligence than Spark 10, so PoB's ReqInt names the focus, not the gem
+    with _witch(items=(MACE, FOCUS, RING1, INT60_RING), groups=["Spark 10/0  1\n"]) as eng:
+        st = eng.call("eval", code="recalc() local o = build.calcsTab.mainOutput local g = "
+                                   "build.skillsTab.socketGroupList[1].gemList[1] return { int = o.Int, reqInt = o.ReqInt, "
+                                   "gem = g.reqInt, focus = o['IntRequirementsOnWeapon 2'] }")
+        res = eng.call("compare_item", raw=PLAIN_RING, group=1)
+    assert st["focus"] > st["int"] >= st["gem"] and st["reqInt"] == st["focus"]
+    gems = [u for u in _row(res, "Ring 2")["requirements"]["unmet"] if u["kind"] == "gem"]
+    assert gems == [{"kind": "gem", "name": "Spark", "attr": "Int", "req": st["gem"], "have": st["int"] - 60}]
+    assert _row(res, "Ring 1")["requirements"]["unmet"] == []
+
+
+def test_ignore_attribute_requirements_read_after_the_swap():
+    # the copied item itself ignores requirements: its own Int requirement is met
+    with _witch(items=(MACE, SHIELD)) as eng:
+        res = eng.call("compare_item", raw=COPIED_IGNORE_FOCUS, group=1)
+    own = {r["attr"]: r for r in _row(res, "Weapon 2")["requirements"]["own"]}
+    assert own["Int"]["met"] is True and own["Int"]["req"] > own["Int"]["have"]
+    # the replaced ring carried the ignore: the mace (Str), the focus (Int) and Spark become unmet once it is gone
+    with _witch(items=(MACE, FOCUS, RING1, IGNORE_RING)) as eng:
+        res = eng.call("compare_item", raw=PLAIN_RING, group=1)
+    unmet = _row(res, "Ring 2")["requirements"]["unmet"]
+    assert {(u["kind"], u["name"], u["attr"]) for u in unmet} == {
+        ("item", "M, Slim Mace", "Str"), ("item", "F, Sacred Focus", "Int"), ("gem", "Spark", "Int")}
+    assert _row(res, "Ring 1")["requirements"]["unmet"] == []
+
+
+def test_gem_requirements_satisfied_by_highest_attribute():
+    with _witch(items=(RING1, STR_RING, HIGHEST_AMULET)) as eng:
+        res = eng.call("compare_item", raw=PLAIN_RING, group=1)
+    unmet = _row(res, "Ring 2")["requirements"]["unmet"]
+    assert [(u["kind"], u["name"], u["attr"]) for u in unmet] == [("gem", "Spark", "Int")]
+    assert _row(res, "Ring 1")["requirements"]["unmet"] == []
+
+
+def test_state_restored_when_the_measurement_raises():
+    with _witch(groups=SPARK + ["Contagion 20/0  1\n"]) as eng:
+        eng.call("set_main", group=2)
+        before = eng.call("eval", code=RESTORE)
+        eng.call("eval", code="local it = build.itemsTab _G.COMPARE_VALID = it.IsItemValidForSlot "
+                              "it.IsItemValidForSlot = function() error('probe failure') end return true")
+        try:
+            eng.call("compare_item", raw=COPIED, group=1)
+            raised = None
+        except Exception as exc:            # the RPC error reaches the caller
+            raised = str(exc)
+        eng.call("eval", code="build.itemsTab.IsItemValidForSlot = _G.COMPARE_VALID return true")
+        after = eng.call("eval", code=RESTORE)
+    assert raised and "probe failure" in raised
+    assert before == after and after["main"] == 2
+
+
+def _row_with(**over):
+    row = {"slot": "Ring 1", "equipped": None, "mult": None, "full_dps": {"ratio": None},
+           "ehp": {"delta": None}, "life": {"delta": float("inf")}, "es": {"delta": float("nan")}, "mana": {"delta": None},
+           "str": {"delta": None}, "dex": {"delta": float("inf")}, "int": {"delta": 3},
+           "spirit": {"delta": None}, "spirit_unreserved": {"after": None}, "movement": {"delta": None},
+           "max_hit": [{"type": "Chaos", "before": None, "after": float("inf"), "delta": None,
+                        "immune_before": False, "immune_after": False}],
+           "resists": [], "requirements": {"own": [{"attr": "Int", "req": None, "have": None, "met": False}], "unmet": []}}
+    row.update(over)
+    return {"parsed": True, "name": "Gale Band, Iron Ring", "base": "Iron Ring", "unparsed_lines": [], "skipped": [],
+            "slots": [row], "main_skill": "Spark", "messages": []}
+
+
+def test_text_render_survives_null_and_infinite_values(capsys):
+    from pob_agent import cli
+    cli.render_compare(_row_with())
+    out = capsys.readouterr().out
+    assert "| Ring 1 | empty | — | n/a | — | — | — | — |" in out and "Int +3" in out
+
+
+def test_resistance_printed_only_when_something_changes(capsys):
+    from pob_agent import cli
+    same = {"type": "Fire", "before": 75, "after": 75, "overcap_before": 20, "overcap_after": 20, "missing_before": 0,
+            "missing_after": 0, "max_before": 75, "max_after": 75, "below_max": False}
+    moved = dict(same, type="Cold", overcap_after=30)
+    cli.render_compare(_row_with(resists=[same, moved]))
+    out = capsys.readouterr().out
+    assert "fire " not in out and "cold 75→75% (over cap 20→30)" in out
+
+
+def test_title_does_not_repeat_the_base_and_bom_file_reads(tmp_path):
+    with _witch() as eng:
+        path = _write(eng, tmp_path / "w.xml")
+    item = tmp_path / "ring.txt"
+    item.write_bytes(b"\xef\xbb\xbf" + COPIED.encode("utf-8"))
+    text = _cli("compare", path, str(item))
+    assert text.splitlines()[0] == "### Compare: Gale Band, Iron Ring"
+    assert text == _cli("compare", path, stdin=COPIED)
+
+
+def test_disabled_gem_in_an_enabled_group_has_no_requirement():
+    """Review fix: PoB counts only enabled gems (CalcSetup's requirementsTableGems); a gem switched off inside an enabled
+    group never becomes "unmet"."""
+    groups = ["Spark 20/0  1\n", "Contagion 20/0  1\n"]
+    with _witch(items=(RING1, INT_RING), groups=groups) as eng:
+        res = eng.call("compare_item", raw=PLAIN_RING, group=1)
+        on = {u["name"] for u in _row(res, "Ring 2")["requirements"]["unmet"] if u["kind"] == "gem"}
+        eng.call("eval", code="build.skillsTab.socketGroupList[2].gemList[1].enabled = false recalc() return true")
+        res = eng.call("compare_item", raw=PLAIN_RING, group=1)
+        off = {u["name"] for u in _row(res, "Ring 2")["requirements"]["unmet"] if u["kind"] == "gem"}
+    assert "Contagion" in on and "Contagion" not in off and "Spark" in off

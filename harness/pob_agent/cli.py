@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -1121,60 +1122,94 @@ COMPARE_RES = {"Fire": "fire", "Cold": "cold", "Lightning": "lightning", "Chaos"
 COMPARE_ATTR = {"Str": "Str", "Dex": "Dex", "Int": "Int", "Level": "level"}
 
 
+def _cfin(v) -> bool:
+    """A finite number (the RPC sends infinity and NaN as null; a hand-made dict may hold them as floats)."""
+    return isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def _cdelta(v):
+    """_delta for the compare rows: null, infinity or NaN print as —, never raise."""
+    return _delta(v) if _cfin(v) else "—"
+
+
+def _cint(v):
+    return f"{v:.0f}" if _cfin(v) else "—"
+
+
+def _cfx(v):
+    return fx(v) if _cfin(v) else "—"
+
+
 def _compare_equipped(x):
     s = x.get("equipped") or "empty"
     off = x.get("offhand")
     if off:
-        s += f"; {off['slot']}: {off['name']} {off['note']}"
+        s += f"; {off.get('slot')}: {off.get('name')} {off.get('note')}"
     return s
 
 
 def _compare_res(x):
+    """Resistances whose value, over-cap amount or below-max state changes."""
     out = []
     for r in x.get("resists") or []:
-        oc = r["overcap_before"] != r["overcap_after"] or r["overcap_after"] > 0
-        if r["before"] == r["after"] and not oc and not r["below_max"]:
+        b, a = r.get("before"), r.get("after")
+        ob, oa = r.get("overcap_before"), r.get("overcap_after")
+        oc = ob != oa
+        if b == a and not oc and not r.get("below_max"):
             continue
-        s = f"{COMPARE_RES[r['type']]} {r['before']:.0f}→{r['after']:.0f}%"
+        s = f"{COMPARE_RES.get(r.get('type'), r.get('type'))} {_cint(b)}→{_cint(a)}%"
         if oc:
-            s += f" (over cap {r['overcap_before']:.0f}→{r['overcap_after']:.0f})"
-        if r["below_max"]:
-            s += f", now below max {r['max_after']:.0f}%"
+            s += f" (over cap {_cint(ob)}→{_cint(oa)})"
+        if r.get("below_max"):
+            s += f", now below max {_cint(r.get('max_after'))}%"
         out.append(s)
     return "; ".join(out)
 
 
 def _compare_attrs(x):
     return ", ".join(f"{k.capitalize()} {x[k]['delta']:+.0f}" for k in ("str", "dex", "int")
-                     if abs(x[k]["delta"]) >= 0.5)
+                     if _cfin((x.get(k) or {}).get("delta")) and abs(x[k]["delta"]) >= 0.5)
 
 
 def _compare_reqs(x):
     rq = x.get("requirements") or {}
     out = []
     for r in rq.get("own") or []:
-        if not r["met"]:
-            who = "character level" if r["attr"] == "Level" else "after the swap"
-            out.append(f"unmet: needs {COMPARE_ATTR[r['attr']]} {r['req']:.0f}, {who} {r['have']:.0f}")
+        if not r.get("met"):
+            who = "character level" if r.get("attr") == "Level" else "after the swap"
+            out.append(f"unmet: needs {COMPARE_ATTR.get(r.get('attr'), r.get('attr'))} {_cint(r.get('req'))}, "
+                       f"{who} {_cint(r.get('have'))}")
     for r in rq.get("unmet") or []:
-        what = f"{r['name']} (gem)" if r["kind"] == "gem" else f"{r['slot']}: {r['name']}"
-        out.append(f"{what} becomes unmet: needs {r['attr']} {r['req']:.0f}, after the swap {r['have']:.0f}")
+        what = f"{r.get('name')} (gem)" if r.get("kind") == "gem" else f"{r.get('slot')}: {r.get('name')}"
+        out.append(f"{what} becomes unmet: needs {r.get('attr')} {_cint(r.get('req'))}, "
+                   f"after the swap {_cint(r.get('have'))}")
     return "; ".join(out)
 
 
 def _compare_maxhit(x):
     out = []
     for m in x.get("max_hit") or []:
-        t = "phys" if m["type"] == "Physical" else COMPARE_RES[m["type"]]
-        if m["immune_before"] or m["immune_after"]:
-            if m["immune_before"] and m["immune_after"]:
+        t = "phys" if m.get("type") == "Physical" else COMPARE_RES.get(m.get("type"), m.get("type"))
+        if m.get("immune_before") or m.get("immune_after"):
+            if m.get("immune_before") and m.get("immune_after"):
                 continue
-            b = "immune" if m["immune_before"] else fmt(m["before"])
-            a = "immune" if m["immune_after"] else fmt(m["after"])
+            b = "immune" if m.get("immune_before") else (fmt(m["before"]) if _cfin(m.get("before")) else "—")
+            a = "immune" if m.get("immune_after") else (fmt(m["after"]) if _cfin(m.get("after")) else "—")
             out.append(f"{t} {b}→{a}")
-        elif m["delta"] is not None and abs(m["delta"]) >= 0.5:
+        elif _cfin(m.get("delta")) and abs(m["delta"]) >= 0.5:
             out.append(f"{t} {m['delta']:+.0f}")
     return ", ".join(out)
+
+
+def _compare_move(x):
+    d = (x.get("movement") or {}).get("delta")
+    return "—" if not _cfin(d) or abs(d) < 0.0005 else f"{d * 100:+.1f}%"
+
+
+def _compare_title(r):
+    """The item's name; PoB names a rare `<name>, <base>`, so the base is added only when the name lacks it."""
+    name, base = r.get("name"), r.get("base")
+    return name if not base or (name and str(name).endswith(str(base))) else f"{name} ({base})"
 
 
 def render_compare(r):
@@ -1183,40 +1218,42 @@ def render_compare(r):
         for m in r.get("messages") or []:
             print(m)
         return
-    print(f"### Compare: {r.get('name')} ({r.get('base')})")
+    print(f"### Compare: {_compare_title(r)}")
     skill = r.get("main_skill") or "the main skill"
     if r.get("unparsed_lines"):
         print("PoB did not parse: " + "; ".join(f"`{s}`" for s in r["unparsed_lines"]) + " (not counted).")
     rows = r.get("slots") or []
     if rows:
         def main_cell(x):
-            return "error: " + x["error"] if x.get("error") else fx(x.get("mult"))
+            return "error: " + str(x["error"]) if x.get("error") else _cfx(x.get("mult"))
+
+        def g(x, k):
+            return (x.get(k) or {}).get("delta")
         ok = [x for x in rows if not x.get("error")]
         _table(("slot", "equipped", "main skill", "Full DPS", "EHP", "life", "ES", "mana", "resistances", "attributes",
                 "requirements"),
-               [(x["slot"], _compare_equipped(x), main_cell(x)) + (("",) * 8 if x.get("error") else (
-                   "n/a" if x["full_dps"]["ratio"] is None else fx(x["full_dps"]["ratio"]),
-                   _delta(x["ehp"]["delta"]), _delta(x["life"]["delta"]), _delta(x["es"]["delta"]),
-                   _delta(x["mana"]["delta"]), _compare_res(x), _compare_attrs(x), _compare_reqs(x)))
+               [(x.get("slot"), _compare_equipped(x), main_cell(x)) + (("",) * 8 if x.get("error") else (
+                   "n/a" if not _cfin((x.get("full_dps") or {}).get("ratio")) else fx(x["full_dps"]["ratio"]),
+                   _cdelta(g(x, "ehp")), _cdelta(g(x, "life")), _cdelta(g(x, "es")), _cdelta(g(x, "mana")),
+                   _compare_res(x), _compare_attrs(x), _compare_reqs(x)))
                 for x in rows])
         if ok:
             print()
             _table(("slot", "max hit taken", "Spirit", "unreserved Spirit", "movement speed"),
-                   [(x["slot"], _compare_maxhit(x), _delta(x["spirit"]["delta"]),
-                     f"{x['spirit_unreserved']['after']:.0f}",
-                     "—" if abs(x["movement"]["delta"]) < 0.0005 else f"{x['movement']['delta'] * 100:+.1f}%")
+                   [(x.get("slot"), _compare_maxhit(x), _cdelta(g(x, "spirit")),
+                     _cint((x.get("spirit_unreserved") or {}).get("after")), _compare_move(x))
                     for x in ok])
         print(f"\nMain skill = {skill} value multiple (after / before); Full DPS = ratio (n/a when the build's Full DPS "
               "is 0); EHP, life, ES, mana, attributes and max hit taken = after minus before.")
     for s in r.get("skipped") or []:
-        print(f"Not compared: {s['slot'] + ': ' if s.get('slot') else ''}{s['reason']}.")
+        print(f"Not compared: {s['slot'] + ': ' if s.get('slot') else ''}{s.get('reason')}.")
     print("\nCompare notes:\n" + "\n".join(f"- {n}" for n in COMPARE_NOTES))
 
 
 def cmd_compare(args):
     """A copied item (file or stdin) against the build, per slot it can go in."""
     from . import checkup
-    raw = sys.stdin.read() if args.item == "-" else Path(args.item).read_text(encoding="utf-8")
+    raw = sys.stdin.read() if args.item == "-" else Path(args.item).read_text(encoding="utf-8-sig")
     emit(args, checkup.compare_build(args.build, raw, verbose=args.verbose), render_compare)
 
 

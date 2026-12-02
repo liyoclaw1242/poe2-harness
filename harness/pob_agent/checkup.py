@@ -711,7 +711,6 @@ def anoint_build(build: str, top: int = 15, verbose: bool = False) -> dict:
         return anoint_section(eng, main["index"] if main else None, main["skill"] if main else None, top)
 
 
-
 def compare_build(build: str, raw: str, verbose: bool = False) -> dict:
     """The `compare` command (gates IC1-IC10 in docs/research/2026-12-03-item-compare.md): the build loaded and
     prepared as the check-up prepares it, its highest-value group as the main skill; the item measured per slot."""
@@ -722,6 +721,7 @@ def compare_build(build: str, raw: str, verbose: bool = False) -> dict:
         groups = sorted(eng.call("checkup_groups")["groups"], key=lambda g: -g["value"])
         main = groups[0] if groups else None
         return compare.compare_on(eng, raw, main["index"] if main else None, main["skill"] if main else None)
+
 
 def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nxt: bool = True,
         gear_check: bool = True, act: str | None = None, anoint_top: int = ANOINT_TOP) -> dict:
