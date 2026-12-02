@@ -1106,6 +1106,120 @@ def cmd_anoint(args):
     emit(args, checkup.anoint_build(args.build, top=args.top, verbose=args.verbose), render_anoint)
 
 
+COMPARE_NOTES = (
+    "Values are PoB's calculations on the build as exported; each slot is measured alone, the item swapped in "
+    "against the build as is.",
+    "The main skill is the check-up's (its highest-value socket group).",
+    "Conditional modifiers follow the export's configuration.",
+    "Only the English client's copy text is read.",
+    "Flasks, charms and jewels are not compared yet.",
+    "PoB counts an item's stats even when its requirements are unmet.",
+    "Full DPS counts only the skills marked for Full DPS in the export.",
+    "A main skill granted by the replaced item reads 0.",
+)
+COMPARE_RES = {"Fire": "fire", "Cold": "cold", "Lightning": "lightning", "Chaos": "chaos"}
+COMPARE_ATTR = {"Str": "Str", "Dex": "Dex", "Int": "Int", "Level": "level"}
+
+
+def _compare_equipped(x):
+    s = x.get("equipped") or "empty"
+    off = x.get("offhand")
+    if off:
+        s += f"; {off['slot']}: {off['name']} {off['note']}"
+    return s
+
+
+def _compare_res(x):
+    out = []
+    for r in x.get("resists") or []:
+        oc = r["overcap_before"] != r["overcap_after"] or r["overcap_after"] > 0
+        if r["before"] == r["after"] and not oc and not r["below_max"]:
+            continue
+        s = f"{COMPARE_RES[r['type']]} {r['before']:.0f}→{r['after']:.0f}%"
+        if oc:
+            s += f" (over cap {r['overcap_before']:.0f}→{r['overcap_after']:.0f})"
+        if r["below_max"]:
+            s += f", now below max {r['max_after']:.0f}%"
+        out.append(s)
+    return "; ".join(out)
+
+
+def _compare_attrs(x):
+    return ", ".join(f"{k.capitalize()} {x[k]['delta']:+.0f}" for k in ("str", "dex", "int")
+                     if abs(x[k]["delta"]) >= 0.5)
+
+
+def _compare_reqs(x):
+    rq = x.get("requirements") or {}
+    out = []
+    for r in rq.get("own") or []:
+        if not r["met"]:
+            who = "character level" if r["attr"] == "Level" else "after the swap"
+            out.append(f"unmet: needs {COMPARE_ATTR[r['attr']]} {r['req']:.0f}, {who} {r['have']:.0f}")
+    for r in rq.get("unmet") or []:
+        what = f"{r['name']} (gem)" if r["kind"] == "gem" else f"{r['slot']}: {r['name']}"
+        out.append(f"{what} becomes unmet: needs {r['attr']} {r['req']:.0f}, after the swap {r['have']:.0f}")
+    return "; ".join(out)
+
+
+def _compare_maxhit(x):
+    out = []
+    for m in x.get("max_hit") or []:
+        t = "phys" if m["type"] == "Physical" else COMPARE_RES[m["type"]]
+        if m["immune_before"] or m["immune_after"]:
+            if m["immune_before"] and m["immune_after"]:
+                continue
+            b = "immune" if m["immune_before"] else fmt(m["before"])
+            a = "immune" if m["immune_after"] else fmt(m["after"])
+            out.append(f"{t} {b}→{a}")
+        elif m["delta"] is not None and abs(m["delta"]) >= 0.5:
+            out.append(f"{t} {m['delta']:+.0f}")
+    return ", ".join(out)
+
+
+def render_compare(r):
+    """The compare command (gates IC5/IC6/IC8): one row per slot, the slots not compared, the notes."""
+    if not r.get("parsed"):
+        for m in r.get("messages") or []:
+            print(m)
+        return
+    print(f"### Compare: {r.get('name')} ({r.get('base')})")
+    skill = r.get("main_skill") or "the main skill"
+    if r.get("unparsed_lines"):
+        print("PoB did not parse: " + "; ".join(f"`{s}`" for s in r["unparsed_lines"]) + " (not counted).")
+    rows = r.get("slots") or []
+    if rows:
+        def main_cell(x):
+            return "error: " + x["error"] if x.get("error") else fx(x.get("mult"))
+        ok = [x for x in rows if not x.get("error")]
+        _table(("slot", "equipped", "main skill", "Full DPS", "EHP", "life", "ES", "mana", "resistances", "attributes",
+                "requirements"),
+               [(x["slot"], _compare_equipped(x), main_cell(x)) + (("",) * 8 if x.get("error") else (
+                   "n/a" if x["full_dps"]["ratio"] is None else fx(x["full_dps"]["ratio"]),
+                   _delta(x["ehp"]["delta"]), _delta(x["life"]["delta"]), _delta(x["es"]["delta"]),
+                   _delta(x["mana"]["delta"]), _compare_res(x), _compare_attrs(x), _compare_reqs(x)))
+                for x in rows])
+        if ok:
+            print()
+            _table(("slot", "max hit taken", "Spirit", "unreserved Spirit", "movement speed"),
+                   [(x["slot"], _compare_maxhit(x), _delta(x["spirit"]["delta"]),
+                     f"{x['spirit_unreserved']['after']:.0f}",
+                     "—" if abs(x["movement"]["delta"]) < 0.0005 else f"{x['movement']['delta'] * 100:+.1f}%")
+                    for x in ok])
+        print(f"\nMain skill = {skill} value multiple (after / before); Full DPS = ratio (n/a when the build's Full DPS "
+              "is 0); EHP, life, ES, mana, attributes and max hit taken = after minus before.")
+    for s in r.get("skipped") or []:
+        print(f"Not compared: {s['slot'] + ': ' if s.get('slot') else ''}{s['reason']}.")
+    print("\nCompare notes:\n" + "\n".join(f"- {n}" for n in COMPARE_NOTES))
+
+
+def cmd_compare(args):
+    """A copied item (file or stdin) against the build, per slot it can go in."""
+    from . import checkup
+    raw = sys.stdin.read() if args.item == "-" else Path(args.item).read_text(encoding="utf-8")
+    emit(args, checkup.compare_build(args.build, raw, verbose=args.verbose), render_compare)
+
+
 def _support_diff(sc):
     cur = list(sc.get("current") or [])
     best = [p["name"] for p in sc["best"]]
@@ -2211,6 +2325,9 @@ def main(argv=None):
     p.set_defaults(fn=cmd_checkup)
     p = build_cmd("anoint", cmd_anoint, "amulet anoint (Instill): every anointable notable measured alone on the build")
     p.add_argument("--top", type=int, default=15, help="main-skill rows (default 15)")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="raw JSON output")
+    p = build_cmd("compare", cmd_compare, "a copied item (game Ctrl+C text) against the build, per slot it can go in")
+    p.add_argument("item", nargs="?", default="-", help="file with the item's copy text, or - for stdin (default)")
     p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="raw JSON output")
     p = sub.add_parser("feel", help="play feel: buttons, kept-up states and mana per build, side by side (no ranking)")
     p.add_argument("builds", nargs="+", help="files (.code/.xml), share codes or pobb.in links")

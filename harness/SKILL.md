@@ -95,6 +95,15 @@ current anoint: main-skill multiple, life, ES, elemental resistance and mana reg
 Notables PoB cannot calculate are counted and named, never ranked. The same section appears in `checkup` as
 `### Anoint (amulet)` (`--anoint-top N`, default 8). Emotion prices are not looked up.
 
+**I. "What does this item change on my build?"**
+```
+pob-agent compare <build> [ITEM_FILE|-] [--json]
+```
+The item as the game copies it (Ctrl+C or Ctrl+Alt+C, English client), from a file or stdin, measured by PoB in every
+slot it can go in against the build as exported: main-skill multiple (the check-up's main skill), Full DPS ratio, EHP,
+life, ES, mana, resistances, attributes, max hit taken, Spirit, movement speed and unmet requirements. Flasks, charms
+and jewels are not compared yet. No verdict.
+
 ## Caveats to state when relevant
 - Trigger/meta gems, minion behaviour and uptime are approximations in PoB.
 - "No cap in PoB" on a ramp curve means PoB does not limit that stack; check the in-game maximum.

@@ -3786,6 +3786,238 @@ function commands.anoint_candidates(req)
 		candidates = #rows + #unmeasured, unmeasured = #unmeasured, unmeasured_names = unmeasured }
 end
 
+---------------------------------------------------------------------------
+-- compare: a copied item (the game's Ctrl+C / Ctrl+Alt+C text, English client) against the build, gates IC1-IC10 in
+-- docs/research/2026-12-03-item-compare.md. Every slot the item can go in (PoB's tooltip filter, ItemsTab.lua
+-- 4430-4433) is measured alone on a fresh misc calculator with { repSlotName, repItem } and no requirementsItems
+-- (CalcSetup ignores repItem with it). Flasks, charms and jewels are not compared yet. The build's state is restored.
+local COMPARE_VALUE = ANOINT_ITEM                  -- the check-up's value (setsValue), items rebuilt on every call
+local COMPARE_STATS = { requirementsGems = true }  -- EHP and max hit need skipEHP off; FullDPS needs useFullDPS ~= false
+local COMPARE_KEYS = { "FullDPS", "TotalEHP", "Life", "EnergyShield", "Mana", "Str", "Dex", "Int", "Spirit",
+	"SpiritUnreserved", "EffectiveMovementSpeedMod" }
+local COMPARE_ATTRS = { "Str", "Dex", "Int" }
+local COMPARE_NOT_YET = { Flask = "Flasks", Charm = "Charms", Jewel = "Jewel sockets" }
+
+-- the fields a row reads, copied out of the output table before the next call reuses it
+local function compareSnap(o)
+	local s = { req = {}, gem = {}, maxHit = {}, res = {} }
+	for _, k in ipairs(COMPARE_KEYS) do s[k] = o[k] end
+	for _, t in ipairs(SURVIVAL_TYPES) do
+		local v = o[t .. "MaximumHitTaken"]
+		s.maxHit[t] = { value = v, immune = v == math.huge }
+	end
+	for _, e in ipairs({ "Fire", "Cold", "Lightning", "Chaos" }) do
+		s.res[e] = { value = o[e .. "Resist"], overcap = o[e .. "ResistOverCap"] or 0, missing = o["Missing" .. e .. "Resist"] or 0 }
+	end
+	for key, v in pairs(o) do
+		local attr, slotName = tostring(key):match("^(%a%a%a)RequirementsOn(.+)$")
+		if attr and (attr == "Str" or attr == "Dex" or attr == "Int") and type(v) == "number" and v > 0 then
+			s.req[slotName] = s.req[slotName] or {}
+			s.req[slotName][attr] = v
+		end
+	end
+	for _, attr in ipairs(COMPARE_ATTRS) do
+		local src = o["Req" .. attr .. "Item"]
+		if type(src) == "table" and src.source == "Gem" and src.sourceGem then
+			local g = src.sourceGem
+			s.gem[attr] = { req = o["Req" .. attr] or 0, name = g.nameSpec or (g.gemData and g.gemData.name) or "?",
+				melee = g.gemData and g.gemData.tags and g.gemData.tags.melee and true or false }
+		end
+	end
+	return s
+end
+
+function commands.compare_item(req)
+	local okParse, item = pcall(function() return new("Item"):Item(req.raw or "") end)
+	if not okParse or not item or not item.base then
+		-- never reaches the calculator (CalcSetup.lua:1229 crashes on a base-less item)
+		return { parsed = false, base = json.null, name = json.null, rarity = json.null, unparsed_lines = {},
+			slots = {}, skipped = {}, level = build.characterLevel }
+	end
+	local unparsed = {}
+	for _, k in ipairs({ "enchantModLines", "runeModLines", "implicitModLines", "explicitModLines" }) do
+		for _, ml in ipairs(item[k] or {}) do
+			if ml.extra then unparsed[#unparsed + 1] = tostring(ml.extra) end
+		end
+	end
+	local res = { parsed = true, base = item.baseName or json.null, name = item.name or json.null,
+		rarity = item.rarity or json.null, type = item.type or json.null, unparsed_lines = unparsed, slots = {},
+		skipped = {}, level = build.characterLevel }
+	if COMPARE_NOT_YET[item.type] then
+		res.skipped[1] = { slot = COMPARE_NOT_YET[item.type], reason = "not compared yet" }
+		return res
+	end
+
+	local savedMain = build.mainSocketGroup
+	if req.group then build.mainSocketGroup = req.group end
+	recalc()
+	local it = build.itemsTab
+	local env = build.calcsTab.mainEnv
+	local weaponSet = env and env.weaponSet or (it.activeItemSet.useSecondWeaponSet and 2 or 1)
+	local modDB = env and env.modDB
+	local ignore = modDB and modDB:Flag(nil, "IgnoreAttributeRequirements") or false
+	local strMelee = modDB and modDB:Flag(nil, "StrengthSatisfiesMeleeWeaponsAndSkills") or false
+	local giantsBlood = modDB and modDB:Flag(nil, "GiantsBlood")
+	local instruments = modDB and modDB:Flag(nil, "InstrumentsOfPower")
+	local lordWilds = modDB and modDB:Flag(nil, "LordOfTheWilds")
+
+	-- slots: the tooltip filter; the other weapon set is named in `skipped`
+	local names = {}
+	for slotName, slot in pairs(it.slots) do
+		if it:IsItemValidForSlot(item, slotName) and not slot.inactive then
+			if slot.weaponSet and slot.weaponSet ~= weaponSet then
+				res.skipped[#res.skipped + 1] = { slot = slotName, reason = "other weapon set" }
+			elseif slot.weaponSet or slot.shown() then
+				names[#names + 1] = slotName
+			end
+		end
+	end
+	table.sort(names)
+	table.sort(res.skipped, function(a, b) return a.slot < b.slot end)
+	if #names == 0 then
+		local offHand = item.type == "Shield" or item.type == "Focus" or item.type == "Quiver"
+			or (item.base.tags and item.base.tags.one_hand_weapon)
+		local w2 = weaponSet == 2 and "Weapon 2 Swap" or "Weapon 2"
+		if offHand then
+			table.insert(res.skipped, 1, { slot = w2, reason = "no valid slot with the current main hand" })
+		elseif #res.skipped == 0 then
+			res.skipped[1] = { slot = json.null, reason = "no valid slot" }
+		end
+	end
+
+	-- with weapon set 2 active PoB drops " Swap" from the requirement key's slot name (CalcSetup)
+	local function reqKey(slotName)
+		return weaponSet == 2 and slotName:gsub(" Swap$", "") or slotName
+	end
+	local function keySlot(key)
+		if weaponSet == 2 and (key == "Weapon 1" or key == "Weapon 2") then return key .. " Swap" end
+		return key
+	end
+	local function itemHave(s, attr, slotItem)
+		local have = s[attr] or 0
+		local melee = slotItem and slotItem.base and slotItem.base.weapon and data.weaponTypeInfo[slotItem.base.type]
+			and data.weaponTypeInfo[slotItem.base.type].melee
+		if strMelee and melee and attr ~= "Str" then have = math.max(have, s.Str or 0) end
+		return have
+	end
+	local function gemHave(s, attr, g)
+		local have = s[attr] or 0
+		if strMelee and g.melee and attr ~= "Str" then have = math.max(have, s.Str or 0) end
+		return have
+	end
+	local function measure(override)
+		local calc = build.calcsTab.calcs.getMiscCalculator(build)
+		local v = setsValue(calc, {}, override, COMPARE_VALUE) or 0
+		local s = compareSnap(calc(override, nil, COMPARE_STATS))
+		s.value = v
+		return s
+	end
+	local function pair(b, a, key)
+		local x, y = b[key] or 0, a[key] or 0
+		return { before = x, after = y, delta = y - x }
+	end
+
+	local okBase, base = pcall(measure, {})
+	for _, slotName in ipairs(names) do
+		local slot = it.slots[slotName]
+		local cur = slot.selItemId and slot.selItemId ~= 0 and it.items[slot.selItemId] or nil
+		local row = { slot = slotName, equipped = cur and cur.name or json.null }
+		-- the misc calculator drops the off-hand for a two-hander in Weapon 1 (CalcSetup.lua:1229-1237)
+		local wt = item.base.type and data.weaponTypeInfo[item.base.type]
+		if item.base.type and not (wt or {}).oneHand and slotName:match("^Weapon 1") then
+			local offName = slotName:gsub("^Weapon 1", "Weapon 2")
+			local offSlot = it.slots[offName]
+			local off = offSlot and offSlot.selItemId and offSlot.selItemId ~= 0 and it.items[offSlot.selItemId] or nil
+			if off then
+				local allow = (lordWilds and item.base.type == "Talisman" and off.base.type == "Sceptre" and off.rarity ~= "UNIQUE" and off.rarity ~= "RELIC")
+					or (instruments and item.base.type == "Staff" and off.base.type == "Focus")
+					or (giantsBlood and off.type ~= "Quiver" and (item.base.type == "Two Hand Sword" or item.base.type == "Two Hand Axe" or item.base.type == "Two Hand Mace"))
+					or (item.base.type == "Bow" and off.base.type == "Quiver")
+				if not allow then row.offhand = { slot = offName, name = off.name, note = "not counted (two-handed)" } end
+			end
+		end
+		local ok, err = pcall(function()
+			if not okBase then error(base, 0) end
+			local a = measure({ repSlotName = slotName, repItem = item })
+			local b = base
+			row.value_before, row.value_after = b.value, a.value
+			row.mult = b.value > 0 and a.value / b.value or json.null
+			local fb, fa = b.FullDPS or 0, a.FullDPS or 0
+			row.full_dps = { before = fb, after = fa, ratio = fb > 0 and fa / fb or json.null }
+			row.ehp = pair(b, a, "TotalEHP")
+			row.life, row.es, row.mana = pair(b, a, "Life"), pair(b, a, "EnergyShield"), pair(b, a, "Mana")
+			row.str, row.dex, row.int = pair(b, a, "Str"), pair(b, a, "Dex"), pair(b, a, "Int")
+			row.spirit = pair(b, a, "Spirit")
+			row.spirit_unreserved = { before = b.SpiritUnreserved or 0, after = a.SpiritUnreserved or 0 }
+			row.movement = pair(b, a, "EffectiveMovementSpeedMod")
+			row.max_hit = {}
+			for _, t in ipairs(SURVIVAL_TYPES) do
+				local x, y = b.maxHit[t], a.maxHit[t]
+				local m = { type = t, immune_before = x.immune, immune_after = y.immune,
+					before = (x.immune or x.value == nil) and json.null or x.value,
+					after = (y.immune or y.value == nil) and json.null or y.value }
+				m.delta = (m.before ~= json.null and m.after ~= json.null) and m.after - m.before or json.null
+				row.max_hit[#row.max_hit + 1] = m
+			end
+			row.resists = {}
+			for _, e in ipairs({ "Fire", "Cold", "Lightning", "Chaos" }) do
+				local x, y = b.res[e], a.res[e]
+				row.resists[#row.resists + 1] = { type = e, before = x.value or 0, after = y.value or 0,
+					overcap_before = x.overcap, overcap_after = y.overcap, missing_before = x.missing,
+					missing_after = y.missing, max_before = (x.value or 0) + x.missing, max_after = (y.value or 0) + y.missing,
+					below_max = x.missing == 0 and y.missing > 0 }
+			end
+			-- requirements, as checkup_unmet_requirements reads them (not that RPC)
+			local own, unmet = {}, {}
+			local lvl = item.requirements and item.requirements.level or 0
+			if lvl > 0 then
+				own[#own + 1] = { attr = "Level", req = lvl, have = build.characterLevel, met = build.characterLevel >= lvl }
+			end
+			local ownReq = a.req[reqKey(slotName)] or {}
+			for _, attr in ipairs(COMPARE_ATTRS) do
+				local r = ownReq[attr]
+				if r then
+					local have = itemHave(a, attr, item)
+					own[#own + 1] = { attr = attr, req = r, have = a[attr] or 0, met = ignore or r <= have }
+				end
+			end
+			if not ignore then
+				local keys = {}
+				for key in pairs(a.req) do keys[#keys + 1] = key end
+				table.sort(keys)
+				for _, key in ipairs(keys) do
+					local sn = keySlot(key)
+					if sn ~= slotName then
+						local s2 = it.slots[sn]
+						local other = s2 and it.items[s2.selItemId]
+						for _, attr in ipairs(COMPARE_ATTRS) do
+							local r = a.req[key][attr]
+							local rb = b.req[key] and b.req[key][attr]
+							if other and r and r > itemHave(a, attr, other) and rb and rb <= itemHave(b, attr, other) then
+								unmet[#unmet + 1] = { kind = "item", slot = sn, name = other.name, attr = attr, req = r,
+									have = a[attr] or 0 }
+							end
+						end
+					end
+				end
+				for _, attr in ipairs(COMPARE_ATTRS) do
+					local g = a.gem[attr]
+					if g and g.req > gemHave(a, attr, g) and g.req <= gemHave(b, attr, g) then
+						unmet[#unmet + 1] = { kind = "gem", name = g.name, attr = attr, req = g.req, have = a[attr] or 0 }
+					end
+				end
+			end
+			row.requirements = { own = own, unmet = unmet }
+		end)
+		if not ok then row.error = tostring(err) end
+		res.slots[#res.slots + 1] = row
+	end
+
+	build.mainSocketGroup = savedMain
+	recalc()
+	return res
+end
+
 function commands.eval(req)
 	local f = assert(loadstring(req.code))
 	setfenv(f, setmetatable({ recalc = recalc, skillDps = skillDps, req = req }, { __index = _G }))
