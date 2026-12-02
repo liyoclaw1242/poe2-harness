@@ -1063,6 +1063,14 @@ def _anoint_current(a):
     return lines
 
 
+ANOINT_BELOW = " (not above current)"
+
+
+def _anoint_below(a, x) -> bool:
+    """A shown main-skill row that replaces the current anoint without beating it."""
+    return bool(a.get("replaced")) and "main skill" in x.get("best_for", []) and x.get("beats_current") is False
+
+
 def render_anoint(a, heading="### Anoint (amulet)"):
     """The anoint section (gates AN6/AN7/AN9/AN12): the current anoint, the shown rows, the unmeasured line, notes."""
     print(f"\n{heading}")
@@ -1078,11 +1086,14 @@ def render_anoint(a, heading="### Anoint (amulet)"):
         _table(("best for", "notable", "main skill", "life", "ES", "ele res", "mana regen", "recipe", "level",
                 "tree pts"),
                [(", ".join(x["best_for"]), x["name"] + (ANOINT_RESOLVES_ELSEWHERE if x.get("name_unresolved") else ""),
-                 fx(x.get("mult")), _delta(x["life"]), _delta(x["es"]), _delta(x["res"]),
+                 fx(x.get("mult")) + (ANOINT_BELOW if _anoint_below(a, x) else ""),
+                 _delta(x["life"]), _delta(x["es"]), _delta(x["res"]),
                  _rate(x.get("regen") or 0, signed=True), _anoint_recipe(x), _anoint_level(x),
                  x.get("path") if x.get("path") is not None else "—") for x in rows])
         print(f"\nMain skill = {skill} value; {a['candidates']} notables can be instilled, the main-skill group is "
               "sorted by its multiple, the others by their own gain.")
+        if any(_anoint_below(a, x) for x in rows):
+            print(f"`{ANOINT_BELOW.strip()}` = this notable does not beat the anoint it would replace.")
     if a.get("unmeasured"):
         print(f"{a['unmeasured']} notables PoB cannot calculate (not ranked): " + ", ".join(a["unmeasured_names"]) + ".")
     notes = list(ANOINT_NOTES) + ([ANOINT_ENCHANT_NOTE] if a.get("mode") == "enchant" else [])

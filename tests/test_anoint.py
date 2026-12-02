@@ -532,3 +532,32 @@ if __name__ == "__main__":
                                 text=True).stdout.strip()
         Path(sys.argv[2]).write_text(json.dumps({"commit": commit, "outputs": reference_outputs(Path(d))},
                                                 ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def test_rows_not_above_the_replaced_anoint_are_marked(anointed):
+    """Review nit: when every row replaces the current anoint, a main-skill row that does not beat it says so (text and
+    HTML), so a worse notable never reads as a plain recommendation."""
+    from pob_agent import cli, report_html
+    _, out = anointed
+    a = out["json"]["anoint"]
+    assert a.get("replaced")
+    rows = _rows(_section(out["cmd"]))
+    shown = out["cmdjson"]["rows"]
+    assert len(rows) == len(shown)
+    for line, x in zip(rows, shown):
+        below = "main skill" in x["best_for"] and x["beats_current"] is False
+        assert (cli.ANOINT_BELOW in line) == below, (line, x["beats_current"])
+    if any("main skill" in x["best_for"] and x["beats_current"] is False for x in shown):
+        assert "does not beat the anoint it would replace" in out["cmd"]
+    # no current anoint: never marked
+    free = dict(a, replaced=None)
+    assert not any(cli._anoint_below(free, x) for x in a["rows"])
+    assert report_html.L["an_below"] and report_html.L["an_below_note"]
+
+
+def test_marker_shows_on_sunder_below_crushing_verdict():
+    """The sunder example replaces Crushing Verdict; its 15-row list reaches notables that do not beat it."""
+    from pob_agent import cli
+    text = _cli(ROOT, "anoint", str(BUILD))
+    marked = [x for x in _rows(_section(text)) if cli.ANOINT_BELOW in x]
+    assert marked and "does not beat the anoint it would replace" in text

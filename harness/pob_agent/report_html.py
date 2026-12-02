@@ -288,6 +288,8 @@ L = {
     "an_no_anoint": "項鍊：{name}{slots}；沒有灌注：每一列都以目前的 build 量測。",
     "an_current": "項鍊：{name}；目前的灌注：{cur}；每一列都取代它。",
     "an_current_asis": "項鍊：{name}；目前的灌注：{cur}；每一列都以目前的 build 量測。",
+    "an_below": '<span class="muted">（不高於目前）</span>',
+    "an_below_note": "標示「不高於目前」的天賦，換上後不會比目前的灌注好。",
     "an_multi": "項鍊：{name}{slots}；灌注：{list}。",
     "an_one": "{name} {x}（{recipe}；等級 {lvl}）",
     "an_unresolved": "{line}（PoB 無法解析為天賦，未量測）",
@@ -1659,13 +1661,16 @@ def render_anoint(p, a) -> str:
             nm = (f'<span class="nm">{p.node_ic(x.get("id"), name=x["name"])}{p.name("passives", x["name"])}</span>'
                   + (L["an_elsewhere"] if x.get("name_unresolved") else ""))
             cells = ['<span class="tag">' + L["enum"].join(best.get(b) or esc(b) for b in x["best_for"]) + "</span>", nm,
-                     mult_span(x.get("mult")), num(cli._delta(x["life"])), num(cli._delta(x["es"])),
+                     mult_span(x.get("mult")) + (L["an_below"] if cli._anoint_below(a, x) else ""),
+                     num(cli._delta(x["life"])), num(cli._delta(x["es"])),
                      num(cli._delta(x["res"])), num(cli._rate(x.get("regen") or 0, signed=True)), recipe(x), level(x),
                      num(str(x["path"]) if x.get("path") is not None else "—")]
             body.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
         out.append('<div class="scroll"><table><thead><tr>' + "".join(f"<th>{h}</th>" for h in head) + "</tr></thead><tbody>"
                    + "".join(body) + "</tbody></table></div>")
         out.append(f'<p class="muted small">{L["an_foot"].format(skill=skill, n=esc(a["candidates"]))}</p>')
+        if any(cli._anoint_below(a, x) for x in rows):
+            out.append(f'<p class="muted small">{L["an_below_note"]}</p>')
     if a.get("unmeasured"):
         out.append('<p class="muted small">' + L["an_unmeasured"].format(
             n=esc(a["unmeasured"]), names=L["enum"].join(p.name("passives", n) for n in a["unmeasured_names"])) + "</p>")
