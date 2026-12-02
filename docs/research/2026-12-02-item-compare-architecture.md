@@ -111,5 +111,6 @@ the game until PoB catches up.
    tray launch when a build code is saved, otherwise on the first compare.
 4. LGPL `base64.lua`: replaced by an MIT `base64` registered through `package.preload`; the LGPL file is not shipped.
 5. Build input: PoB export codes only; no pobb.in / poe.ninja links, no new allowed host.
-6. zh-TW compare: the base-name table must agree with the PoB Chinese site (source to be pinned down before phase 4).
+6. zh-TW compare: the base-name table must agree with PoeCharm, the Chinese PoB listed at https://poe2db.tw/tw/PoeCharm
+   (how to take its names, and its licence, checked before phase 4).
 7. Headline DPS: the main skill's value (the check-up's main group); Full DPS secondary.
