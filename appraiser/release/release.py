@@ -95,6 +95,7 @@ def shipped_packages(target):
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     ).stdout
     meta = json.loads(out)
     pkgs = {p["id"]: p for p in meta["packages"]}

@@ -28,6 +28,8 @@ env:
   POB_COMMIT: 601768bd105869618c3d6581b883e5d7aeec91b2
   POB_REPO: https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git
   PLATFORM: windows-x64
+  # release.py reads cargo output and licence files as UTF-8; Windows Python defaults to cp1252
+  PYTHONUTF8: "1"
   TARGET: x86_64-pc-windows-msvc
 
 jobs:
