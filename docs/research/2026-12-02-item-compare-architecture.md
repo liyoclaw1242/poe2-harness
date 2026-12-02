@@ -103,3 +103,13 @@ the game until PoB catches up.
 5. Accept pobb.in / poe.ninja build links (a new allowed host), or codes only?
 6. zh-TW compare: wait for a base-name table; where should it come from?
 7. Headline DPS: the main skill's combined DPS, or PoB's Full DPS?
+
+## Owner decisions (2026-12-03)
+1. Hidden mode of `appraiser-tray` (the tray starts a second copy of itself as the engine); no third exe in `EXES`.
+2. Zip ~7 MB bigger: accepted.
+3. ~300 MB background: accepted for now (optimisation later). Start time not specified; default chosen: pre-start at
+   tray launch when a build code is saved, otherwise on the first compare.
+4. LGPL `base64.lua`: replaced by an MIT `base64` registered through `package.preload`; the LGPL file is not shipped.
+5. Build input: PoB export codes only; no pobb.in / poe.ninja links, no new allowed host.
+6. zh-TW compare: the base-name table must agree with the PoB Chinese site (source to be pinned down before phase 4).
+7. Headline DPS: the main skill's value (the check-up's main group); Full DPS secondary.
