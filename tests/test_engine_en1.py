@@ -23,6 +23,44 @@ from test_engine_reference import BUILD, calls, main_group  # noqa: E402
 
 SNAPSHOT = ROOT / "tests" / "data" / "engine_en1_snapshot.json"
 
+# Appraiser item compare phase 3a (P4, edit 9): the only keys the harness JSON gained since the baseline. The recorder
+# removes exactly these from this tree's JSON and requires the rest to equal the baseline's; the test does the same.
+ADDITIVE = [
+    "calls[cmd=load].result.treeVersion",
+    "calls[cmd=load].result.targetVersion",
+    "calls[cmd=load].result.latestTreeVersion",
+    "calls[cmd=load].result.liveTargetVersion",
+    "calls[cmd=checkup_groups].result.useSecondWeaponSet",
+    "calls[cmd=checkup_groups].result.groups[*].weaponSet",
+]
+
+
+def without(out: dict, paths: list[str]) -> tuple[dict, list[str]]:
+    """A copy of `out` with each path removed, and the paths that were not there (each must be present)."""
+    out = json.loads(json.dumps(out))
+    missing = []
+    for path in paths:
+        head, _, rest = path.partition("].")
+        cmd = head.removeprefix("calls[cmd=")
+        hits = 0
+        for call in out["calls"]:
+            if call["cmd"] != cmd:
+                continue
+            parts = rest.split(".")
+            nodes = [call]
+            for part in parts[:-1]:
+                if part.endswith("[*]"):
+                    nodes = [x for n in nodes for x in n.get(part[:-3], [])]
+                else:
+                    nodes = [n[part] for n in nodes if part in n]
+            for n in nodes:
+                if parts[-1] in n:
+                    del n[parts[-1]]
+                    hits += 1
+        if hits == 0:
+            missing.append(path)
+    return out, missing
+
 
 def harness_json(lua_dir: Path) -> dict:
     """The harness's results with rpc.lua from `lua_dir` (POB_HOST unset)."""
@@ -54,7 +92,10 @@ def harness_json(lua_dir: Path) -> dict:
 
 def test_en1_harness_json_equals_the_pre_edit_snapshot():
     snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    now = harness_json(ROOT / "harness" / "lua")
+    assert snap["additive"] == ADDITIVE and all(p in snap["about"] for p in ADDITIVE)
+    # P4: this tree's JSON differs from the baseline's only by the additive keys, each present
+    now, missing = without(harness_json(ROOT / "harness" / "lua"), snap["additive"])
+    assert missing == [], f"additive keys not in this tree's JSON: {missing}"
     assert [c["cmd"] for c in now["calls"]] == [c["cmd"] for c in snap["outputs"]["calls"]]
     assert now["ready"] == snap["outputs"]["ready"]
     for i, (a, b) in enumerate(zip(now["calls"], snap["outputs"]["calls"])):
@@ -76,12 +117,17 @@ if __name__ == "__main__":
         before = harness_json(old)
     finally:
         shutil.rmtree(old.parent)
-    after = harness_json(ROOT / "harness" / "lua")
+    after, missing = without(harness_json(ROOT / "harness" / "lua"), ADDITIVE)
+    if missing:
+        sys.exit(f"additive keys not in this tree's JSON: {missing}; not written")
     if before != after:
-        sys.exit(f"the harness JSON of {commit} and of this tree differ; not written")
+        sys.exit(f"the harness JSON of {commit} and of this tree (without the additive keys) differ; not written")
     SNAPSHOT.write_text(json.dumps({"about": "EN1: harness JSON on the sunder example, recorded from the harness Lua of "
-                                             "baseline_commit and equal to this tree's when written; "
+                                             "baseline_commit and equal to this tree's when written, except the "
+                                             "additive keys this tree adds (appraiser item compare phase 3a, P4): "
+                                             + ", ".join(ADDITIVE) + "; "
                                              "`python3 tests/test_engine_en1.py --record <commit>`",
-                                    "baseline_commit": commit, "build": BUILD, "outputs": before},
+                                    "baseline_commit": commit, "build": BUILD, "additive": ADDITIVE,
+                                    "outputs": before},
                                    indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {SNAPSHOT.relative_to(ROOT)} (baseline {commit}, equal to this tree)")

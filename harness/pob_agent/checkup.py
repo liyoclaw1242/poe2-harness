@@ -723,6 +723,10 @@ def compare_build(build: str, raw: str, verbose: bool = False) -> dict:
         return compare.compare_on(eng, raw, main["index"] if main else None, main["skill"] if main else None)
 
 
+# The `checkup_groups` row keys the check-up's served JSON carries (rpc.lua commands.checkup_groups before phase 3a).
+SERVED_GROUP_KEYS = ("index", "skill", "level", "value", "slot", "source", "supports", "statSetShown")
+
+
 def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nxt: bool = True,
         gear_check: bool = True, act: str | None = None, anoint_top: int = ANOINT_TOP) -> dict:
     """act: '1'..'6' or 'endgame' (ACT_PENALTY): resistances at that penalty, with the endgame ones beside."""
@@ -732,7 +736,10 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         level = int(info.get("level") or eng.call("tree_nodes").get("level") or 1)
         gem_max = max_level_for(level, switch.GEM_DROP)
         sup_tier = max_level_for(level, switch.SUPPORT_DROP)
-        groups = sorted(eng.call("checkup_groups")["groups"], key=lambda g: -g["value"])
+        # only the group keys the check-up serves: a key the RPC adds later (appraiser item compare phase 3a's
+        # weaponSet) stays out of the served JSON, which stays as recorded (AN8, FL8)
+        groups = sorted(({k: v for k, v in g.items() if k in SERVED_GROUP_KEYS}
+                         for g in eng.call("checkup_groups")["groups"]), key=lambda g: -g["value"])
         main = groups[:top]
         fl = feel(eng, main[0]["index"] if main else None, main[0]["skill"] if main else None, sustain=not nxt)
         spreader = next((g["index"] for g in groups if g["skill"] in leveling.SPREAD), None)

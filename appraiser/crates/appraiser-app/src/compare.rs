@@ -5,6 +5,9 @@
 //! The engine worker is a thread of its own: the timer thread and every command only send it jobs
 //! and poll its events, so no engine call ever runs on the timer thread or under the state lock
 //! (CP4). The build code is never written to the log or put in a view: only its facts are.
+//!
+//! Phase 3a (docs/research/2026-12-04-appraiser-compare-phase3a.md): the chosen main skill
+//! (`build-main.txt`), the weapon set it implies, the idle stop and refused (newer) builds.
 
 use crate::i18n;
 use appraiser_core::msg::Msg;
@@ -18,6 +21,25 @@ use std::time::{Duration, Instant};
 
 /// The saved build, in the settings folder.
 pub const BUILD_FILE: &str = "build.txt";
+/// Phase 3a: the chosen main skill beside it (index, skill name, weapon-set label).
+pub const MAIN_FILE: &str = "build-main.txt";
+
+/// Phase 3a, edit 1: the first line of `load`'s error for a build PoB refuses (harness/lua/rpc.lua
+/// `REFUSED`), matched exactly, and whether it means a newer Path of Building made the build.
+pub const REFUSALS: [(&str, bool); 3] = [
+    ("build refused: tree_version", true),
+    ("build refused: target_version", true),
+    ("build refused: target_version_old", false),
+];
+
+/// `Some(newer)` when an engine error is one of `REFUSALS`.
+pub fn refusal(message: &str) -> Option<bool> {
+    let first = message.lines().next().unwrap_or("");
+    REFUSALS
+        .iter()
+        .find(|(token, _)| *token == first)
+        .map(|r| r.1)
+}
 
 /// Measured by `en2_cp3_compare_rows_equal_the_reference` (it prints each call; macOS, Apple M4,
 /// debug build, three runs, 2026-12-03): engine start 3.4–3.7 s (covered by the client's own
@@ -46,6 +68,10 @@ pub trait Engine: Send {
     fn call(&mut self, cmd: &str, args: Value, timeout: Duration) -> Result<Value, EngineError>;
     /// Stops the engine process (stdin closed, then killed after two seconds).
     fn shutdown(&mut self);
+    /// The engine's Path of Building version from its ready line (phase 3a, edit 1 (f)).
+    fn version(&self) -> Option<String> {
+        None
+    }
 }
 
 impl Engine for EngineClient {
@@ -54,6 +80,9 @@ impl Engine for EngineClient {
     }
     fn shutdown(&mut self) {
         EngineClient::shutdown(self)
+    }
+    fn version(&self) -> Option<String> {
+        self.ready().and_then(|r| r.version.clone())
     }
 }
 
@@ -99,10 +128,30 @@ pub enum Job {
         gen: u64,
         reply: Option<Sender<LoadOutcome>>,
     },
-    /// Compare an item on the build of generation `gen`; `id` is the state's `compare_id`.
-    Compare { raw: String, id: u64, gen: u64 },
+    /// Compare an item on the build of generation `gen`; `id` is the state's `compare_id`;
+    /// `group` the main group the state chose (phase 3a, edit 6: the worker keeps no choice).
+    Compare {
+        raw: String,
+        id: u64,
+        gen: u64,
+        group: Option<i64>,
+    },
+    /// Phase 3a, edit 7: stop the engine process, keep the build; the next compare starts the
+    /// engine again and loads the build first.
+    Idle,
     /// Stop the engine and forget the build ("Remove build", quit).
     Stop,
+}
+
+/// A measurable socket group of `checkup_groups` (value above 0), phase 3a.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub index: i64,
+    pub skill: String,
+    pub level: Option<i64>,
+    pub value: f64,
+    /// PoB's label: "Set 1", "Set 2" or "Both".
+    pub weapon_set: String,
 }
 
 /// A build's facts (edit 3): never its code.
@@ -113,6 +162,36 @@ pub struct BuildFacts {
     pub level: Option<i64>,
     /// The check-up's main group: (index, skill name); `None` for no group with a value above 0.
     pub main: Option<(i64, String)>,
+    /// Phase 3a: the measurable groups, in `checkup_groups` order.
+    pub groups: Vec<Group>,
+    /// Phase 3a: the build's `useSecondWeaponSet` (the set a "Both" group uses).
+    pub use_second_weapon_set: bool,
+    /// Phase 3a, edit 1 (f): the engine's PoB version (its ready line).
+    pub pob_version: Option<String>,
+}
+
+impl BuildFacts {
+    pub fn group(&self, index: i64) -> Option<&Group> {
+        self.groups.iter().find(|g| g.index == index)
+    }
+}
+
+/// The groups of a `checkup_groups` result.
+pub fn groups_of(v: &Value) -> Vec<Group> {
+    v["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            Some(Group {
+                index: g["index"].as_i64()?,
+                skill: g["skill"].as_str()?.to_string(),
+                level: g["level"].as_i64(),
+                value: g["value"].as_f64().filter(|v| *v > 0.0)?,
+                weapon_set: g["weaponSet"].as_str().unwrap_or("Both").to_string(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +199,12 @@ pub enum LoadOutcome {
     Loaded(BuildFacts),
     /// PoB could not read the code (`load` answered `ok:false`).
     Unreadable,
+    /// Phase 3a, edit 1: PoB refused the build (`REFUSALS`); `newer` when a newer Path of
+    /// Building made it, `pob` the engine's version.
+    Refused {
+        newer: bool,
+        pob: Option<String>,
+    },
     /// The engine failed, timed out or exited: the kind and the command, never a message.
     Failed {
         kind: &'static str,
@@ -219,7 +304,6 @@ impl EngineHandle {
 struct Current {
     code: String,
     gen: u64,
-    group: Option<i64>,
 }
 
 // ENGINE CALLS BEGIN: the only place an engine is called (CP4 source test)
@@ -278,10 +362,21 @@ fn run(factory: EngineFactory, jobs: Receiver<Job>, events: Sender<Event>) {
                         let _ = r.send(outcome);
                     }
                 }
-                Job::Compare { raw, id, gen } if Some(i) == newest => {
-                    let outcome = w.compare(&raw, gen);
+                Job::Compare {
+                    raw,
+                    id,
+                    gen,
+                    group,
+                } if Some(i) == newest => {
+                    let (reloaded, outcome) = w.compare(&raw, gen, group);
+                    // phase 3a, edit 4: a reload of the stored build (idle restart, after a failed
+                    // load) is reported like any load, so the choice is checked against it
+                    if let Some(outcome) = reloaded {
+                        let _ = events.send(Event::Loaded { gen, outcome });
+                    }
                     let _ = events.send(Event::Compared { id, gen, outcome });
                 }
+                Job::Idle => w.idle(),
                 _ => {}
             }
         }
@@ -296,25 +391,37 @@ impl Worker {
     }
 
     fn stop(&mut self) {
-        if let Some(mut e) = self.engine.take() {
-            e.shutdown();
-        }
+        self.shut_engine();
         self.current = None;
         self.reload = false;
     }
 
+    /// The engine process ends; the next call starts a fresh one.
+    fn shut_engine(&mut self) {
+        if let Some(mut e) = self.engine.take() {
+            e.shutdown();
+        }
+    }
+
+    /// Phase 3a, edit 7: the engine stops, the build is kept and loaded again before the next
+    /// compare. Queued jobs are untouched (they run after this, in order).
+    fn idle(&mut self) {
+        self.shut_engine();
+        self.reload = self.current.is_some();
+    }
+
     /// `load` → `checkup_prepare` → `checkup_groups` (the harness's `compare`).
-    fn load_calls(&mut self, code: &str) -> Result<(Value, Option<(i64, String)>), EngineError> {
+    fn load_calls(&mut self, code: &str) -> Result<(Value, Value), EngineError> {
         let e = self.engine();
         let load = e.call("load", json!({ "code": code }), LOAD_TIMEOUT)?;
         e.call("checkup_prepare", Value::Null, LOAD_TIMEOUT)?;
         let groups = e.call("checkup_groups", Value::Null, LOAD_TIMEOUT)?;
-        Ok((load, appraiser_engine::buildcode::main_group(&groups)))
+        Ok((load, groups))
     }
 
     fn load(&mut self, code: String, gen: u64) -> LoadOutcome {
         match self.load_calls(&code) {
-            Ok((load, main)) => {
+            Ok((load, groups)) => {
                 let text = |k: &str| {
                     load[k]
                         .as_str()
@@ -325,21 +432,27 @@ impl Worker {
                     class_name: text("className").unwrap_or_default(),
                     ascendancy: text("ascendancy"),
                     level: load["level"].as_i64(),
-                    main: main.clone(),
+                    main: appraiser_engine::buildcode::main_group(&groups),
+                    groups: groups_of(&groups),
+                    use_second_weapon_set: groups["useSecondWeaponSet"] == true,
+                    pob_version: self.engine.as_ref().and_then(|e| e.version()),
                 };
-                self.current = Some(Current {
-                    code,
-                    gen,
-                    group: main.map(|m| m.0),
-                });
+                self.current = Some(Current { code, gen });
                 self.reload = false;
                 LoadOutcome::Loaded(facts)
             }
             Err(e) => {
-                // the engine's build is no longer the stored one (edit 6)
+                let pob = self.engine.as_ref().and_then(|e| e.version());
+                // phase 3a, edit 1: after any load that did not succeed the engine process ends
+                // (PoB may hold popups or another build's state), so the next load starts a fresh
+                // one; the stored build is loaded again before its next compare (edit 6)
+                self.shut_engine();
                 self.reload = self.current.is_some();
                 match e {
-                    EngineError::Failed(_) => LoadOutcome::Unreadable,
+                    EngineError::Failed(m) => match refusal(&m) {
+                        Some(newer) => LoadOutcome::Refused { newer, pob },
+                        None => LoadOutcome::Unreadable,
+                    },
                     e => LoadOutcome::Failed {
                         kind: error_kind(&e),
                         cmd: "load".into(),
@@ -349,35 +462,51 @@ impl Worker {
         }
     }
 
-    fn compare(&mut self, raw: &str, gen: u64) -> CompareOutcome {
-        let Some((code, group)) = self
+    /// The compare, after loading the stored build again when needed (that load's outcome is
+    /// returned for the state).
+    fn compare(
+        &mut self,
+        raw: &str,
+        gen: u64,
+        group: Option<i64>,
+    ) -> (Option<LoadOutcome>, CompareOutcome) {
+        let Some(code) = self
             .current
             .as_ref()
             .filter(|c| c.gen == gen)
-            .map(|c| (c.code.clone(), c.group))
+            .map(|c| c.code.clone())
         else {
-            return CompareOutcome::NoBuild;
+            return (None, CompareOutcome::NoBuild);
         };
+        let mut reloaded = None;
         if self.reload {
-            if let Err(e) = self.load_calls(&code) {
-                return CompareOutcome::Failed {
-                    kind: error_kind(&e),
+            let outcome = self.load(code, gen);
+            let kind = match &outcome {
+                LoadOutcome::Loaded(_) => None,
+                LoadOutcome::Failed { kind, .. } => Some(*kind),
+                _ => Some("failed"),
+            };
+            reloaded = Some(outcome);
+            if let Some(kind) = kind {
+                let failed = CompareOutcome::Failed {
+                    kind,
                     cmd: "load".into(),
                 };
+                return (reloaded, failed);
             }
-            self.reload = false;
         }
         let mut args = json!({ "raw": raw });
         if let Some(g) = group {
             args["group"] = json!(g);
         }
-        match self.engine().call("compare_item", args, COMPARE_TIMEOUT) {
+        let outcome = match self.engine().call("compare_item", args, COMPARE_TIMEOUT) {
             Ok(v) => CompareOutcome::Result(v),
             Err(e) => CompareOutcome::Failed {
                 kind: error_kind(&e),
                 cmd: "compare_item".into(),
             },
-        }
+        };
+        (reloaded, outcome)
     }
 }
 // ENGINE CALLS END
@@ -398,6 +527,34 @@ pub enum BuildState {
     Failed,
     /// This copy has no engine payload.
     Unavailable,
+    /// Phase 3a, edit 1: a saved build made with a newer Path of Building than the engine's
+    /// (its version); the file is kept.
+    Newer(Option<String>),
+}
+
+/// The chosen main skill (phase 3a, edit 4): what `build-main.txt` holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub index: i64,
+    pub skill: String,
+    pub weapon_set: String,
+}
+
+impl Choice {
+    pub fn of(g: &Group) -> Choice {
+        Choice {
+            index: g.index,
+            skill: g.skill.clone(),
+            weapon_set: g.weapon_set.clone(),
+        }
+    }
+
+    /// Whether the build's groups still hold this choice: the same index with the same skill
+    /// and weapon-set label.
+    pub fn matches(&self, f: &BuildFacts) -> bool {
+        f.group(self.index)
+            .is_some_and(|g| g.skill == self.skill && g.weapon_set == self.weapon_set)
+    }
 }
 
 /// The saved build: its code (never shown or logged), generation and state.
@@ -408,6 +565,47 @@ pub struct SavedBuild {
     pub state: BuildState,
     /// `build.txt`'s modification time.
     pub saved_ms: Option<u64>,
+    /// Phase 3a: the chosen main skill (`None`: automatic).
+    pub choice: Option<Choice>,
+    /// Phase 3a, edit 4: a stored choice no longer matched the build (said on the build line
+    /// until the next choice, paste or Remove).
+    pub choice_note: bool,
+}
+
+impl SavedBuild {
+    /// The main group compares use: the chosen one, else the automatic one; with whether it was
+    /// chosen.
+    pub fn main_group(&self) -> Option<(i64, String, bool)> {
+        let BuildState::Ready(f) = &self.state else {
+            return None;
+        };
+        match &self.choice {
+            Some(c) if c.matches(f) => Some((c.index, c.skill.clone(), true)),
+            _ => f.main.as_ref().map(|(i, s)| (*i, s.clone(), false)),
+        }
+    }
+
+    /// The weapon set the main group is measured with (1 or 2), as PoB resolves it.
+    pub fn weapon_set(&self) -> Option<u8> {
+        let BuildState::Ready(f) = &self.state else {
+            return None;
+        };
+        let (i, _, _) = self.main_group()?;
+        Some(weapon_set_number(
+            &f.group(i)?.weapon_set,
+            f.use_second_weapon_set,
+        ))
+    }
+}
+
+/// "Set 1" → 1, "Set 2" → 2, "Both" → the build's `useSecondWeaponSet` (SkillsTab.lua:1398-1405).
+pub fn weapon_set_number(label: &str, use_second: bool) -> u8 {
+    match label {
+        "Set 1" => 1,
+        "Set 2" => 2,
+        _ if use_second => 2,
+        _ => 1,
+    }
 }
 
 fn mtime_ms(p: &Path) -> Option<u64> {
@@ -444,9 +642,13 @@ pub fn read_build(dir: &Path, max: usize) -> Stored {
 /// Writes `build.txt` (edit 10): a temporary file then a rename, as `settings::save`; mode 0600
 /// on Unix; on Windows the file takes the settings folder's ACL. Its modification time.
 pub fn write_build(dir: &Path, code: &str) -> std::io::Result<Option<u64>> {
+    write_private(dir, BUILD_FILE, code)
+}
+
+fn write_private(dir: &Path, name: &str, text: &str) -> std::io::Result<Option<u64>> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{BUILD_FILE}.tmp"));
+    let tmp = dir.join(format!(".{name}.tmp"));
     // a temporary file left by an earlier run keeps its own mode when reopened: it goes first
     match std::fs::remove_file(&tmp) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -460,22 +662,81 @@ pub fn write_build(dir: &Path, code: &str) -> std::io::Result<Option<u64>> {
         o.mode(0o600);
     }
     let mut f = o.open(&tmp)?;
-    f.write_all(code.as_bytes())?;
+    f.write_all(text.as_bytes())?;
     f.sync_all()?;
     drop(f);
-    std::fs::rename(&tmp, dir.join(BUILD_FILE))?;
-    Ok(mtime_ms(&dir.join(BUILD_FILE)))
+    std::fs::rename(&tmp, dir.join(name))?;
+    Ok(mtime_ms(&dir.join(name)))
 }
 
 /// Deletes `build.txt` ("Remove build").
 pub fn remove_build(dir: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(dir.join(BUILD_FILE)) {
+    remove_file(dir, BUILD_FILE)
+}
+
+fn remove_file(dir: &Path, name: &str) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(name)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
-/// The build line (CP1, edit 3), in a language.
+/// Phase 3a: writes `build-main.txt` as `build.txt` is written (temp + rename, 0600): one JSON
+/// object with the index, the skill name and the weapon-set label, nothing else (P8).
+pub fn write_choice(dir: &Path, c: &Choice) -> std::io::Result<()> {
+    let text = json!({ "index": c.index, "skill": c.skill, "weaponSet": c.weapon_set }).to_string();
+    write_private(dir, MAIN_FILE, &text).map(|_| ())
+}
+
+/// Phase 3a: `build-main.txt`, when it holds a choice (anything else is no choice).
+pub fn read_choice(dir: &Path) -> Option<Choice> {
+    let p = dir.join(MAIN_FILE);
+    if std::fs::metadata(&p).ok()?.len() > 4096 {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    Some(Choice {
+        index: v["index"].as_i64().filter(|i| *i > 0)?,
+        skill: v["skill"].as_str()?.to_string(),
+        weapon_set: v["weaponSet"].as_str()?.to_string(),
+    })
+}
+
+/// Whether `build-main.txt` exists (a file that holds no choice is stale too).
+pub fn choice_file_exists(dir: &Path) -> bool {
+    dir.join(MAIN_FILE).exists()
+}
+
+/// Phase 3a: deletes `build-main.txt` (automatic, a new paste, Remove, a stale choice).
+pub fn remove_choice(dir: &Path) -> std::io::Result<()> {
+    remove_file(dir, MAIN_FILE)
+}
+
+/// Phase 3a, edit 1: the sentence for a build made with a newer Path of Building.
+pub fn newer_msg(pob: Option<&str>) -> Msg {
+    Msg::new("build.newer").p("version", pob.unwrap_or("?"))
+}
+
+/// "(automatic)" or "(chosen)" (phase 3a).
+fn mark_key(chosen: bool) -> &'static str {
+    if chosen {
+        "build.main_chosen"
+    } else {
+        "build.main_auto"
+    }
+}
+
+/// A main skill with its "(automatic)" or "(chosen)" mark, one text (code review item 4: no
+/// stray space when there is no main skill).
+fn skill_mark(lang: &str, skill: &str, chosen: bool) -> String {
+    let m = Msg::new("build.skill_mark")
+        .p("skill", skill)
+        .k("mark", mark_key(chosen));
+    i18n::text(lang, &m).0
+}
+
+/// The build line (CP1, edit 3), in a language; phase 3a: the main skill used, "(automatic)" or
+/// "(chosen)", the engine's PoB version, and a stale choice's note.
 pub fn build_line(lang: &str, b: &SavedBuild) -> String {
     let m = match &b.state {
         BuildState::Loading => Msg::new("build.loading"),
@@ -485,6 +746,7 @@ pub fn build_line(lang: &str, b: &SavedBuild) -> String {
         }
         BuildState::Failed => Msg::new("build.failed"),
         BuildState::Unavailable => Msg::new("build.unavailable"),
+        BuildState::Newer(pob) => newer_msg(pob.as_deref()),
         BuildState::Ready(f) => {
             let date = b.saved_ms.map(crate::ymd).unwrap_or_default();
             let m = match &f.ascendancy {
@@ -493,29 +755,88 @@ pub fn build_line(lang: &str, b: &SavedBuild) -> String {
             }
             .p("class", &f.class_name)
             .p("level", f.level.map(|l| l.to_string()).unwrap_or_default())
-            .p("date", date);
-            match &f.main {
-                Some((_, s)) => m.p("skill", s),
+            .p("date", date)
+            .p("pob", f.pob_version.as_deref().unwrap_or("?"));
+            match b.main_group() {
+                Some((_, s, chosen)) => m.p("skill", skill_mark(lang, &s, chosen)),
                 None => m.k("skill", "build.no_main_skill"),
             }
         }
     };
-    i18n::text(lang, &m).0
+    let line = i18n::text(lang, &m).0;
+    if b.choice_note && matches!(b.state, BuildState::Ready(_)) {
+        format!("{line} {}", i18n::key(lang, "build.main_stale"))
+    } else {
+        line
+    }
+}
+
+/// A weapon-set label as the picker shows it: "Set 1", "Set 2", "Both (uses set N)".
+pub fn weapon_set_msg(label: &str, use_second: bool) -> Msg {
+    match label {
+        "Set 1" => Msg::new("ws.set1"),
+        "Set 2" => Msg::new("ws.set2"),
+        _ => Msg::new("ws.both").p("n", weapon_set_number(label, use_second)),
+    }
+}
+
+/// The picker's options (phase 3a, edit 3): automatic first (index 0), then each measurable
+/// group with its skill, weapon-set label and level, the automatic one marked.
+pub fn picker(lang: &str, f: &BuildFacts) -> Vec<Value> {
+    let t = |m: &Msg| i18n::text(lang, m).0;
+    let mut out = vec![json!({
+        "index": 0,
+        "label": t(&match &f.main {
+            Some((_, s)) => Msg::new("build.pick_auto").p("skill", s),
+            None => Msg::new("build.pick_auto").k("skill", "build.no_main_skill"),
+        }),
+    })];
+    for g in &f.groups {
+        let auto = f.main.as_ref().is_some_and(|m| m.0 == g.index);
+        let m = Msg::new(if auto {
+            "build.pick_row_auto"
+        } else {
+            "build.pick_row"
+        })
+        .p("skill", &g.skill)
+        .p(
+            "set",
+            t(&weapon_set_msg(&g.weapon_set, f.use_second_weapon_set)),
+        )
+        .p("level", g.level.map(|l| l.to_string()).unwrap_or_default());
+        out.push(json!({ "index": g.index, "label": t(&m) }));
+    }
+    out
 }
 
 /// The build's facts for the paste window and the settings window (edit 8: never the code).
-pub fn build_json(lang: &str, b: &SavedBuild) -> Value {
+/// Phase 3a: the main skill used and whether it was chosen, the engine's PoB version, and the
+/// picker (its options and the current choice, 0 for automatic) when `picker` is set (the app's
+/// settings window only; the localhost page shows the line without it, edit 10).
+pub fn build_json(lang: &str, b: &SavedBuild, with_picker: bool) -> Value {
+    let main = b.main_group();
     let facts = match &b.state {
         BuildState::Ready(f) => json!({
             "class": f.class_name,
             "ascendancy": f.ascendancy,
             "level": f.level,
-            "main_skill": f.main.as_ref().map(|m| m.1.clone()),
+            "main_skill": main.as_ref().map(|m| m.1.clone()),
+            "main_chosen": main.as_ref().is_some_and(|m| m.2),
+            "weapon_set": b.weapon_set(),
+            "pob": f.pob_version,
             "saved": b.saved_ms.map(crate::ymd),
         }),
         _ => Value::Null,
     };
-    json!({ "line": build_line(lang, b), "facts": facts })
+    let mut v = json!({ "line": build_line(lang, b), "facts": facts });
+    if let (true, BuildState::Ready(f)) = (with_picker, &b.state) {
+        v["picker"] = json!({
+            "label": i18n::key(lang, "build.pick_label"),
+            "options": picker(lang, f),
+            "choice": main.filter(|m| m.2).map(|m| m.0).unwrap_or(0),
+        });
+    }
+    v
 }
 
 // ---------------------------------------------------------------- the panel's section
@@ -538,6 +859,12 @@ pub struct Compare {
     /// The item text it is for (the panel shows it only for that item).
     pub text: String,
     pub state: CompareState,
+    /// Phase 3a, edit 7: the engine was stopped for idleness and starts again for this compare
+    /// ("starting PoB…" while calculating).
+    pub starting: bool,
+    /// Phase 3a: handed to the engine worker (a compare waits while the build loads, so it is
+    /// sent with the main group the loaded build has).
+    pub submitted: bool,
 }
 
 /// Slot names → keys (edit 9).
@@ -784,12 +1111,24 @@ pub fn skip_msg(s: &Value) -> Msg {
     }
 }
 
+/// Phase 3a: the compare section's header: the main skill measured, "(automatic)" or
+/// "(chosen)", and the weapon set compared against; `None` until the build is ready or without
+/// a main skill.
+pub fn header(lang: &str, b: &SavedBuild) -> Option<String> {
+    let (_, skill, chosen) = b.main_group()?;
+    let m = Msg::new("cmp.header")
+        .p("skill", skill_mark(lang, &skill, chosen))
+        .p("n", b.weapon_set()?);
+    Some(i18n::text(lang, &m).0)
+}
+
 /// The section as the page sees it: every text rendered here, in `lang`.
 pub fn view_json(lang: &str, c: &Compare, b: &SavedBuild) -> Value {
     let t = |m: &Msg| i18n::text(lang, m).0;
     let mut v = json!({
         "title": i18n::key(lang, "cmp.title"),
         "build": build_line(lang, b),
+        "header": header(lang, b),
         "line": Value::Null,
         "rows": [],
         "skipped": [],
@@ -799,7 +1138,11 @@ pub fn view_json(lang: &str, c: &Compare, b: &SavedBuild) -> Value {
     match &c.state {
         CompareState::Calculating => {
             v["state"] = json!("calculating");
-            v["line"] = line("cmp.calculating");
+            v["line"] = line(if c.starting {
+                "cmp.starting"
+            } else {
+                "cmp.calculating"
+            });
         }
         CompareState::Failed => {
             v["state"] = json!("failed");
@@ -814,6 +1157,7 @@ pub fn view_json(lang: &str, c: &Compare, b: &SavedBuild) -> Value {
             v["state"] = json!("build");
             v["line"] = json!(build_line(lang, b));
             v["build"] = Value::Null;
+            v["header"] = Value::Null;
         }
         CompareState::Done(r) if r["parsed"] != true => {
             v["state"] = json!("unparsed");
@@ -821,10 +1165,7 @@ pub fn view_json(lang: &str, c: &Compare, b: &SavedBuild) -> Value {
         }
         CompareState::Done(r) => {
             v["state"] = json!("rows");
-            let main = match &b.state {
-                BuildState::Ready(f) => f.main.as_ref().map(|m| m.1.clone()),
-                _ => None,
-            };
+            let main = b.main_group().map(|m| m.1);
             let rows: Vec<Value> = r["slots"]
                 .as_array()
                 .into_iter()

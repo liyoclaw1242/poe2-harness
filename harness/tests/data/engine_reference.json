@@ -8,7 +8,9 @@
    "result": {
     "ascendancy": "Gemling Legionnaire",
     "className": "Mercenary",
+    "latestTreeVersion": "0_5",
     "level": 95,
+    "liveTargetVersion": "0_1",
     "mainSkill": {
      "name": "Sunder",
      "supports": [
@@ -69,7 +71,9 @@
      "WithBleedDPS": 218847.982479,
      "WithIgniteDPS": 218847.982479,
      "WithPoisonDPS": 218847.982479
-    }
+    },
+    "targetVersion": "0_1",
+    "treeVersion": "0_5"
    }
   },
   {
@@ -119,7 +123,8 @@
         "name": "Ice Bite I"
        }
       ],
-      "value": 6702.7894878414
+      "value": 6702.7894878414,
+      "weaponSet": "Set 1"
      },
      {
       "index": 3,
@@ -132,7 +137,8 @@
         "name": "Zenith I"
        }
       ],
-      "value": 60.7909275
+      "value": 60.7909275,
+      "weaponSet": "Both"
      },
      {
       "index": 4,
@@ -155,7 +161,8 @@
         "name": "Armour Break II"
        }
       ],
-      "value": 31542.902563897
+      "value": 31542.902563897,
+      "weaponSet": "Both"
      },
      {
       "index": 6,
@@ -183,7 +190,8 @@
         "name": "Urgent Totems III"
        }
       ],
-      "value": 218847.982479
+      "value": 218847.982479,
+      "weaponSet": "Both"
      },
      {
       "index": 7,
@@ -211,9 +219,11 @@
         "name": "Deep Freeze"
        }
       ],
-      "value": 74.417060163709
+      "value": 74.417060163709,
+      "weaponSet": "Both"
      }
-    ]
+    ],
+    "useSecondWeaponSet": false
    }
   },
   {
@@ -761,6 +771,353 @@
     "type": "Two Hand Mace",
     "unparsed_lines": []
    }
+  },
+  {
+   "args": {
+    "raw": "Item Class: Rings\nRarity: Rare\nStorm Coil\nRuby Ring\n--------\nRequires: Level 50\n--------\nItem Level: 81\n--------\n+25% to Fire Resistance (implicit)\n--------\nAdds 9 to 16 Physical Damage to Attacks\n+85 to maximum Life\n+38% to Cold Resistance\n+31% to Lightning Resistance\n+24 to Strength"
+   },
+   "cmd": "compare_item",
+   "group": "second",
+   "result": {
+    "base": "Ruby Ring",
+    "level": 95,
+    "name": "Storm Coil, Ruby Ring",
+    "parsed": true,
+    "rarity": "RARE",
+    "skipped": [],
+    "slots": [
+     {
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 9840.4172790134,
+       "before": 10983.044823696,
+       "delta": -1142.6275446826
+      },
+      "equipped": "Rift Circle, Amethyst Ring",
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "life": {
+       "after": 3235,
+       "before": 3198,
+       "delta": 37
+      },
+      "mana": {
+       "after": 496,
+       "before": 496,
+       "delta": 0
+      },
+      "max_hit": [
+       {
+        "after": 4254,
+        "before": 4217,
+        "delta": 37,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13830,
+        "before": 13698,
+        "delta": 132,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13830,
+        "before": 13698,
+        "delta": 132,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13830,
+        "before": 13698,
+        "delta": 132,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 8320,
+        "before": 14162,
+        "delta": -5842,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 1.003569480938,
+      "requirements": {
+       "own": [
+        {
+         "attr": "Level",
+         "have": 95,
+         "met": true,
+         "req": 50
+        }
+       ],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 7,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 44,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 10,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 57,
+        "before": 75,
+        "below_max": true,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 18,
+        "missing_before": 0,
+        "overcap_after": 0,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Ring 1",
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 189,
+       "before": 165,
+       "delta": 24
+      },
+      "value_after": 31655.494353328,
+      "value_before": 31542.902563897
+     },
+     {
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 10603.378199794,
+       "before": 10983.044823696,
+       "delta": -379.66662390211
+      },
+      "equipped": "Foe Twirl, Sapphire Ring",
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "life": {
+       "after": 3238,
+       "before": 3198,
+       "delta": 40
+      },
+      "mana": {
+       "after": 436,
+       "before": 496,
+       "delta": -60
+      },
+      "max_hit": [
+       {
+        "after": 4257,
+        "before": 4217,
+        "delta": 40,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13841,
+        "before": 13698,
+        "delta": 143,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13841,
+        "before": 13698,
+        "delta": 143,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13841,
+        "before": 13698,
+        "delta": 143,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 9422,
+        "before": 14162,
+        "delta": -4740,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 0.99400128897923,
+      "requirements": {
+       "own": [
+        {
+         "attr": "Level",
+         "have": 95,
+         "met": true,
+         "req": 50
+        }
+       ],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 14,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 22,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 39,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 62,
+        "before": 75,
+        "below_max": true,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 13,
+        "missing_before": 0,
+        "overcap_after": 0,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Ring 2",
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 189,
+       "before": 165,
+       "delta": 24
+      },
+      "value_after": 31353.68580666,
+      "value_before": 31542.902563897
+     }
+    ],
+    "type": "Ring",
+    "unparsed_lines": []
+   }
   }
  ],
  "luajit": "LuaJIT 2.1.1795119671",
@@ -998,5 +1355,438 @@
  "ready": {
   "pinnedStats": 1,
   "version": "0.23.1"
+ },
+ "second": {
+  "index": 4,
+  "skill": "Earthshatter"
+ },
+ "set2": {
+  "calls": [
+   {
+    "args": {},
+    "cmd": "load",
+    "result": {
+     "ascendancy": "Gemling Legionnaire",
+     "className": "Mercenary",
+     "latestTreeVersion": "0_5",
+     "level": 95,
+     "liveTargetVersion": "0_1",
+     "mainSkill": {
+      "name": "Sunder",
+      "supports": [
+       "SupportAncestralWarriorTotemPlayer",
+       "Brutality II",
+       "Rapid Attacks II",
+       "Heft",
+       "Urgent Totems III"
+      ]
+     },
+     "normalized": [],
+     "stats": {
+      "Armour": 4422,
+      "AverageDamage": 218847.982479,
+      "BlockChance": 0,
+      "ChaosMaximumHitTaken": 14162,
+      "ChaosResist": 75,
+      "ColdMaximumHitTaken": 13698,
+      "ColdResist": 75,
+      "ColdResistOverCap": 6,
+      "CombinedDPS": 218847.982479,
+      "CritChance": 28.67,
+      "CritMultiplier": 3.15,
+      "Dex": 30,
+      "EffectiveMovementSpeedMod": 1.248,
+      "EnergyShield": 553,
+      "EvadeChance": 6,
+      "Evasion": 571,
+      "FireMaximumHitTaken": 13698,
+      "FireResist": 75,
+      "FireResistOverCap": 18,
+      "FullDPS": 0,
+      "HitChance": 100,
+      "Int": 76,
+      "Life": 3198,
+      "LifeRegenRecovery": 95.9,
+      "LifeUnreserved": 3198,
+      "LightningMaximumHitTaken": 13698,
+      "LightningResist": 75,
+      "LightningResistOverCap": 8,
+      "Mana": 496,
+      "ManaCost": 234,
+      "ManaPerSecondCost": 1111.5,
+      "ManaUnreserved": 496,
+      "PhysicalMaximumHitTaken": 4217,
+      "ReqDex": 10,
+      "ReqInt": 61,
+      "ReqStr": 156,
+      "Speed": 1.5718,
+      "SpellBlockChance": 0,
+      "Spirit": 257,
+      "SpiritUnreserved": 152,
+      "Str": 165,
+      "TotalDPS": 343985.25886049,
+      "TotalDot": 0,
+      "TotalEHP": 10983.044823696,
+      "Ward": 66,
+      "WithBleedDPS": 218847.982479,
+      "WithIgniteDPS": 218847.982479,
+      "WithPoisonDPS": 218847.982479
+     },
+     "targetVersion": "0_1",
+     "treeVersion": "0_5"
+    }
+   },
+   {
+    "args": {},
+    "cmd": "checkup_prepare",
+    "result": {
+     "assumedOne": false,
+     "counted": 0,
+     "minionSkills": []
+    }
+   },
+   {
+    "args": {},
+    "cmd": "checkup_groups",
+    "result": {
+     "groups": [
+      {
+       "index": 1,
+       "level": 20,
+       "skill": "Mace Strike",
+       "slot": "Weapon 1",
+       "source": "Default Attack",
+       "supports": [
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Coursing Current"
+        },
+        {
+         "level": 1,
+         "mult": 1.3000164199761,
+         "name": "Concentrated Area"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Deep Freeze"
+        },
+        {
+         "level": 1,
+         "mult": 0.069356967968594,
+         "name": "Expanse"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Ice Bite I"
+        }
+       ],
+       "value": 6702.7894878414,
+       "weaponSet": "Set 1"
+      },
+      {
+       "index": 3,
+       "level": 2,
+       "skill": "Spark",
+       "supports": [
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Zenith I"
+        }
+       ],
+       "value": 60.7909275,
+       "weaponSet": "Set 2"
+      },
+      {
+       "index": 4,
+       "level": 19,
+       "skill": "Earthshatter",
+       "supports": [
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Uruk's Smelting"
+        },
+        {
+         "level": 1,
+         "mult": 1.1209677419355,
+         "name": "Rage III"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Armour Break II"
+        }
+       ],
+       "value": 31542.902563897,
+       "weaponSet": "Set 1"
+      },
+      {
+       "index": 6,
+       "level": 20,
+       "skill": "Sunder",
+       "supports": [
+        {
+         "level": 1,
+         "mult": 1.2999942389676,
+         "name": "Brutality II"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Rapid Attacks II"
+        },
+        {
+         "level": 1,
+         "mult": 1.1937796258676,
+         "name": "Heft"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Urgent Totems III"
+        }
+       ],
+       "value": 218847.982479,
+       "weaponSet": "Set 1"
+      },
+      {
+       "index": 7,
+       "level": 17,
+       "skill": "Seismic Cry",
+       "supports": [
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Magnified Area II"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Armour Demolisher II"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Bone Shrapnel"
+        },
+        {
+         "level": 1,
+         "mult": 1,
+         "name": "Deep Freeze"
+        }
+       ],
+       "value": 74.417060163709,
+       "weaponSet": "Both"
+      }
+     ],
+     "useSecondWeaponSet": false
+    }
+   },
+   {
+    "args": {
+     "group": 3,
+     "raw": "Item Class: Two Hand Maces\nRarity: Rare\nDoom Crusher\nTemple Maul\n--------\nQuality: +20% (augmented)\nPhysical Damage: 120-160\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.20\n--------\nRequires: Level 60, 120 Str\n--------\nItem Level: 82\n--------\n160% increased Physical Damage\nAdds 20 to 35 Physical Damage\n+3 to Level of all Melee Skills\n+40 to Strength"
+    },
+    "cmd": "compare_item",
+    "result": {
+     "base": "Temple Maul",
+     "level": 95,
+     "name": "Doom Crusher, Temple Maul",
+     "parsed": true,
+     "rarity": "RARE",
+     "skipped": [
+      {
+       "reason": "other weapon set",
+       "slot": "Weapon 1"
+      }
+     ],
+     "slots": [
+      {
+       "dex": {
+        "after": 30,
+        "before": 30,
+        "delta": 0
+       },
+       "ehp": {
+        "after": 10985.997143487,
+        "before": 10681.908205043,
+        "delta": 304.08893844356
+       },
+       "equipped": null,
+       "es": {
+        "after": 528,
+        "before": 528,
+        "delta": 0
+       },
+       "full_dps": {
+        "after": 0,
+        "before": 0,
+        "ratio": null
+       },
+       "int": {
+        "after": 76,
+        "before": 76,
+        "delta": 0
+       },
+       "life": {
+        "after": 3224,
+        "before": 3121,
+        "delta": 103
+       },
+       "mana": {
+        "after": 496,
+        "before": 496,
+        "delta": 0
+       },
+       "max_hit": [
+        {
+         "after": 4218,
+         "before": 4114,
+         "delta": 104,
+         "immune_after": false,
+         "immune_before": false,
+         "type": "Physical"
+        },
+        {
+         "after": 13701,
+         "before": 13333,
+         "delta": 368,
+         "immune_after": false,
+         "immune_before": false,
+         "type": "Fire"
+        },
+        {
+         "after": 13701,
+         "before": 13333,
+         "delta": 368,
+         "immune_after": false,
+         "immune_before": false,
+         "type": "Cold"
+        },
+        {
+         "after": 13701,
+         "before": 13333,
+         "delta": 368,
+         "immune_after": false,
+         "immune_before": false,
+         "type": "Lightning"
+        },
+        {
+         "after": 14216,
+         "before": 13804,
+         "delta": 412,
+         "immune_after": false,
+         "immune_before": false,
+         "type": "Chaos"
+        }
+       ],
+       "movement": {
+        "after": 1.248,
+        "before": 1.248,
+        "delta": 0
+       },
+       "mult": 1,
+       "requirements": {
+        "own": [
+         {
+          "attr": "Level",
+          "have": 95,
+          "met": true,
+          "req": 60
+         },
+         {
+          "attr": "Str",
+          "have": 205,
+          "met": true,
+          "req": 49
+         }
+        ],
+        "unmet": []
+       },
+       "resists": [
+        {
+         "after": 75,
+         "before": 75,
+         "below_max": false,
+         "max_after": 75,
+         "max_before": 75,
+         "missing_after": 0,
+         "missing_before": 0,
+         "overcap_after": 18,
+         "overcap_before": 18,
+         "type": "Fire"
+        },
+        {
+         "after": 75,
+         "before": 75,
+         "below_max": false,
+         "max_after": 75,
+         "max_before": 75,
+         "missing_after": 0,
+         "missing_before": 0,
+         "overcap_after": 6,
+         "overcap_before": 6,
+         "type": "Cold"
+        },
+        {
+         "after": 75,
+         "before": 75,
+         "below_max": false,
+         "max_after": 75,
+         "max_before": 75,
+         "missing_after": 0,
+         "missing_before": 0,
+         "overcap_after": 8,
+         "overcap_before": 8,
+         "type": "Lightning"
+        },
+        {
+         "after": 75,
+         "before": 75,
+         "below_max": false,
+         "max_after": 75,
+         "max_before": 75,
+         "missing_after": 0,
+         "missing_before": 0,
+         "overcap_after": 7,
+         "overcap_before": 7,
+         "type": "Chaos"
+        }
+       ],
+       "slot": "Weapon 1 Swap",
+       "spirit": {
+        "after": 257,
+        "before": 257,
+        "delta": 0
+       },
+       "spirit_unreserved": {
+        "after": 257,
+        "before": 257
+       },
+       "str": {
+        "after": 205,
+        "before": 165,
+        "delta": 40
+       },
+       "value_after": 23.32675125,
+       "value_before": 23.32675125
+      }
+     ],
+     "type": "Two Hand Mace",
+     "unparsed_lines": []
+    }
+   }
+  ],
+  "edits": [
+   [
+    "<Skill enabled=\"true\" mainActiveSkillCalcs=\"nil\" includeInFullDPS=\"nil\" mainActiveSkill=\"nil\" label=\"\">\n\t\t\t\t<Gem count=\"1\" gemId=\"Metadata/Items/Gems/SkillGemSpark\"",
+    "<Skill set1=\"false\" set2=\"true\" enabled=\"true\" mainActiveSkillCalcs=\"nil\" includeInFullDPS=\"nil\" mainActiveSkill=\"nil\" label=\"\">\n\t\t\t\t<Gem count=\"1\" gemId=\"Metadata/Items/Gems/SkillGemSpark\""
+   ]
+  ],
+  "group": 3
  }
 }

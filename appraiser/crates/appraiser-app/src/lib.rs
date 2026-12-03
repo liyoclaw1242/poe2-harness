@@ -270,6 +270,12 @@ pub struct AppState {
     /// Edit 5: bumped when an item opens and when the build changes.
     compare_id: u64,
     compare: Option<compare::Compare>,
+    /// Phase 3a, edit 7: when a load or compare was last submitted or answered (app clock).
+    last_engine_activity: u64,
+    /// Phase 3a, edit 7: the engine was stopped for idleness; the next compare starts it.
+    engine_idle_stopped: bool,
+    /// Phase 3a, edit 10: the build view last given to the localhost page (no picker).
+    web_build: serde_json::Value,
 }
 
 impl AppState {
@@ -353,6 +359,9 @@ impl AppState {
             pending_builds: Vec::new(),
             compare_id: 0,
             compare: None,
+            last_engine_activity: now,
+            engine_idle_stopped: false,
+            web_build: serde_json::Value::Null,
         };
         app.leagues = app
             .hub
@@ -488,8 +497,12 @@ impl AppState {
         v["update"] = self.update_view();
         v["update_status"] = serde_json::json!(self.update_status());
         v["about"] = serde_json::json!(self.about_line());
-        // item compare (edit 8): the saved build's facts and line, never its code
-        v["build"] = self.build_view();
+        // item compare (edit 8): the saved build's facts and line, never its code; phase 3a: the
+        // main-skill picker (the app's settings window only)
+        v["build"] = match &self.build {
+            Some(b) => compare::build_json(self.language(), b, true),
+            None => serde_json::Value::Null,
+        };
         v
     }
 
@@ -1249,6 +1262,8 @@ impl AppState {
             self.on_event(ev);
         }
         self.poll_engine();
+        self.idle_engine(now);
+        self.publish_build();
     }
 
     fn on_event(&mut self, ev: Event) {
@@ -2623,12 +2638,23 @@ impl AppState {
     }
 }
 
-/// Item compare, phase 2 (docs/research/2026-12-03-appraiser-compare-ui.md).
+/// Item compare, phase 2 (docs/research/2026-12-03-appraiser-compare-ui.md) and phase 3a
+/// (docs/research/2026-12-04-appraiser-compare-phase3a.md: the main-skill choice, idle stop,
+/// refused builds).
 impl AppState {
     fn engine_submit(&mut self, job: compare::Job) -> bool {
         let Some(factory) = self.cfg.engine.clone() else {
             return false;
         };
+        // phase 3a, edit 7: a load or compare is engine activity; a submitted job restarts a
+        // stopped engine
+        if matches!(
+            job,
+            compare::Job::Load { .. } | compare::Job::Compare { .. }
+        ) {
+            self.last_engine_activity = self.now();
+            self.engine_idle_stopped = false;
+        }
         let h = self
             .engine
             .get_or_insert_with(|| compare::EngineHandle::spawn(factory));
@@ -2642,7 +2668,8 @@ impl AppState {
     }
 
     /// At launch (owner decision 3): `build.txt` is loaded, starting the engine before any
-    /// capture; without it nothing starts.
+    /// capture; without it nothing starts. Phase 3a: the stored main-skill choice comes with it
+    /// and is checked once the build has loaded.
     fn load_saved_build(&mut self) {
         let stored = compare::read_build(&self.cfg.settings_dir, bridge::MAX_PASTE);
         let (code, saved_ms, state) = match stored {
@@ -2676,25 +2703,49 @@ impl AppState {
             });
             self.log(LogCategory::Settings, "saved build loading");
         }
+        let dir = &self.cfg.settings_dir;
+        let choice = compare::read_choice(dir);
+        // a file that holds no choice is stale: said once the build has loaded
+        let choice_note = choice.is_none() && compare::choice_file_exists(dir);
         self.build = Some(compare::SavedBuild {
             code,
             gen,
             state,
             saved_ms,
+            choice,
+            choice_note,
         });
+        if choice_note {
+            self.drop_choice_file("main skill choice unreadable");
+        }
     }
 
     /// The saved build for the paste and settings windows, or null.
     pub fn build_view(&self) -> serde_json::Value {
         match &self.build {
-            Some(b) => compare::build_json(self.language(), b),
+            Some(b) => compare::build_json(self.language(), b, false),
             None => serde_json::Value::Null,
+        }
+    }
+
+    /// Phase 3a, edit 10: the localhost page's build line (facts, main skill and its mark, no
+    /// picker), given to the settings hub when it changes.
+    fn publish_build(&mut self) {
+        let v = self.build_view();
+        if v != self.web_build {
+            self.hub.lock().web_build = v.clone();
+            self.web_build = v;
         }
     }
 
     /// Whether a build is saved (tests).
     pub fn build_state(&self) -> Option<compare::BuildState> {
         self.build.as_ref().map(|b| b.state.clone())
+    }
+
+    /// Phase 3a: the stored main-skill choice (tests).
+    pub fn main_choice(&self) -> Option<compare::Choice> {
+        self.build.as_ref().and_then(|b| b.choice.clone())
     }
 
     /// The paste window's build code (edit 1): the load is handed to the engine worker; the
@@ -2721,6 +2772,8 @@ impl AppState {
     /// The engine worker's answers; never blocks.
     pub fn poll_engine(&mut self) {
         while let Some(ev) = self.engine.as_ref().and_then(|h| h.poll()) {
+            // phase 3a, edit 7: an answer is engine activity too
+            self.last_engine_activity = self.now();
             self.on_engine_event(ev);
         }
     }
@@ -2746,17 +2799,34 @@ impl AppState {
                                     return;
                                 }
                             };
+                            // phase 3a: a new paste clears the main-skill choice
+                            if compare::choice_file_exists(&self.cfg.settings_dir) {
+                                self.drop_choice_file("main skill choice cleared by a new build");
+                            }
                             self.build = Some(compare::SavedBuild {
                                 code,
                                 gen,
                                 state: BuildState::Ready(facts),
                                 saved_ms,
+                                choice: None,
+                                choice_note: false,
                             });
                             self.log(LogCategory::Settings, "pasted build saved");
                             self.build_changed();
                         }
                         LoadOutcome::Unreadable => {
                             self.log(LogCategory::Settings, "pasted build not read by PoB");
+                            self.stop_engine_without_build();
+                        }
+                        LoadOutcome::Refused { newer, .. } => {
+                            self.log(
+                                LogCategory::Settings,
+                                if newer {
+                                    "pasted build refused: newer PoB"
+                                } else {
+                                    "pasted build refused: version"
+                                },
+                            );
                             self.stop_engine_without_build();
                         }
                         LoadOutcome::Failed { kind, cmd } => {
@@ -2771,9 +2841,13 @@ impl AppState {
                 };
                 let (state, line) = match outcome {
                     LoadOutcome::Loaded(f) => (BuildState::Ready(f), "saved build loaded".into()),
-                    LoadOutcome::Unreadable => {
+                    LoadOutcome::Unreadable | LoadOutcome::Refused { newer: false, .. } => {
                         (BuildState::Unreadable, "saved build not read by PoB".into())
                     }
+                    LoadOutcome::Refused { newer: true, pob } => (
+                        BuildState::Newer(pob),
+                        "saved build refused: newer PoB".into(),
+                    ),
                     LoadOutcome::Failed { kind, cmd } => {
                         (BuildState::Failed, format!("engine error: {kind} ({cmd})"))
                     }
@@ -2788,19 +2862,22 @@ impl AppState {
                     },
                     &line,
                 );
-                // a compare waiting for this build will not get an answer
-                if !ready {
-                    if let Some(c) = self
-                        .compare
-                        .as_mut()
-                        .filter(|c| c.state == CompareState::Calculating)
-                    {
-                        c.state = if state == BuildState::Failed {
-                            CompareState::Failed
-                        } else {
-                            CompareState::Build
-                        };
-                    }
+                if ready {
+                    // phase 3a, edit 4: after every load of the stored build; then a compare
+                    // that waited for the build goes with its main group
+                    self.check_choice();
+                    self.submit_compare(false);
+                } else if let Some(c) = self
+                    .compare
+                    .as_mut()
+                    .filter(|c| c.state == CompareState::Calculating)
+                {
+                    // a compare waiting for this build will not get an answer
+                    c.state = if state == BuildState::Failed {
+                        CompareState::Failed
+                    } else {
+                        CompareState::Build
+                    };
                 }
             }
             compare::Event::Compared { id, gen, outcome } => {
@@ -2831,9 +2908,121 @@ impl AppState {
                 };
                 if let Some(c) = self.compare.as_mut() {
                     c.state = state;
+                    c.starting = false;
                 }
             }
         }
+    }
+
+    /// Phase 3a, edit 4: a stored choice the loaded build no longer holds (index, skill name and
+    /// weapon-set label) is deleted; automatic is used and the build line says so. An open item
+    /// is compared again when the main group changed under it.
+    fn check_choice(&mut self) {
+        let Some(b) = self.build.as_mut() else {
+            return;
+        };
+        let compare::BuildState::Ready(f) = &b.state else {
+            return;
+        };
+        if b.choice.as_ref().is_none_or(|c| c.matches(f)) {
+            return;
+        }
+        b.choice = None;
+        b.choice_note = true;
+        self.drop_choice_file("main skill choice no longer matches the build");
+        self.build_changed();
+    }
+
+    fn drop_choice_file(&mut self, why: &str) {
+        if let Err(e) = compare::remove_choice(&self.cfg.settings_dir) {
+            self.log(
+                LogCategory::Error,
+                &format!("build-main.txt not deleted: {}", e.kind()),
+            );
+        }
+        self.log(LogCategory::Settings, why);
+    }
+
+    /// Phase 3a (edit 5): the settings window's main-skill choice, `menu_action`'s
+    /// `set_main_group{index}`: 0 is automatic (deletes `build-main.txt`); 1..n must be an index
+    /// of the build's measurable groups. Refused while the build is not ready. The open item is
+    /// compared again.
+    pub fn set_main_group(&mut self, index: u64) -> Result<(), String> {
+        let dir = self.cfg.settings_dir.clone();
+        let Some(b) = self.build.as_mut() else {
+            return Err("no build is saved".into());
+        };
+        let compare::BuildState::Ready(f) = &b.state else {
+            return Err("the build is not ready".into());
+        };
+        if index == 0 {
+            compare::remove_choice(&dir).map_err(|e| format!("not saved: {}", e.kind()))?;
+            b.choice = None;
+            b.choice_note = false;
+            self.log(LogCategory::Settings, "main skill: automatic");
+        } else {
+            let g = i64::try_from(index)
+                .ok()
+                .and_then(|i| f.group(i))
+                .ok_or_else(|| format!("no measurable group {index}"))?;
+            let c = compare::Choice::of(g);
+            compare::write_choice(&dir, &c).map_err(|e| format!("not saved: {}", e.kind()))?;
+            b.choice = Some(c);
+            b.choice_note = false;
+            self.log(LogCategory::Settings, "main skill chosen");
+        }
+        self.build_changed();
+        Ok(())
+    }
+
+    /// The group compares send: the choice, else the automatic main group (phase 3a, edit 6).
+    fn compare_group(&self) -> Option<i64> {
+        self.build
+            .as_ref()
+            .and_then(|b| b.main_group())
+            .map(|m| m.0)
+    }
+
+    /// Phase 3a, edit 7: the engine stops after `engine_idle_minutes` without a load or compare,
+    /// only while the build is ready, no pasted build is loading and no compare is calculating.
+    fn idle_engine(&mut self, now: u64) {
+        let minutes = u64::from(self.settings.engine_idle_minutes);
+        if minutes == 0
+            || self.engine_idle_stopped
+            || self.engine.is_none()
+            || !self.pending_builds.is_empty()
+            || !matches!(
+                self.build.as_ref().map(|b| &b.state),
+                Some(compare::BuildState::Ready(_))
+            )
+            || self
+                .compare
+                .as_ref()
+                .is_some_and(|c| c.state == compare::CompareState::Calculating)
+            || now.saturating_sub(self.last_engine_activity) < minutes * 60_000
+        {
+            return;
+        }
+        if let Some(h) = &self.engine {
+            h.submit(compare::Job::Idle);
+        }
+        self.engine_idle_stopped = true;
+        self.log(LogCategory::Settings, "engine stopped after idle minutes");
+    }
+
+    /// The localhost page's settings view (the hub's), for tests (phase 3a, edit 10).
+    pub fn hub_view_for_test(&self) -> serde_json::Value {
+        self.hub.view(&[])
+    }
+
+    /// The compare staleness key (tests: a new choice bumps it, phase 3a edit 11).
+    pub fn compare_id(&self) -> u64 {
+        self.compare_id
+    }
+
+    /// Phase 3a: whether the engine was stopped for idleness (tests).
+    pub fn engine_idle_stopped(&self) -> bool {
+        self.engine_idle_stopped
     }
 
     /// The generation of the build in force (tests, the paste window).
@@ -2856,10 +3045,10 @@ impl AppState {
     }
 
     /// A pasted build the engine may now hold was not adopted: the stored build is loaded again
-    /// under a new generation (its line unchanged), a calculating compare follows it; without a
-    /// stored build the engine is stopped.
+    /// under a new generation (its line unchanged), a calculating compare follows it with the
+    /// chosen group (phase 3a, edit 6); without a stored build the engine is stopped.
     fn restore_engine_build(&mut self) {
-        use compare::{BuildState, CompareState};
+        use compare::BuildState;
         let Some(b) = self.build.as_ref() else {
             self.stop_engine_without_build();
             return;
@@ -2877,13 +3066,41 @@ impl AppState {
             gen,
             reply: None,
         });
-        if let Some(c) = self
+        self.submit_compare(true);
+    }
+
+    /// Hands the calculating compare to the engine worker once the build is ready, with the
+    /// main group in force (phase 3a, edit 6); `again`: also when it was sent before (the build's
+    /// generation changed).
+    fn submit_compare(&mut self, again: bool) {
+        let Some(gen) = self
+            .build
+            .as_ref()
+            .filter(|b| matches!(b.state, compare::BuildState::Ready(_)))
+            .map(|b| b.gen)
+        else {
+            return;
+        };
+        let group = self.compare_group();
+        let starting = self.engine_idle_stopped;
+        let Some((raw, id)) = self
             .compare
             .as_ref()
-            .filter(|c| c.state == CompareState::Calculating)
-        {
-            let (raw, id) = (c.text.clone(), c.id);
-            self.engine_submit(compare::Job::Compare { raw, id, gen });
+            .filter(|c| c.state == compare::CompareState::Calculating && (again || !c.submitted))
+            .map(|c| (c.text.clone(), c.id))
+        else {
+            return;
+        };
+        self.engine_submit(compare::Job::Compare {
+            raw,
+            id,
+            gen,
+            group,
+        });
+        if let Some(c) = self.compare.as_mut() {
+            c.submitted = true;
+            // edit 7: the engine stopped for idleness starts again for this compare
+            c.starting = starting;
         }
     }
 
@@ -2896,7 +3113,7 @@ impl AppState {
         }
     }
 
-    /// The build changed (pasted): an open item is compared again with it.
+    /// The build changed (pasted, or its main skill chosen): an open item is compared again.
     fn build_changed(&mut self) {
         let text = self.panel_item_text().map(str::to_string);
         self.compare_id += 1;
@@ -2946,24 +3163,21 @@ impl AppState {
                     });
                     CompareState::Calculating
                 }
-                BuildState::Unreadable | BuildState::TooLarge | BuildState::Unavailable => {
-                    CompareState::Build
-                }
+                BuildState::Unreadable
+                | BuildState::TooLarge
+                | BuildState::Unavailable
+                | BuildState::Newer(_) => CompareState::Build,
             }
         };
-        if state == CompareState::Calculating {
-            let gen = self.build.as_ref().map(|b| b.gen).unwrap_or(0);
-            self.engine_submit(compare::Job::Compare {
-                raw: text.to_string(),
-                id: self.compare_id,
-                gen,
-            });
-        }
         self.compare = Some(compare::Compare {
             id: self.compare_id,
             text: text.to_string(),
             state,
+            starting: false,
+            submitted: false,
         });
+        // a loading build sends it when it is ready (phase 3a)
+        self.submit_compare(false);
     }
 
     /// An item captured or pasted: the panel opens (`open_text`) and its compare starts.
@@ -2985,6 +3199,7 @@ impl AppState {
     }
 
     /// "Remove build" (edit 8): `build.txt` deleted, the engine told to stop; returns at once.
+    /// Phase 3a: the main-skill choice goes with it.
     pub fn remove_build(&mut self) {
         if let Err(e) = compare::remove_build(&self.cfg.settings_dir) {
             self.log(
@@ -2992,11 +3207,18 @@ impl AppState {
                 &format!("build.txt not deleted: {}", e.kind()),
             );
         }
+        if let Err(e) = compare::remove_choice(&self.cfg.settings_dir) {
+            self.log(
+                LogCategory::Error,
+                &format!("build-main.txt not deleted: {}", e.kind()),
+            );
+        }
         self.build = None;
         self.pending_builds.clear();
         self.new_gen();
         self.compare_id += 1;
         self.compare = None;
+        self.engine_idle_stopped = false;
         if let Some(h) = &self.engine {
             h.submit(compare::Job::Stop);
         }
@@ -3291,7 +3513,9 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
     // item compare edit 13: the same panel with the compare section under the prices: the
     // reference's two-slot ring result plus the two-handed result (its off-hand note) and a
     // skipped line
-    if variant == Some("compare") {
+    // phase 3a: the compare section with a chosen main skill (its header), and `settings`: the
+    // settings window with the main-skill picker under the build line
+    if variant == Some("compare") || variant == Some("settings") {
         let reference: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../harness/tests/data/engine_reference.json"
         ))
@@ -3311,13 +3535,29 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
                 ascendancy: Some("Gemling Legionnaire".into()),
                 level: Some(95),
                 main: Some((6, "Sunder".into())),
+                groups: compare::groups_of(&calls[2]["result"]),
+                use_second_weapon_set: false,
+                pob_version: reference["ready"]["version"].as_str().map(str::to_string),
             }),
             saved_ms: Some(0),
+            choice: None,
+            choice_note: false,
         });
+        // the longest header: a chosen group
+        let groups = compare::groups_of(&calls[2]["result"]);
+        let chosen = reference["second"]["index"].as_i64().unwrap_or(0);
+        if let (Some(b), Some(g)) = (
+            app.build.as_mut(),
+            groups.iter().find(|g| g.index == chosen),
+        ) {
+            b.choice = Some(compare::Choice::of(g));
+        }
         app.compare = Some(compare::Compare {
             id: 1,
             text: text.to_string(),
             state: compare::CompareState::Done(result),
+            starting: false,
+            submitted: true,
         });
     }
     Ok(app)

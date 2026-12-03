@@ -1292,7 +1292,13 @@ pub fn paste_finish(
         }
         // loaded, but `build.txt` could not be written: not saved, not adopted
         Some(LoadOutcome::Loaded(_)) => Err(t(lang, &Msg::new("build.not_saved"))),
-        Some(LoadOutcome::Unreadable) => Err(t(lang, &Msg::new("build.not_read"))),
+        Some(LoadOutcome::Unreadable) | Some(LoadOutcome::Refused { newer: false, .. }) => {
+            Err(t(lang, &Msg::new("build.not_read")))
+        }
+        // phase 3a, edit 1: made with a newer Path of Building; not saved
+        Some(LoadOutcome::Refused { newer: true, pob }) => {
+            Err(t(lang, &crate::compare::newer_msg(pob.as_deref())))
+        }
         Some(LoadOutcome::Failed { .. }) => Err(t(lang, &Msg::new("build.load_failed"))),
         // the wait ran out just as the timer thread adopted and wrote the build: it is saved
         None if app.build_gen() == Some(gen) => Ok(json!({ "build": app.build_view() })),
@@ -1404,6 +1410,8 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
             ("open_issues", &[]),
             // item compare (edit 8): the settings window's "Remove build"
             ("remove_build", &[]),
+            // item compare phase 3a (edit 5): the settings window's main-skill choice
+            ("set_main_group", &["index"]),
         ],
     )?;
     match action["action"].as_str().unwrap_or("") {
@@ -1438,6 +1446,13 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
         "open_releases" => app.open_project_page("releases")?,
         "open_issues" => app.open_project_page("issues")?,
         "remove_build" => app.remove_build(),
+        "set_main_group" => {
+            // a JSON whole number only (as `expand_listing`): not 1.0, a string, a bool or null
+            let index = action["index"]
+                .as_u64()
+                .ok_or("index must be a whole number")?;
+            app.set_main_group(index)?;
+        }
         "set_league" => {
             let league = action["league"].as_str().ok_or("league must be text")?;
             let realm = app.settings().realm.clone();

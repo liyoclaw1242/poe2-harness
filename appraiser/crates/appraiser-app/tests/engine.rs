@@ -32,20 +32,34 @@ fn payload() -> PathBuf {
     common::payload("engine-payload-app")
 }
 
+/// Phase 3a (edit 9): the group with the second-highest value, first on a tie (the reference's
+/// chosen group).
+fn second_group(groups: &Value) -> Option<i64> {
+    let mut g = appraiser_app::compare::groups_of(groups);
+    // a stable sort on the value, highest first, as the harness's `sorted(key=-value)`
+    g.sort_by(|a, b| b.value.total_cmp(&a.value));
+    g.get(1).map(|x| x.index)
+}
+
 /// The reference's calls through `c`: `load` gets the sunder code, `compare_item` the check-up's
-/// main group (highest value, first on a tie) as the harness used it. Returns the first difference.
+/// main group (highest value, first on a tie) as the harness used it, or the second-highest for
+/// phase 3a's chosen group. Returns the first difference.
 fn run_reference(c: &mut EngineClient, reference: &Value) -> Option<String> {
     let mut group: Option<i64> = None;
+    let mut second: Option<i64> = None;
     for (i, call) in reference["calls"].as_array().unwrap().iter().enumerate() {
         let cmd = call["cmd"].as_str().unwrap();
         let mut args = call["args"].as_object().unwrap().clone();
         if cmd == "load" {
             args.insert("code".into(), json!(sunder_code()));
         }
-        if call["group"] == "main" {
-            if let Some(g) = group {
-                args.insert("group".into(), json!(g));
-            }
+        let chosen = match call["group"].as_str() {
+            Some("main") => group,
+            Some("second") => second,
+            _ => None,
+        };
+        if let Some(g) = chosen {
+            args.insert("group".into(), json!(g));
         }
         let res = c
             .call(cmd, Value::Object(args), CALL)
@@ -53,6 +67,7 @@ fn run_reference(c: &mut EngineClient, reference: &Value) -> Option<String> {
         if cmd == "checkup_groups" {
             // item compare edit 4: the one selection function the panel uses too
             group = appraiser_engine::buildcode::main_group(&res).map(|m| m.0);
+            second = second_group(&res);
         }
         if let Some(d) = common::diff(&format!("calls[{i}] {cmd}"), &res, &call["result"]) {
             return Some(d);
@@ -631,6 +646,9 @@ impl Engine for Timed {
     fn shutdown(&mut self) {
         Engine::shutdown(&mut self.inner)
     }
+    fn version(&self) -> Option<String> {
+        Engine::version(&self.inner)
+    }
 }
 
 fn timed_factory(
@@ -878,4 +896,197 @@ fn alive(pid: u32) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     }
+}
+
+// ---------------------------------------------------------------- item compare, phase 3a (P1, P3, P6)
+
+/// The view's rows against a reference `compare_item` result (edit 8's comparison), and their
+/// strings from the numbers.
+fn rows_equal(v: &Value, want: &Value, skill: &str, what: &str) {
+    assert_eq!(v["compare"]["state"], "rows", "{what}: {v}");
+    let rows = v["compare"]["rows"].as_array().unwrap();
+    let slots = want["slots"].as_array().unwrap();
+    assert_eq!(rows.len(), slots.len(), "{what}");
+    for (j, (row, x)) in rows.iter().zip(slots).enumerate() {
+        let expect = json!({
+            "mult": x["mult"], "full_dps_ratio": x["full_dps"]["ratio"],
+            "ehp_before": x["ehp"]["before"], "ehp_after": x["ehp"]["after"],
+            "life_delta": x["life"]["delta"], "es_delta": x["es"]["delta"],
+            "str_delta": x["str"]["delta"], "dex_delta": x["dex"]["delta"], "int_delta": x["int"]["delta"],
+            "resists": x["resists"].as_array().unwrap().iter().map(|r| json!({
+                "type": r["type"], "before": r["before"], "after": r["after"],
+                "below_max": r["below_max"], "max_after": r["max_after"],
+            })).collect::<Vec<_>>(),
+        });
+        assert_eq!(
+            common::diff(&format!("{what} row {j}"), &row["values"], &expect),
+            None
+        );
+        let (slot, lines) = compare::row_msgs(x, Some(skill));
+        let en = |m: &appraiser_core::msg::Msg| appraiser_app::i18n::text("en", m).0;
+        assert_eq!(row["slot"], en(&slot));
+        assert_eq!(
+            row["lines"],
+            json!(lines.iter().map(en).collect::<Vec<_>>())
+        );
+    }
+}
+
+/// P1 (edit 11) with the real engine: load → prepare → groups through the app, the second-highest
+/// group chosen in the settings window, then `compare_item{group: G}` on the ring: the rows carry
+/// the reference's chosen-group numbers. Fails, never skips, without a payload.
+#[test]
+fn en2_p1_chosen_group_rows_equal_the_reference() {
+    let reference = common::reference();
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut a = cp::app("p1-real", "en", Some(timed_factory(spawns.clone(), log)));
+    let r = appraiser_app::bridge::paste_parse(&mut a, sunder_code()).expect("the build loads");
+    // edit 1 (f): the PoB version from the engine's ready line, carried through the worker
+    let pob = reference["ready"]["version"].as_str().unwrap();
+    assert_eq!(r["build"]["facts"]["pob"], pob);
+    assert!(r["build"]["line"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("PoB {pob}")));
+    // edit 9: G is the second-highest value of the reference's groups, and the engine's
+    let groups = &reference["calls"][2]["result"];
+    let g = second_group(groups).unwrap();
+    assert_eq!(g, reference["second"]["index"].as_i64().unwrap());
+    let skill = reference["second"]["skill"].as_str().unwrap();
+    appraiser_app::bridge::menu_action(&mut a, json!({"action": "set_main_group", "index": g}))
+        .expect("a measurable group");
+    appraiser_app::bridge::paste_parse(&mut a, cp::ring()).unwrap();
+    let v = cp::wait_compare(&mut a);
+    assert_eq!(reference["calls"][5]["group"], "second");
+    rows_equal(&v, &reference["calls"][5]["result"], skill, "chosen group");
+    assert_eq!(
+        v["compare"]["header"],
+        format!("Measured with {skill} (chosen), weapon set 1")
+    );
+    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+}
+
+/// P3 (edit 3) with the real engine: the sunder build with its Spark group on weapon set 2 only
+/// (the reference's edits), Spark chosen: the two-handed weapon compares against weapon set 2, the
+/// set-1 weapon slots are skipped as "other weapon set", and the rows equal the reference.
+#[test]
+fn en2_p3_a_set_2_group_compares_against_weapon_set_2() {
+    let reference = common::reference();
+    let set2 = &reference["set2"];
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut a = cp::app("p3-real", "en", Some(timed_factory(spawns, log)));
+    appraiser_app::bridge::paste_parse(&mut a, cp::set2_code()).expect("the build loads");
+    let s = appraiser_app::bridge::get_settings(&a);
+    let options = s["build"]["picker"]["options"].as_array().unwrap().clone();
+    assert!(
+        options
+            .iter()
+            .any(|o| o["label"] == "Spark · Set 2 · level 2"),
+        "{options:?}"
+    );
+    let g = set2["group"].as_i64().unwrap();
+    appraiser_app::bridge::menu_action(&mut a, json!({"action": "set_main_group", "index": g}))
+        .expect("the Set 2 group is listed");
+    appraiser_app::bridge::paste_parse(&mut a, cp::two_hand()).unwrap();
+    let v = cp::wait_compare(&mut a);
+    rows_equal(&v, &set2["calls"][3]["result"], "Spark", "set 2");
+    assert_eq!(
+        v["compare"]["header"],
+        "Measured with Spark (chosen), weapon set 2"
+    );
+    // edit 3: the set-1 weapon slots are "other weapon set"
+    let skipped = v["compare"]["skipped"].as_array().unwrap();
+    assert!(
+        skipped
+            .iter()
+            .any(|x| x == "Weapon 1: the other weapon set, not compared"),
+        "{skipped:?}"
+    );
+    assert!(set2["calls"][3]["result"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["slot"] == "Weapon 1" && x["reason"] == "other weapon set"));
+}
+
+/// P6 (edit 1) with the real engine: (a) an unknown tree version gives the newer sentence and is
+/// not saved; (c) the same engine then loads sunder with its reference facts; (d) a code whose
+/// XML PoB cannot parse is "could not read" and not saved; (f) the PoB version on the build line.
+#[test]
+fn en2_p6_refused_and_unreadable_builds_with_the_real_engine() {
+    let reference = common::reference();
+    let pob = reference["ready"]["version"].as_str().unwrap();
+    // the engine itself: refused before the build is touched, then sunder in the same process
+    let mut c = client(&payload());
+    let tree = cp::edit_once(
+        &cp::sunder_xml(),
+        "treeVersion=\"0_5\"",
+        "treeVersion=\"9_9\"",
+    );
+    let target = cp::edit_once(
+        &cp::sunder_xml(),
+        "targetVersion=\"0_1\"",
+        "targetVersion=\"0_2\"",
+    );
+    for (xml, newer) in [
+        (&tree, true),
+        (&target, true),
+        (&"not xml".to_string(), false),
+    ] {
+        match c.call("load", json!({ "xml": xml }), CALL) {
+            Err(EngineError::Failed(m)) => {
+                assert_eq!(compare::refusal(&m), newer.then_some(true), "{m}")
+            }
+            other => panic!("{other:?}"),
+        }
+        let load = c
+            .call("load", json!({ "code": sunder_code() }), CALL)
+            .unwrap();
+        assert_eq!(
+            common::diff(
+                "load after a refusal",
+                &load,
+                &reference["calls"][0]["result"]
+            ),
+            None
+        );
+    }
+    assert_eq!(c.starts(), 1, "a refusal leaves the engine working");
+    c.shutdown();
+    // through the app
+    let dir = cp::fresh_settings("p6-real", "en");
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut a = cp::app_on(
+        &dir,
+        Some(timed_factory(spawns.clone(), log)),
+        appraiser_shell::fake::FakePlatform::default(),
+    );
+    let newer = appraiser_app::i18n::text("en", &compare::newer_msg(Some(pob))).0;
+    assert_eq!(
+        appraiser_app::bridge::paste_parse(&mut a, cp::code_of(&tree)),
+        Err(newer)
+    );
+    assert!(!dir.join("build.txt").exists());
+    // a PathOfBuilding2 root the classifier accepts but PoB cannot parse
+    let broken =
+        cp::code_of("<?xml version=\"1.0\"?>\n<PathOfBuilding2><Build targetVersion=\"0_1\">");
+    assert_eq!(
+        appraiser_app::bridge::paste_parse(&mut a, broken),
+        Err(appraiser_app::i18n::key("en", "build.not_read"))
+    );
+    assert!(!dir.join("build.txt").exists());
+    assert_eq!(a.build_state(), None);
+    let r = appraiser_app::bridge::paste_parse(&mut a, sunder_code()).expect("sunder loads");
+    assert_eq!(r["build"]["facts"]["class"], "Mercenary");
+    assert_eq!(r["build"]["facts"]["level"], 95);
+    let line = r["build"]["line"].as_str().unwrap();
+    assert!(
+        line.contains(&format!("PoB {pob}")) && !line.contains("newer"),
+        "{line}"
+    );
+    // the engine was shut down after each refusal: a fresh one per load
+    assert_eq!(spawns.load(Ordering::SeqCst), 3);
 }

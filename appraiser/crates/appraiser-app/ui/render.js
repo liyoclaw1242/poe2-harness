@@ -216,6 +216,8 @@ export function compareSection(c) {
   if (!c) return [];
   const kids = [el("h2", "section", [t(c.title)])];
   if (c.build) kids.push(el("p", "cmp-build", [t(c.build)]));
+  // phase 3a: the main skill measured, automatic or chosen, and the weapon set compared against
+  if (c.header) kids.push(el("p", "cmp-header", [t(c.header)]));
   if (c.line) kids.push(el("p", `cmp-line ${c.state || ""}`.trim(), [t(c.line)]));
   if (c.unparsed) kids.push(el("p", "cmp-line unparsed-lines", [t(c.unparsed)]));
   for (const r of c.rows || []) {
@@ -467,6 +469,14 @@ export const SETTINGS_FIELDS = [
   { name: "background_file", label: "set.background_file", help: "help.background_file", webHelp: "help.background_file_web", kind: "file" },
   { name: "localhost", label: "set.localhost", help: "help.localhost", kind: "bool" },
   { name: "log_level", label: "set.log_level", help: "help.log_level", options: { errors: "opt.log_level.errors", normal: "opt.log_level.normal", verbose: "opt.log_level.verbose" } },
+  // item compare phase 3a (edit 8): minutes, a number from a closed list
+  {
+    name: "engine_idle_minutes",
+    label: "set.engine_idle_minutes",
+    help: "help.engine_idle_minutes",
+    numeric: true,
+    options: { 0: "opt.engine_idle.0", 10: "opt.engine_idle.10", 30: "opt.engine_idle.30", 60: "opt.engine_idle.60" },
+  },
   // round (s) UP4: with the privacy summary beneath its help line
   { name: "update_check", label: "set.update_check", help: "help.update_check", kind: "bool", extraHelp: "help.privacy" },
 ];
@@ -488,9 +498,11 @@ function control(f, s, v, web) {
     return el("select", "", opts.map((o) => el("option", "", [t(o.label)], { value: o.value })), { value: current, field: "league" });
   }
   if (f.options) {
+    // a numeric field's choice goes back as a number (mount's field handler reads `type`)
     return el("select", "", Object.entries(f.options).map(([val, k]) => el("option", "", [t(S(k))], { value: val })), {
       value: v[f.name],
       field: f.name,
+      ...(f.numeric ? { type: "number" } : {}),
     });
   }
   if (f.kind === "number") return el("input", "num", [], { type: "number", value: v[f.name], step: 1, min: f.min, max: f.max, field: f.name });
@@ -510,6 +522,26 @@ function control(f, s, v, web) {
     ]);
   }
   return el("span", "", []);
+}
+
+/**
+ * Item compare phase 3a: the main-skill picker under the build line (the app only; the localhost
+ * page shows the build line with the main skill and its mark, and no picker). Option labels come
+ * rendered from Rust; the chosen index goes back as `set_main_group`.
+ */
+export function mainPicker(b, opts = {}) {
+  if (opts.web || !b || !b.picker) return [];
+  const p = b.picker;
+  const select = el(
+    "select",
+    "main-pick",
+    (p.options || []).map((o) => el("option", "", [t(o.label)], { value: o.index })),
+    { value: p.choice, choose: { action: "set_main_group", key: "index" } },
+  );
+  return [
+    el("div", "field-line main-picker", [el("label", "field-label", [t(p.label)]), select]),
+    el("p", "help", [t(S("help.build_main"))], { help: "build_main" }),
+  ];
 }
 
 /** The settings form (RB): every field with its help line beneath, restart notes. */
@@ -566,7 +598,7 @@ export function renderSettings(s, edited, status, opts = {}) {
   return el("div", "settings", [
     el("h1", "header", [t(S("set.title"))]),
     ...status1,
-    el("div", "field build", [el("div", "field-line", buildRow)]),
+    el("div", "field build", [el("div", "field-line", buildRow), ...mainPicker(s && s.build, opts)]),
     ...welcome,
     el("p", "path", [t((s && s.path) || "")]),
     ...rows,

@@ -9,8 +9,10 @@ Rust test (appraiser/crates/appraiser-engine/tests/engine.rs) runs the same call
 and compares with this file. Regenerate after a PoB pin bump with `python3 tests/test_engine_reference.py --write`.
 Local only (needs luajit and vendor/PathOfBuilding-PoE2); CI never regenerates it.
 """
+import base64
 import json
 import sys
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,7 +120,37 @@ def calls() -> list[dict]:
         {"cmd": "checkup_groups", "args": {}},
         {"cmd": "compare_item", "args": {"raw": RING}, "group": "main"},
         {"cmd": "compare_item", "args": {"raw": TWO_HAND}, "group": "main"},
+        # appraiser item compare phase 3a (P1, edit 9): a chosen, non-automatic main group
+        {"cmd": "compare_item", "args": {"raw": RING}, "group": "second"},
     ]
+
+
+# phase 3a (P3, edit 3): the sunder build with its Spark group on weapon set 2 only, edited here and never committed as
+# a build; `find` occurs once in the sunder XML
+SPARK_SKILL = '<Skill enabled="true" mainActiveSkillCalcs="nil" includeInFullDPS="nil" mainActiveSkill="nil" label="">'
+SPARK_GEM = '<Gem count="1" gemId="Metadata/Items/Gems/SkillGemSpark"'
+SET2_GROUP = 3
+
+
+def sunder_xml() -> str:
+    code = (ROOT / BUILD).read_text(encoding="utf-8").strip()
+    return zlib.decompress(base64.urlsafe_b64decode(code + "=" * (-len(code) % 4))).decode("utf-8")
+
+
+def set2_edits(xml: str) -> list[list[str]]:
+    """The exact (find, replace) pairs that put the Spark group on weapon set 2 only."""
+    start = xml.index(SPARK_GEM)
+    tag = xml.rindex("<Skill ", 0, start)
+    find = xml[tag:start + len(SPARK_GEM)]
+    assert find.startswith(SPARK_SKILL) and xml.count(find) == 1
+    return [[find, find.replace("<Skill ", '<Skill set1="false" set2="true" ', 1)]]
+
+
+def apply_edits(xml: str, edits: list[list[str]]) -> str:
+    for find, replace in edits:
+        assert xml.count(find) == 1, find
+        xml = xml.replace(find, replace)
+    return xml
 
 
 def main_group(groups: list[dict]) -> int | None:
@@ -133,24 +165,40 @@ def main_skill(groups: list[dict]) -> dict | None:
     return {"index": ordered[0]["index"], "skill": ordered[0]["skill"]} if ordered else None
 
 
+def second_skill(groups: list[dict]) -> dict | None:
+    """Phase 3a (edit 9): the group with the second-highest value (first on a tie), as a chosen main group."""
+    ordered = sorted(groups, key=lambda g: -g["value"])
+    return {"index": ordered[1]["index"], "skill": ordered[1]["skill"]} if len(ordered) > 1 else None
+
+
 def generate() -> dict:
     code = (ROOT / BUILD).read_text(encoding="utf-8").strip()
     out = []
     with Engine() as eng:
         ready = {"version": eng.version, "pinnedStats": eng.pinned_stats}
-        group = main = None
+        group = main = second = None
         for c in calls():
             args = dict(c["args"])
             if c["cmd"] == "load":
                 args["code"] = code
             if c.get("group") == "main" and group is not None:
                 args["group"] = group
+            if c.get("group") == "second" and second is not None:
+                args["group"] = second["index"]
             res = eng.call(c["cmd"], **args)
             if c["cmd"] == "checkup_groups":
                 main = main_skill(res["groups"])
                 group = main["index"] if main else None
-            out.append({"cmd": c["cmd"], "args": c["args"], **({"group": "main"} if c.get("group") else {}),
+                second = second_skill(res["groups"])
+            out.append({"cmd": c["cmd"], "args": c["args"], **({"group": c["group"]} if c.get("group") else {}),
                         "result": res})
+        # phase 3a, P3: the Spark group on weapon set 2 only, chosen as the main group, and the two-handed weapon
+        edits = set2_edits(sunder_xml())
+        set2 = []
+        for cmd, args in (("load", {"xml": apply_edits(sunder_xml(), edits)}), ("checkup_prepare", {}),
+                          ("checkup_groups", {}), ("compare_item", {"raw": TWO_HAND, "group": SET2_GROUP})):
+            res = eng.call(cmd, **args)
+            set2.append({"cmd": cmd, "args": {k: v for k, v in args.items() if k != "xml"}, "result": res})
         luajit = eng.call("eval", code="return jit.version")
         probes = {name: {"code": code, "result": eng.call("eval", code=code)}
                   for name, code in (("format_num_sep", FORMAT_NUM_SEP), ("utf8", UTF8), ("zlib", ZLIB))}
@@ -158,7 +206,11 @@ def generate() -> dict:
                      "`python3 tests/test_engine_reference.py --write`",
             "build": BUILD, "luajit": luajit, "ready": ready, "calls": out, "probes": probes,
             # appraiser item compare phase 2, CP2: the main skill the panel names (index and skill)
-            "main": main}
+            "main": main,
+            # phase 3a, P1 (edit 9): the chosen group of the last compare_item in `calls`
+            "second": second,
+            # phase 3a, P3: the sunder XML with `edits` applied (each `find` once), then these calls
+            "set2": {"edits": edits, "group": SET2_GROUP, "calls": set2}}
 
 
 def comparable(ref: dict) -> dict:
@@ -193,6 +245,25 @@ def test_reference_shape():
     assert z.pop("empty_stream") == "" and z.pop("empty_stream_gzip") == "" and all(z.values()), z
     fmt = ref["probes"]["format_num_sep"]["result"]
     assert fmt[0][12] == "1,000,000" and fmt[1][12] == "1000000"
+    # phase 3a, P1: the chosen group is the second-highest value, Earthshatter, and differs from the main group
+    assert ref["second"] == {"index": 4, "skill": "Earthshatter"} and ref["calls"][5]["group"] == "second"
+    assert ref["calls"][5]["args"]["raw"] == RING and ref["calls"][5]["result"]["parsed"]
+    assert ref["calls"][5]["result"]["slots"][0]["mult"] != ref["calls"][3]["result"]["slots"][0]["mult"]
+    # P3: the additive fields; every sunder group is "Both" except the weapon-bound default attack
+    groups = ref["calls"][2]["result"]
+    assert groups["useSecondWeaponSet"] is False
+    assert {g["index"]: g["weaponSet"] for g in groups["groups"]} == {1: "Set 1", 3: "Both", 4: "Both", 6: "Both",
+                                                                       7: "Both"}
+    load = ref["calls"][0]["result"]
+    assert (load["treeVersion"], load["targetVersion"], load["latestTreeVersion"], load["liveTargetVersion"]) == \
+        ("0_5", "0_1", "0_5", "0_1")
+    set2 = ref["set2"]
+    assert set2["group"] == SET2_GROUP and set2["edits"] == set2_edits(sunder_xml())
+    g3 = [g for g in set2["calls"][2]["result"]["groups"] if g["index"] == SET2_GROUP]
+    assert g3 and g3[0]["skill"] == "Spark" and g3[0]["weaponSet"] == "Set 2" and g3[0]["value"] > 0
+    cmp = set2["calls"][3]["result"]
+    assert {(s["slot"], s["reason"]) for s in cmp["skipped"]} >= {("Weapon 1", "other weapon set")}
+    assert [s["slot"] for s in cmp["slots"]] == ["Weapon 1 Swap"]
 
 
 def test_main_skill_equals_compare_build():

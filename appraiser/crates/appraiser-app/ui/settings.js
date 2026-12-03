@@ -69,6 +69,11 @@ function onAction(a) {
     localhost("start").then((r) => say(r.running ? "settings.page_open" : "settings.page_not_started"), fail);
   } else if (a.action === "localhost_stop") {
     localhost("stop").then(() => say("settings.page_stopped"), fail);
+  } else if (a.action === "set_main_group") {
+    // item compare phase 3a (edit 5): the chosen group's index as a whole number (0: automatic)
+    const index = Number(a.index);
+    if (!Number.isInteger(index) || index < 0) return;
+    menuAction({ action: "set_main_group", index }).then(() => setTimeout(load, 0), fail);
   } else if (MENU_ACTIONS.includes(a.action)) {
     // a closed tag only; the settings view is read again for the new state
     menuAction({ action: a.action }).then(() => {

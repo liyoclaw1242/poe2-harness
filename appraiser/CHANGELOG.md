@@ -3,6 +3,20 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## 未發行 / Unreleased
+
+物品比較可以選擇主要技能、PoB 閒置時可自動停止，並在組建來自較新的 Path of Building 時說明原因。
+
+Item compare can use a main skill you choose, can stop PoB when idle, and says so when a build comes from a newer Path of Building.
+
+- 選擇主要技能：設定視窗的組建列下方可選擇比較時計算的主要技能（列出每個有數值的技能、它的武器組與等級；預設為「自動」，即數值最高的技能）。選擇會存成設定資料夾中的 `build-main.txt`；貼上新組建或移除組建時清除；組建改變後若選擇已不符合，會改回自動並在組建列說明。組建列與比較段落標示使用的主要技能與「（自動）」或「（已選擇）」，比較段落也標示比較的武器組（選擇第 2 組武器的技能時，與第 2 組武器比較）。
+- 閒置時停止 PoB：新設定「閒置時停止 PoB」（永不、10、30 或 60 分鐘，預設永不）。停止後組建仍保留，下一次比較顯示「正在啟動 PoB…」並重新載入組建。
+- 組建來自較新的 Path of Building（未知的天賦樹版本或較新的目標版本）時，貼上視窗會說明無法讀取並請你在新版推出後更新估價器，組建不會儲存；過去這類代碼可能被當成可讀取並顯示錯誤的資料。組建列也會顯示估價器內建的 PoB 版本。
+
+- Main skill choice: under the build line, the settings window lists each skill with a value, its weapon set and level, to choose which one the compare measures (default "automatic", the highest value). The choice is stored as `build-main.txt` in the settings folder, cleared by a new paste or Remove build, and falls back to automatic with a note on the build line when the build no longer holds it. The build line and the compare section show the main skill used and "(automatic)" or "(chosen)"; the section also names the weapon set compared against (choosing a weapon set 2 skill compares against weapon set 2).
+- Idle stop: a new setting, "Stop PoB when idle" (never, 10, 30 or 60 minutes; never by default). The build stays saved; the next compare shows "starting PoB…" and loads it again.
+- A build made with a newer Path of Building (an unknown passive tree version or a newer target version) is not saved; the paste window says it can't be read and to update appraiser when a new version is out. Such codes could before be saved with wrong facts. The build line also shows the appraiser's PoB version.
+
 ## 0.2.0
 
 新增物品比較：貼上一次 Path of Building 匯出代碼，查價時就能看到物品換上後對組建的影響。Path of Building 在你的電腦上執行（`engine` 資料夾），不連網。

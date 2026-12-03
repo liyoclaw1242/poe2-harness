@@ -13,7 +13,7 @@ const MEASURE: &str = r#"(() => {
   const d = document.documentElement;
   const boxes = (q) => [...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect());
   const fields = boxes("input.bound");
-  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn, .opt-label, .opt-select, .opt-line, .lines-count, .patch-day, .ages li, .unreadable, .hint, .frow .text, .fsummary, .fexplain, .ltext, .detail p, .cmp-build, .cmp-line, .cmp-slot, .cmp-value, .cmp-skip");
+  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn, .opt-label, .opt-select, .opt-line, .lines-count, .patch-day, .ages li, .unreadable, .hint, .frow .text, .fsummary, .fexplain, .ltext, .detail p, .cmp-build, .cmp-header, .cmp-line, .cmp-slot, .cmp-value, .cmp-skip, .build-line, .main-pick, .main-picker .field-label");
   let overlaps = 0;
   for (const a of fields) for (const b of texts)
     if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlaps++;
@@ -26,6 +26,10 @@ const MEASURE: &str = r#"(() => {
     detail_lines: document.querySelectorAll(".detail .dline").length,
     compare_rows: document.querySelectorAll(".compare .cmp-row").length,
     compare_lines: document.querySelectorAll(".compare p").length,
+    compare_header: document.querySelectorAll(".compare .cmp-header").length,
+    picker_options: document.querySelectorAll(".main-pick option").length,
+    picker_overflow: [...document.querySelectorAll(".main-picker, .build-line, .main-pick")]
+      .filter((e) => e.getBoundingClientRect().right > d.clientWidth + 0.5).length,
     scrollHeight: d.scrollHeight, clientHeight: d.clientHeight
   });
 })()"#;
@@ -35,6 +39,12 @@ struct Shared(Arc<Mutex<AppState>>);
 #[tauri::command]
 fn get_view(state: tauri::State<'_, Shared>) -> serde_json::Value {
     bridge::get_view(&state.0.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Phase 3a: the settings window's view (`--layout-check <lang> settings`).
+#[tauri::command]
+fn get_settings(state: tauri::State<'_, Shared>) -> serde_json::Value {
+    bridge::get_settings(&state.0.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 #[tauri::command]
@@ -51,11 +61,22 @@ pub fn run(lang: &str, variant: Option<&str>, context: tauri::Context<tauri::Wry
             std::process::exit(2);
         }
     };
+    let settings_page = variant == Some("settings");
     let result = tauri::Builder::default()
         .manage(Shared(state))
-        .invoke_handler(tauri::generate_handler![get_view, get_strings])
-        .setup(|app| {
-            let w = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+        .invoke_handler(tauri::generate_handler![
+            get_view,
+            get_settings,
+            get_strings
+        ])
+        .setup(move |app| {
+            // phase 3a: `settings` opens the settings window (its own label and capability)
+            let (label, page) = if settings_page {
+                ("settings", "settings.html")
+            } else {
+                ("panel", "panel.html")
+            };
+            let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
                 .inner_size(420.0, 600.0)
                 .on_document_title_changed(|w, title| {
                     eprintln!(
@@ -66,7 +87,8 @@ pub fn run(lang: &str, variant: Option<&str>, context: tauri::Context<tauri::Wry
                         println!("layout-check {json}");
                         let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
                         let fits = v["scrollWidth"].as_i64() <= v["clientWidth"].as_i64()
-                            && v["overlaps"] == 0;
+                            && v["overlaps"] == 0
+                            && v["picker_overflow"] == 0;
                         w.app_handle().exit(if fits { 0 } else { 1 });
                     }
                 })

@@ -194,6 +194,47 @@ local function decodeShareCode(code)
 	return raw and Inflate(raw)
 end
 
+-- phase 3a, edit 1: the refusal tokens of `load` (appraiser-app compare.rs `REFUSALS` holds the same strings)
+local REFUSED = { tree = "build refused: tree_version", target = "build refused: target_version",
+	targetOld = "build refused: target_version_old" }
+
+-- Whether version `a` ("major_minor") is newer than `b`: major, then minor, each as a whole number ("0_10" is newer
+-- than "0_9"); false when either is not of that form
+local function versionNewer(a, b)
+	local am, an = tostring(a):match("^(%d+)_(%d+)$")
+	local bm, bn = tostring(b):match("^(%d+)_(%d+)$")
+	if not (am and bm) then return false end
+	am, an, bm, bn = tonumber(am), tonumber(an), tonumber(bm), tonumber(bn)
+	return am > bm or (am == bm and an > bn)
+end
+
+-- The build's target version (`<Build targetVersion>`, PoB's legacy default when missing, as Build.lua:1139) and
+-- every `<Spec treeVersion>` (under `<Tree>`, or a lone `<Spec>` of an old build), read with PoB's own XML parser;
+-- nil when it is not a PathOfBuilding2 XML.
+local function buildVersions(xml)
+	local ok, doc = pcall(common.xml.ParseXML, xml)
+	local root = ok and doc and doc[1]
+	if type(root) ~= "table" or root.elem ~= "PathOfBuilding2" then return nil end
+	local out = { target = legacyTargetVersion, trees = {} }
+	local function spec(node)
+		if node.attrib and node.attrib.treeVersion then out.trees[#out.trees + 1] = node.attrib.treeVersion end
+	end
+	for _, node in ipairs(root) do
+		if type(node) == "table" then
+			if node.elem == "Build" and node.attrib and node.attrib.targetVersion then
+				out.target = node.attrib.targetVersion
+			elseif node.elem == "Spec" then
+				spec(node)
+			elseif node.elem == "Tree" then
+				for _, s in ipairs(node) do
+					if type(s) == "table" and s.elem == "Spec" then spec(s) end
+				end
+			end
+		end
+	end
+	return out
+end
+
 -- Some exports (poe.ninja) store an item-granted skill twice: as the item's own group and as a
 -- plain gem group carrying the supports. The plain copy is then charged Spirit even when the item
 -- grants it without reservation (e.g. Absent Amulet). Move its supports onto the item group and
@@ -276,11 +317,35 @@ function commands.load(req)
 		f:close()
 	end
 	if not xml then error("load needs xml, code or path") end
+	-- appraiser item compare phase 3a, edit 1 (N1): headless PoB never fails a load. An unknown tree version closes
+	-- the build (TreeTab.lua:505-508) and a target version other than live opens the conversion popup and returns
+	-- from Init (Build.lua:76-79), both leaving another build's facts in place. Such builds are refused here, before
+	-- the loaded build is touched, with a fixed token (the appraiser matches it exactly); anything else PoB could
+	-- not read is caught after the load.
+	local versions = buildVersions(xml)
+	if not versions then error("could not read the build", 0) end
+	for _, tv in ipairs(versions.trees) do
+		if not treeVersions[tv] then error(REFUSED.tree, 0) end
+	end
+	if versions.target ~= liveTargetVersion then
+		error(versionNewer(versions.target, liveTargetVersion) and REFUSED.target or REFUSED.targetOld, 0)
+	end
+	-- a popup or an error prompt this load opened (one left by an earlier load does not count)
+	local popups, prompt = #main.popups, launch.promptMsg
 	loadBuildFromXML(xml, req.name or "build")
+	if main.mode ~= "BUILD" or build.targetVersion == nil or #main.popups ~= popups or launch.promptMsg ~= prompt then
+		-- an error prompt this load opened is dismissed (as Escape does), or PoB's next frame fails on it
+		-- (Launch.lua:122-124) and no later load in this process works
+		launch.promptMsg = prompt
+		error("could not read the build", 0)
+	end
 	local normalized = req.normalize ~= false and normalizeGrantedDuplicates() or {}
 	recalc()
 	return { stats = collectStats(), mainSkill = mainSkillInfo(), className = build.spec.curClassName,
-		ascendancy = build.spec.curAscendClassName, level = build.characterLevel, normalized = normalized }
+		ascendancy = build.spec.curAscendClassName, level = build.characterLevel, normalized = normalized,
+		-- phase 3a: the build's versions and PoB's own (GameVersions.lua), additive
+		treeVersion = build.spec.treeVersion, targetVersion = build.targetVersion,
+		latestTreeVersion = latestTreeVersion, liveTargetVersion = liveTargetVersion }
 end
 
 function commands.new(req)
@@ -2537,7 +2602,9 @@ function commands.checkup_groups()
 			local v = groupValue(i)
 			if v > 0 then
 				local row = { index = i, skill = gi.gemData.name, level = gi.level, value = v, slot = g.slot,
-					source = g.source, supports = {} }
+					source = g.source, supports = {},
+					-- phase 3a, edit 2: the weapon set as PoB labels it ("Set 1", "Set 2", "Both"), additive
+					weaponSet = build.skillsTab:GetSocketGroupWeaponSetLabel(g) }
 				-- a non-first stat set selected in PoB, on the gem setsValue values (gemList[1]); not stated when the
 				-- group's active gem is another gem, since setsValue does not reach that one's selection
 				local ge = gi.gemData.grantedEffect
@@ -2561,7 +2628,8 @@ function commands.checkup_groups()
 	end
 	build.mainSocketGroup = saved
 	recalc()
-	return { groups = out }
+	-- phase 3a, edit 2: which set a "Both" group uses, additive
+	return { groups = out, useSecondWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet == true }
 end
 
 -- Value of the group's skill at higher gem levels.
@@ -4126,6 +4194,11 @@ end
 -- the count goes out with the ready message: a test pins it (1, Earthquake Aftershock) so a data update that
 -- pins more stat sets is noticed
 local pinnedStats = pinSkillDataOverrides()
+
+-- phase 3a, edit 1: PoB's dev branch saves the build it closes (Build.lua:1114-1123, to `~~temp~~.xml` in its build
+-- folder) and opens an "Error" popup when it cannot; `load` checks that no popup opened, and the harness never wants
+-- PoB to write build files, so that save is off (PoB's own "Disable Dev AutoSave" option)
+main.disableDevAutoSave = true
 
 respond({ id = 0, ok = true, result = { ready = true, version = launch.versionNumber, pinnedStats = pinnedStats } })
 

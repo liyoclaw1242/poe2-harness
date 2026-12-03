@@ -345,7 +345,24 @@ English client items only for now (Traditional Chinese items come later).
   ascendancy, level, main skill and the date it was saved. A code PoB cannot read, a Path of
   Exile 1 build or a link is not stored and the window says why. The settings window has **Remove
   build** (deletes `build.txt` and stops the engine).
-- **Main skill**: as the harness's `compare`, the check-up's highest-value socket group.
+- **Main skill**: as the harness's `compare`, the check-up's highest-value socket group
+  ("automatic"). Under the build line, the settings window lists every socket group with a value
+  (skill, weapon set as PoB resolves it — Set 1, Set 2, or Both and the set it uses — and level)
+  to choose the main skill the compare measures instead; the choice is stored as `build-main.txt`
+  in the settings folder (index, skill name, weapon-set label), cleared by a new paste or Remove
+  build, and falls back to automatic with a note when the build no longer holds it. The build line
+  and the compare section say which main skill is used and "(automatic)" or "(chosen)"; the
+  section also names the weapon set compared against: a Set 2 skill compares against weapon set 2.
+  The localhost settings page shows the build line but no picker.
+- **Idle stop**: the setting `engine_idle_minutes` ("Stop PoB when idle": never, 10, 30 or 60
+  minutes; never by default) stops the engine process after that long without a compare. The build
+  stays saved; the next compare shows "starting PoB…", loads the build and its main skill again and
+  answers as usual.
+- **A build from a newer Path of Building** (a passive tree version or target version this
+  appraiser's PoB does not know) is refused and not saved: the paste window says it was made with
+  a newer Path of Building than this appraiser's (its PoB version) and to update appraiser when a
+  new version is out. The build line always shows the engine's PoB version. After any build PoB
+  refuses or cannot read, the engine process is restarted for the next load.
 - **The compare section.** With a build saved, a captured or pasted English item's panel gains
   **Compare with my build** under the prices: "calculating…" until PoB answers, then one row per
   slot the item can go in: the slot and the equipped item (or "empty"); the main skill's multiple
@@ -357,7 +374,8 @@ English client items only for now (Traditional Chinese items come later).
   and a compare that fails says so in one line and is tried again with the next item.
 - No build saved: no section and no engine process. The engine is started at launch when
   `build.txt` exists, and stopped by Remove build and on quit.
-- `--layout-check <lang> compare` measures the panel with a three-row compare section.
+- `--layout-check <lang> compare` measures the panel with a three-row compare section;
+  `--layout-check <lang> settings` measures the settings window with the main-skill picker.
 
 ## After a game patch
 

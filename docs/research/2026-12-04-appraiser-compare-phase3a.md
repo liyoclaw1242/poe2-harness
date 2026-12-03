@@ -144,3 +144,20 @@ false facts. Edit 1 fixes this.
    choosing again bumps `compare_id`.
 
 Gates approved with these edits by Opus on 2026-12-03 (Fable rate-limited until 2026-12-05; owner allowed Opus).
+
+## Deviations accepted in code review (Opus, 2026-12-03)
+- Edit 1's refusal uses three fixed tokens, not two: `build refused: tree_version` (unknown tree version, newer),
+  `build refused: target_version` (target newer than live) and `build refused: target_version_old` (older, missing or
+  unreadable target; shown as "could not read"). The worker needs to tell newer from older to choose the sentence, and
+  the token is the only thing it reads (the first error line, matched exactly against `compare::REFUSALS`). Versions
+  compare major then minor as whole numbers (`0_10` is newer than `0_9`). A text that is not `PathOfBuilding2` XML
+  raises "could not read the build" before the load.
+- rpc.lua sets PoB's own `main.disableDevAutoSave = true` at start: on its dev branch PoB saves the build it closes to
+  `~~temp~~.xml` and opens an "Error" popup when it cannot, on every load after the first, which made the "no new popup"
+  check of edit 1 meaningless (and the harness never wants PoB to write build files). No vendor patch. The prompt check
+  is relative (a prompt this load opened), and a prompt the load opened is dismissed so later loads work.
+- `harness/pob_agent/checkup.py` `run()` serves only a whitelist of `checkup_groups` row keys (`SERVED_GROUP_KEYS`,
+  the keys before phase 3a), so the additive `weaponSet` stays out of the check-up's served JSON, which is
+  byte-identical to the pinned AN8/FL8 references.
+
+Code review: passed by Opus on 2026-12-03 (low findings fixed before commit).

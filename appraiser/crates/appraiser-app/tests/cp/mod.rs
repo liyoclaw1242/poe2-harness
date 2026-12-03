@@ -41,7 +41,8 @@ pub fn reference() -> &'static Value {
     })
 }
 
-/// The reference's result of call `i` (0 load, 1 prepare, 2 groups, 3 ring, 4 two-handed).
+/// The reference's result of call `i` (0 load, 1 prepare, 2 groups, 3 ring, 4 two-handed, 5 the
+/// ring with the chosen group of phase 3a).
 pub fn ref_result(i: usize) -> Value {
     reference()["calls"][i]["result"].clone()
 }
@@ -65,6 +66,50 @@ pub fn sunder_code() -> String {
         .unwrap()
         .trim()
         .to_string()
+}
+
+/// The sunder example's XML (phase 3a: edited in tests only, never committed as a build).
+pub fn sunder_xml() -> String {
+    let t: String = sunder_code()
+        .chars()
+        .map(|c| match c {
+            '-' => '+',
+            '_' => '/',
+            c => c,
+        })
+        .collect();
+    let z = appraiser_engine::base64::decode(t.as_bytes());
+    String::from_utf8(appraiser_engine::zlib::inflate(&z).unwrap()).unwrap()
+}
+
+/// An export code of `xml`.
+pub fn code_of(xml: &str) -> String {
+    let z = appraiser_engine::zlib::deflate(xml.as_bytes(), false).unwrap();
+    String::from_utf8(appraiser_engine::base64::encode(&z))
+        .unwrap()
+        .replace('+', "-")
+        .replace('/', "_")
+}
+
+/// `find` replaced once in `xml` (it must occur exactly once).
+pub fn edit_once(xml: &str, find: &str, replace: &str) -> String {
+    assert_eq!(xml.matches(find).count(), 1, "{find}");
+    xml.replacen(find, replace, 1)
+}
+
+/// Phase 3a, P3: the sunder build with the reference's `set2` edits (its Spark group on weapon
+/// set 2 only).
+pub fn set2_code() -> String {
+    let mut xml = sunder_xml();
+    for e in reference()["set2"]["edits"].as_array().unwrap() {
+        xml = edit_once(&xml, e[0].as_str().unwrap(), e[1].as_str().unwrap());
+    }
+    code_of(&xml)
+}
+
+/// Phase 3a, P6: the sunder build with an unknown tree version, or another target version.
+pub fn sunder_with(find: &str, replace: &str) -> String {
+    code_of(&edit_once(&sunder_xml(), find, replace))
 }
 
 /// A Path of Exile 2 export code the classifier accepts (its XML root is `PathOfBuilding2`) and
@@ -126,6 +171,8 @@ pub struct FakeCtl {
     pub unparsed_marker: &'static str,
     /// checkup_groups answers this instead of the reference's groups.
     pub groups: Mutex<Option<Value>>,
+    /// Phase 3a: codes whose `load` PoB refuses, with the error's first line (a refusal token).
+    pub refused: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeCtl {
@@ -146,6 +193,7 @@ impl FakeCtl {
             loaded: Mutex::new(None),
             unparsed_marker: "Unread Loop",
             groups: Mutex::new(None),
+            refused: Mutex::new(Vec::new()),
         })
     }
 
@@ -224,6 +272,19 @@ impl Engine for FakeEngine {
             "load" => {
                 let code = args["code"].as_str().unwrap_or("").to_string();
                 let bad = c.bad_codes.lock().unwrap().contains(&code);
+                let refused = c
+                    .refused
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r.0 == code)
+                    .map(|r| r.1.clone());
+                if let Some(token) = refused {
+                    // PoB refuses before touching the loaded build (phase 3a, edit 1)
+                    return Err(EngineError::Failed(format!(
+                        "{token}\nstack traceback:\n\t[C]: in function 'error'"
+                    )));
+                }
                 *c.loaded.lock().unwrap() = Some(code);
                 if bad {
                     return Err(EngineError::Failed(
@@ -249,8 +310,11 @@ impl Engine for FakeEngine {
                         json!({"parsed": false, "slots": [], "skipped": [], "unparsed_lines": []}),
                     );
                 }
+                let second = reference()["second"]["index"].as_i64();
                 Ok(if raw.contains("Two Hand") {
                     ref_result(4)
+                } else if args["group"].as_i64().is_some() && args["group"].as_i64() == second {
+                    ref_result(5)
                 } else {
                     ref_result(3)
                 })
@@ -261,6 +325,10 @@ impl Engine for FakeEngine {
 
     fn shutdown(&mut self) {
         self.ctl.shutdowns.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn version(&self) -> Option<String> {
+        reference()["ready"]["version"].as_str().map(str::to_string)
     }
 }
 
@@ -310,6 +378,16 @@ pub fn app_on(
     engine: Option<EngineFactory>,
     platform: FakePlatform,
 ) -> AppState {
+    app_on_clock(settings_dir, engine, platform, Arc::new(SystemClock))
+}
+
+/// `app_on` with a clock (phase 3a: the idle stop under `FakeClock`).
+pub fn app_on_clock(
+    settings_dir: &Path,
+    engine: Option<EngineFactory>,
+    platform: FakePlatform,
+    clock: Arc<dyn appraiser_net::Clock>,
+) -> AppState {
     let cache = settings_dir.with_extension("cache");
     std::fs::create_dir_all(&cache).unwrap();
     AppState::new(
@@ -318,7 +396,7 @@ pub fn app_on(
             cache_dir: Some(cache),
             data_dir: Some(data_dir()),
             transport: no_net(),
-            clock: Arc::new(SystemClock),
+            clock,
             trade_base: None,
             ninja_base: None,
             release: Default::default(),
@@ -477,5 +555,114 @@ pub fn export(dir: &Path) -> usize {
         )
         .unwrap();
     }
-    all.len() + 2
+    all.len() + 2 + export_3a(&d)
+}
+
+/// Phase 3a's views for ui-tests/compare3a.test.js, in both languages: the main skill chosen and
+/// automatic (panel, settings window, localhost page), a Set 2 group's header, "starting PoB…",
+/// a newer build (saved and pasted), and a stale choice's note.
+pub fn export_3a(d: &Path) -> usize {
+    let mut n = 0;
+    let mut write = |name: String, v: Value| {
+        std::fs::write(d.join(format!("p3a.{name}.json")), v.to_string()).unwrap();
+        n += 1;
+    };
+    let second = reference()["second"]["index"].as_i64().unwrap();
+    let choose = |a: &mut AppState, g: i64| {
+        bridge::menu_action(a, json!({"action": "set_main_group", "index": g})).unwrap();
+    };
+    for lang in ["en", "zh-TW"] {
+        // automatic, then chosen
+        let (mut a, _ctl) = app_with_build(&format!("p3a-auto-{lang}"), lang);
+        bridge::paste_parse(&mut a, ring()).unwrap();
+        let view = wait_compare(&mut a);
+        a.tick();
+        write(
+            format!("{lang}.auto"),
+            json!({"lang": lang, "view": view, "settings": bridge::get_settings(&a), "web": a.hub_view_for_test()}),
+        );
+        choose(&mut a, second);
+        let view = wait_compare(&mut a);
+        a.tick();
+        write(
+            format!("{lang}.chosen"),
+            json!({"lang": lang, "view": view, "settings": bridge::get_settings(&a), "web": a.hub_view_for_test(), "code_head": &sunder_code()[..40]}),
+        );
+        // a Set 2 group chosen
+        let ctl = FakeCtl::new();
+        let set2 = &reference()["set2"];
+        *ctl.groups.lock().unwrap() = Some(set2["calls"][2]["result"].clone());
+        let mut b = app(&format!("p3a-set2-{lang}"), lang, Some(ctl.factory()));
+        bridge::paste_parse(&mut b, sunder_code()).unwrap();
+        choose(&mut b, set2["group"].as_i64().unwrap());
+        bridge::paste_parse(&mut b, two_hand()).unwrap();
+        write(
+            format!("{lang}.set2"),
+            json!({"lang": lang, "view": wait_compare(&mut b), "settings": bridge::get_settings(&b)}),
+        );
+        // "starting PoB…": the engine stopped for idleness, the next compare held in its load
+        let clock = appraiser_net::FakeClock::new(1_000_000);
+        let ctl = FakeCtl::new();
+        let dir = fresh_settings(&format!("p3a-start-{lang}"), lang);
+        let mut st: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap())
+                .unwrap();
+        st["engine_idle_minutes"] = json!(10);
+        std::fs::write(dir.join("settings.json"), st.to_string()).unwrap();
+        let mut c = app_on_clock(
+            &dir,
+            Some(ctl.factory()),
+            FakePlatform::default(),
+            Arc::new(clock.clone()),
+        );
+        bridge::paste_parse(&mut c, sunder_code()).unwrap();
+        clock.advance(10 * 60_000);
+        c.tick();
+        ctl.hold(Some("load"));
+        bridge::paste_parse(&mut c, ring()).unwrap();
+        ctl.wait_entered();
+        c.tick();
+        write(
+            format!("{lang}.starting"),
+            json!({"lang": lang, "view": bridge::get_view(&c)}),
+        );
+        ctl.hold(None);
+        ctl.release();
+        wait_compare(&mut c);
+        // a saved build made with a newer PoB, and the same code pasted
+        let code = sunder_with("treeVersion=\"0_5\"", "treeVersion=\"9_9\"");
+        let ctl = FakeCtl::new();
+        ctl.refused
+            .lock()
+            .unwrap()
+            .push((code.clone(), "build refused: tree_version".into()));
+        let dir = fresh_settings(&format!("p3a-newer-{lang}"), lang);
+        std::fs::write(dir.join("build.txt"), &code).unwrap();
+        let mut e = app_on(&dir, Some(ctl.factory()), FakePlatform::default());
+        wait_build(&mut e);
+        bridge::paste_parse(&mut e, ring()).unwrap();
+        e.tick();
+        let view = bridge::get_view(&e);
+        let pasted = bridge::paste_parse(&mut e, code.clone()).unwrap_err();
+        write(
+            format!("{lang}.newer"),
+            json!({"lang": lang, "view": view, "settings": bridge::get_settings(&e), "pasted": pasted}),
+        );
+        // a stale choice
+        let dir = fresh_settings(&format!("p3a-stale-{lang}"), lang);
+        std::fs::write(dir.join("build.txt"), sunder_code()).unwrap();
+        std::fs::write(
+            dir.join("build-main.txt"),
+            json!({"index": second, "skill": "Spark", "weaponSet": "Both"}).to_string(),
+        )
+        .unwrap();
+        let ctl = FakeCtl::new();
+        let mut f = app_on(&dir, Some(ctl.factory()), FakePlatform::default());
+        wait_build(&mut f);
+        write(
+            format!("{lang}.stale"),
+            json!({"lang": lang, "settings": bridge::get_settings(&f)}),
+        );
+    }
+    n
 }

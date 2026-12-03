@@ -93,6 +93,9 @@ pub struct Settings {
     pub update_check: bool,
     /// UP3: the version the user chose to skip (`MAJOR.MINOR.PATCH`), or empty.
     pub update_skip: String,
+    /// Item compare phase 3a (edit 8): stop the PoB engine after this many minutes without a
+    /// load or compare; 0 (the default) never stops it while a build is saved.
+    pub engine_idle_minutes: u32,
     /// Keys this version does not know, kept on rewrite.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -129,6 +132,7 @@ impl Default for Settings {
             panel_pos: BTreeMap::new(),
             update_check: true,
             update_skip: String::new(),
+            engine_idle_minutes: 0,
             extra: Map::new(),
         }
     }
@@ -263,6 +267,18 @@ pub fn load(dir: &Path) -> Loaded {
             );
             *value = fallback.to_string();
         }
+    }
+    // item compare phase 3a (edit 8): only the offered idle-stop minutes; 0 (never) otherwise
+    if !crate::patch::ENGINE_IDLE_MINUTES.contains(&settings.engine_idle_minutes) {
+        let value = settings.engine_idle_minutes;
+        warnings.push(format!("engine_idle_minutes '{value}' is unknown; using 0"));
+        messages.push(
+            Msg::new("warn.setting_fallback")
+                .p("field", "engine_idle_minutes")
+                .p("value", value)
+                .p("fallback", 0),
+        );
+        settings.engine_idle_minutes = 0;
     }
     let hotkey = match parse_hotkey(&settings.hotkey) {
         Ok(h) => h,

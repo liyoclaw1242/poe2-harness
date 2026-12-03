@@ -35,10 +35,12 @@ pub const PANEL_MODES: [&str; 2] = ["overlay", "window"];
 pub const LOG_LEVELS: [&str; 3] = ["errors", "normal", "verbose"];
 pub const UI_LANGUAGES: [&str; 3] = ["zh-TW", "en", "auto"];
 pub const DISPLAY_CURRENCIES: [&str; 3] = ["chaos", "exalted", "divine"];
+/// Item compare phase 3a (edit 8): the engine idle stop, in minutes (0 = never).
+pub const ENGINE_IDLE_MINUTES: [u32; 4] = [0, 10, 30, 60];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 28] = [
+pub const FIELDS: [&str; 29] = [
     "realm",
     "leagues",
     "status",
@@ -67,6 +69,7 @@ pub const FIELDS: [&str; 28] = [
     "auto_search",
     "update_check",
     "update_skip",
+    "engine_idle_minutes",
 ];
 
 /// The English sentence of a field error (the localhost API and the log); the tray renders
@@ -121,6 +124,20 @@ fn int_in(v: &Value, lo: i64, hi: i64) -> Result<i64, Msg> {
     match v.as_f64() {
         Some(x) if x.fract() == 0.0 && x >= lo as f64 && x <= hi as f64 => Ok(x as i64),
         _ => Err(Msg::new("field.range").p("lo", lo).p("hi", hi)),
+    }
+}
+
+/// A whole number from a closed list (item compare phase 3a, edit 8).
+fn int_one_of(v: &Value, list: &[u32]) -> Result<u32, Msg> {
+    match v.as_u64() {
+        Some(x) if list.iter().any(|c| u64::from(*c) == x) => Ok(x as u32),
+        _ => Err(Msg::new("field.one_of").p(
+            "choices",
+            list.iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        )),
     }
 }
 
@@ -274,6 +291,9 @@ pub fn apply_patch_typed(
                 "auto_search" => s.auto_search = boolean(v)?,
                 "update_check" => s.update_check = boolean(v)?,
                 "update_skip" => s.update_skip = version_or_empty(v)?,
+                "engine_idle_minutes" => {
+                    s.engine_idle_minutes = int_one_of(v, &ENGINE_IDLE_MINUTES)?
+                }
                 "price_currency" => {
                     s.price_currency = one_of(v, &appraiser_core::query::PRICE_CURRENCIES)?
                 }

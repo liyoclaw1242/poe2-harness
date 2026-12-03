@@ -27,6 +27,9 @@ pub struct Hub {
     pub generation: u64,
     /// LG1: why the last league fetch failed (a reason key), until one succeeds.
     pub leagues_error: Option<&'static str>,
+    /// Item compare phase 3a, edit 10: the saved build's line and facts for the localhost page
+    /// (set by the tray state; never the code, never the main-skill picker).
+    pub web_build: Value,
 }
 
 #[derive(Clone)]
@@ -46,6 +49,7 @@ impl SharedHub {
             leagues,
             restart_pending: BTreeSet::new(),
             leagues_error: None,
+            web_build: Value::Null,
             changed: Vec::new(),
             generation: 0,
         })))
@@ -184,6 +188,7 @@ impl SharedHub {
             ).0),
             "league_typed": h.leagues.get(&h.settings.realm).is_none_or(Vec::is_empty)
                 || h.leagues_error.is_some(),
+            "build": h.web_build.clone(),
         })
     }
 }
