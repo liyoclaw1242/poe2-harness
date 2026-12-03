@@ -17,7 +17,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const NOW: u64 = 1_764_547_200_000;
-const PAGE_020: &str = "https://github.com/liyoclaw1242/poe2-harness/releases/tag/appraiser-v0.2.0";
+/// A version newer than any this workspace will carry, so the update tests do not change at a
+/// release.
+const PAGE_NEWER: &str =
+    "https://github.com/liyoclaw1242/poe2-harness/releases/tag/appraiser-v9.0.0";
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -146,17 +149,17 @@ fn vr1_tray_and_cli_print_the_workspace_version() {
 #[test]
 fn up3_a_newer_release_is_offered_and_opens_only_its_page() {
     let m = MockServer::start(|_, _| {
-        MockResponse::json(200, &releases(&["0.1.0", "0.2.0"])).with_header("ETag", "\"e1\"")
+        MockResponse::json(200, &releases(&["0.1.0", "9.0.0"])).with_header("ETag", "\"e1\"")
     });
     let mut a = app("up3", Some(m.url()), false, FakeClock::new(NOW));
     assert_eq!(tray(&a, "update"), "Check for updates");
     assert!(a.check_updates_now());
     settle(&mut a);
     assert_eq!(m.requests().len(), 1);
-    assert_eq!(tray(&a, "update"), "Version 0.2.0 is available");
+    assert_eq!(tray(&a, "update"), "Version 9.0.0 is available");
     let v = bridge::get_view(&a);
-    assert_eq!(v["update"]["text"], "Version 0.2.0 is available");
-    assert_eq!(v["update"]["notes"], "Notes for 0.2.0\n<b>not markup</b>");
+    assert_eq!(v["update"]["text"], "Version 9.0.0 is available");
+    assert_eq!(v["update"]["notes"], "Notes for 9.0.0\n<b>not markup</b>");
     let s = bridge::get_settings(&a);
     assert_eq!(s["update"], v["update"]);
     // a check from the tray that finds one opens the settings window, where the choice is
@@ -165,7 +168,7 @@ fn up3_a_newer_release_is_offered_and_opens_only_its_page() {
         .contains(&appraiser_app::WindowRequest::Show("settings")));
     // the panel's button opens the page built from the parsed version; nothing is downloaded
     bridge::act(&mut a, json!({"action": "update_open"})).unwrap();
-    assert_eq!(a.opened_urls(), vec![PAGE_020.to_string()]);
+    assert_eq!(a.opened_urls(), vec![PAGE_NEWER.to_string()]);
     assert_eq!(m.requests().len(), 1, "opening the page sends nothing");
     // the closed set takes no URL
     assert!(bridge::act(
@@ -190,7 +193,7 @@ fn up3_skip_is_stored_and_the_304_reads_the_kept_list() {
         if r.header("if-none-match") == Some("\"e1\"") {
             MockResponse::json(304, "")
         } else {
-            MockResponse::json(200, &releases(&["0.2.0"])).with_header("ETag", "\"e1\"")
+            MockResponse::json(200, &releases(&["9.0.0"])).with_header("ETag", "\"e1\"")
         }
     });
     let clock = FakeClock::new(NOW);
@@ -198,13 +201,13 @@ fn up3_skip_is_stored_and_the_304_reads_the_kept_list() {
     clock.advance(START_DELAY_MS);
     settle(&mut a);
     assert_eq!(m.requests().len(), 1, "the start-up check");
-    assert_eq!(tray(&a, "update"), "Version 0.2.0 is available");
+    assert_eq!(tray(&a, "update"), "Version 9.0.0 is available");
     // an unattended check does not open any window (W8)
     assert!(!a
         .take_window_requests()
         .contains(&appraiser_app::WindowRequest::Show("settings")));
     bridge::menu_action(&mut a, json!({"action": "update_skip"})).unwrap();
-    assert_eq!(a.settings().update_skip, "0.2.0");
+    assert_eq!(a.settings().update_skip, "9.0.0");
     assert!(bridge::get_view(&a)["update"].is_null());
     // a day later: 304, the kept list, the skipped version is not offered
     clock.advance(DAY_MS);
@@ -217,7 +220,7 @@ fn up3_skip_is_stored_and_the_304_reads_the_kept_list() {
     clock.advance(2 * 60_000);
     assert!(a.check_updates_now());
     settle(&mut a);
-    assert_eq!(tray(&a, "update"), "Version 0.2.0 is available");
+    assert_eq!(tray(&a, "update"), "Version 9.0.0 is available");
 }
 
 #[test]

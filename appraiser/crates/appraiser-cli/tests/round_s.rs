@@ -81,20 +81,27 @@ fn vr2_the_release_script_refuses_a_tag_of_another_version() {
 
 #[test]
 fn vr3_changelog_entry_chinese_first_and_the_notes_are_that_entry() {
+    // version-independent: the current version's entry, whatever its wording
     let v = workspace_version();
     let c = read("CHANGELOG.md");
     let at = c
         .find(&format!("\n## {v}\n"))
         .expect("an entry for the version");
-    let entry = &c[at..];
-    let zh = entry.find("第一個公開版本").expect("Traditional Chinese");
-    let en = entry.find("First public release").expect("English");
-    assert!(zh < en, "Chinese first");
+    let body = &c[at + format!("\n## {v}\n").len()..];
+    let body = body[..body.find("\n## ").unwrap_or(body.len())].trim();
+    let cjk = |p: &str| p.chars().any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch));
+    let paras: Vec<&str> = body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    assert!(cjk(paras[0]), "Chinese first: {}", paras[0]);
+    let en = paras.iter().position(|p| !cjk(p)).expect("English");
+    assert!(en > 0, "Chinese first");
     let o = script(&["notes"]);
     assert!(o.status.success());
     let notes = String::from_utf8_lossy(&o.stdout);
-    assert!(notes.starts_with("第一個公開版本"), "{notes}");
-    assert!(notes.contains("First public release"));
+    assert_eq!(notes.trim(), body, "the notes are that entry");
     assert!(!notes.contains(&format!("## {v}")));
 }
 
