@@ -42,7 +42,8 @@ pub fn reference() -> &'static Value {
 }
 
 /// The reference's result of call `i` (0 load, 1 prepare, 2 groups, 3 ring, 4 two-handed, 5 the
-/// ring with the chosen group of phase 3a).
+/// ring with the chosen group of phase 3a; phase 3b: 6 the flask, 7 the For Utopia charm, 8 the
+/// jewel).
 pub fn ref_result(i: usize) -> Value {
     reference()["calls"][i]["result"].clone()
 }
@@ -59,6 +60,26 @@ pub fn two_hand() -> String {
         .as_str()
         .unwrap()
         .to_string()
+}
+
+/// Phase 3b: the reference's written flask, charm and jewel texts.
+pub fn ref_raw(i: usize) -> String {
+    reference()["calls"][i]["args"]["raw"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+pub fn flask() -> String {
+    ref_raw(6)
+}
+
+pub fn charm() -> String {
+    ref_raw(7)
+}
+
+pub fn jewel() -> String {
+    ref_raw(8)
 }
 
 pub fn sunder_code() -> String {
@@ -313,6 +334,12 @@ impl Engine for FakeEngine {
                 let second = reference()["second"]["index"].as_i64();
                 Ok(if raw.contains("Two Hand") {
                     ref_result(4)
+                } else if raw == flask() {
+                    ref_result(6)
+                } else if raw == charm() {
+                    ref_result(7)
+                } else if raw == jewel() {
+                    ref_result(8)
                 } else if args["group"].as_i64().is_some() && args["group"].as_i64() == second {
                     ref_result(5)
                 } else {
@@ -505,7 +532,6 @@ pub fn shown() -> Vec<Shown> {
         r["slots"][1]["full_dps"]["ratio"] = json!(1.25);
         r["unparsed_lines"] = json!(["+3 to Something Unknown"]);
         r["skipped"] = json!([
-            {"slot": "Flasks", "reason": "not compared yet"},
             {"slot": "Weapon 2", "reason": "no valid slot with the current main hand"},
             {"slot": null, "reason": "no valid slot"},
             {"slot": "Mystery", "reason": "a reason PoB has not said before"}
@@ -555,7 +581,103 @@ pub fn export(dir: &Path) -> usize {
         )
         .unwrap();
     }
-    all.len() + 2 + export_3a(&d)
+    all.len() + 2 + export_3a(&d) + export_3b(&d)
+}
+
+/// Phase 3b's views for ui-tests/compare3b.test.js, in both languages: the flask (activate
+/// header, no change), the For Utopia charm (equipped charms named), a charm at the build's limit
+/// with an active same-named charm, the jewel in sunder's three tree sockets, item sockets with
+/// the other weapon set's sockets skipped and an unknown socket, a jewel no allocated socket
+/// takes, and five jewel rows (the 420 px layout fixture's).
+pub fn export_3b(d: &Path) -> usize {
+    let mut n = 0;
+    for lang in ["en", "zh-TW"] {
+        let (mut a, _ctl) = app_with_build(&format!("p3b-{lang}"), lang);
+        let mut write = |name: &str, v: Value| {
+            std::fs::write(
+                d.join(format!("p3b.{lang}.{name}.json")),
+                json!({"lang": lang, "name": name, "view": v}).to_string(),
+            )
+            .unwrap();
+            n += 1;
+        };
+        for (name, raw) in [("flask", flask()), ("charm", charm()), ("jewel", jewel())] {
+            bridge::paste_parse(&mut a, raw).unwrap();
+            write(name, wait_compare(&mut a));
+        }
+        for (name, r) in views_3b() {
+            a.set_compare_result_for_test(r);
+            write(name, bridge::get_view(&a));
+        }
+    }
+    n
+}
+
+/// Phase 3b: compare results built from the reference's for states sunder does not reach.
+pub fn views_3b() -> Vec<(&'static str, Value)> {
+    let mut full = ref_result(7);
+    let row = &mut full["slots"][0];
+    row["charms_empty"] = json!({"before": 0, "after": 0});
+    row["equipped_items"][0]["active"] = json!(true);
+    row["equipped_items"][1]["active"] = json!(true);
+    row["already_active"] = json!("Charm 2");
+    let mut items = ref_result(8);
+    let tree = items["slots"][0].clone();
+    let mut slots = Vec::new();
+    for (i, socket) in [
+        json!({"kind": "item", "parent": "Helmet", "index": 1}),
+        json!({"kind": "item", "parent": "Helmet", "index": 2}),
+        json!({"kind": "rune", "index": 9}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut x = tree.clone();
+        x["slot"] = json!(format!("Helmet Jewel Socket {}", i + 1));
+        x["equipped"] = Value::Null;
+        x["socket"] = socket;
+        slots.push(x);
+    }
+    items["slots"] = json!(slots);
+    items["skipped"] = json!([
+        {"slot": "Weapon 1 Swap Jewel Socket 1", "reason": "other weapon set"},
+        {"slot": "Mystery Jewel Socket 1", "reason": "other weapon set"}
+    ]);
+    let mut none = ref_result(8);
+    none["slots"] = json!([]);
+    none["skipped"] = json!([{"slot": null, "reason": "no allocated socket"}]);
+    let mut five = ref_result(8);
+    let mut rows = five["slots"].as_array().cloned().unwrap();
+    for i in 1..=2 {
+        let mut x = rows[0].clone();
+        x["slot"] = json!(format!("Body Armour Jewel Socket {i}"));
+        x["equipped"] = json!("Grim Spark, Ruby");
+        x["socket"] = json!({"kind": "item", "parent": "Body Armour", "index": i});
+        rows.insert(i - 1, x);
+    }
+    five["slots"] = json!(rows);
+    // code review item 1: a build with no charm slot (limit 0): PoB counts no charm
+    let mut zero = ref_result(7);
+    let row = &mut zero["slots"][0];
+    row["charms_empty"] = json!({"before": 0, "after": 0});
+    row["equipped_items"] = json!([]);
+    // code review item 2: a jewel in a Weapon 1 item socket, the off-hand PoB drops for it
+    let mut weapon = ref_result(8);
+    let mut x = weapon["slots"][0].clone();
+    x["slot"] = json!("Weapon 1 Jewel Socket 1");
+    x["equipped"] = Value::Null;
+    x["socket"] = json!({"kind": "item", "parent": "Weapon 1", "index": 1});
+    x["offhand"] = json!({"slot": "Weapon 2", "name": "S, Splintered Tower Shield",
+        "note": "not counted (PoB treats a jewel in this socket like a two-handed item)"});
+    weapon["slots"] = json!([x]);
+    vec![
+        ("charm_zero", zero),
+        ("weapon_socket", weapon),
+        ("charm_full", full),
+        ("item_sockets", items),
+        ("no_socket", none),
+        ("jewel_five", five),
+    ]
 }
 
 /// Phase 3a's views for ui-tests/compare3a.test.js, in both languages: the main skill chosen and

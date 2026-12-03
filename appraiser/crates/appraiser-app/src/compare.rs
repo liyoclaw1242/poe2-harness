@@ -883,9 +883,13 @@ fn slot_key(s: &str) -> &'static str {
         "Ring 2" => "cmp.slot.ring2",
         "Ring 3" => "cmp.slot.ring3",
         "Belt" => "cmp.slot.belt",
-        "Flasks" => "cmp.slot.flasks",
-        "Charms" => "cmp.slot.charms",
-        "Jewel sockets" => "cmp.slot.jewels",
+        // phase 3b (edit 11): the flask and charm slots a toggle row names
+        "Flask 1" => "cmp.slot.flask1",
+        "Flask 2" => "cmp.slot.flask2",
+        "Charm" => "cmp.slot.charm",
+        "Charm 1" => "cmp.slot.charm1",
+        "Charm 2" => "cmp.slot.charm2",
+        "Charm 3" => "cmp.slot.charm3",
         _ => "cmp.slot.other",
     }
 }
@@ -1003,13 +1007,102 @@ fn row_values(x: &Value) -> Value {
     })
 }
 
-/// One slot's lines (CP3, edit 9).
-pub fn row_msgs(x: &Value, main_skill: Option<&str>) -> (Msg, Vec<Msg>) {
-    let slot = Msg::new("cmp.slot").k("slot", slot_key(x["slot"].as_str().unwrap_or("")));
-    let slot = match x["equipped"].as_str() {
-        Some(n) => slot.p("equipped", n),
-        None => slot.k("equipped", "cmp.empty"),
+/// A row's first line (phase 3b): a toggled flask or charm ("Activating this flask"), a jewel
+/// socket from the row's `socket` only (tree sockets numbered as PoB numbers them, item sockets
+/// as "<parent slot> socket N"), or the slot and its equipped item. Unknown values take the
+/// generic line (phase 2 edit 9).
+fn row_head(x: &Value) -> Msg {
+    let with_equipped = |m: Msg| match x["equipped"].as_str() {
+        Some(n) => m.p("equipped", n),
+        None => m.k("equipped", "cmp.empty"),
     };
+    let slot = x["slot"].as_str().unwrap_or("");
+    if x["kind"] == "toggle" {
+        return match slot {
+            "Flask 1" | "Flask 2" => Msg::new("cmp.toggle_flask").k("slot", slot_key(slot)),
+            "Charm" => Msg::new("cmp.toggle_charm"),
+            _ => Msg::new("cmp.toggle_other"),
+        };
+    }
+    let socket = &x["socket"];
+    if socket.is_null() {
+        return with_equipped(Msg::new("cmp.slot").k("slot", slot_key(slot)));
+    }
+    match (socket["kind"].as_str(), socket["index"].as_u64()) {
+        (Some("tree"), Some(n)) => with_equipped(Msg::new("cmp.socket_tree").p("n", n)),
+        (Some("item"), Some(n)) => with_equipped(
+            Msg::new("cmp.socket_item")
+                .k("slot", slot_key(socket["parent"].as_str().unwrap_or("")))
+                .p("n", n),
+        ),
+        _ => with_equipped(Msg::new("cmp.slot").k("slot", "cmp.slot.other")),
+    }
+}
+
+/// Phase 3b: every number the row carries is the same before and after ("no change in the
+/// values shown"; harness cli.py `_no_change`).
+pub fn no_change(x: &Value) -> bool {
+    let same = |a: &Value, b: &Value| a == b;
+    let pair = |k: &str| same(&x[k]["before"], &x[k]["after"]);
+    same(&x["value_before"], &x["value_after"])
+        && [
+            "full_dps",
+            "spirit_unreserved",
+            "ehp",
+            "life",
+            "es",
+            "mana",
+            "str",
+            "dex",
+            "int",
+            "spirit",
+            "movement",
+        ]
+        .iter()
+        .all(|k| pair(k))
+        && x["resists"].as_array().into_iter().flatten().all(|r| {
+            same(&r["before"], &r["after"])
+                && same(&r["overcap_before"], &r["overcap_after"])
+                && same(&r["missing_before"], &r["missing_after"])
+        })
+        && x["max_hit"].as_array().into_iter().flatten().all(|m| {
+            same(&m["before"], &m["after"]) && same(&m["immune_before"], &m["immune_after"])
+        })
+}
+
+/// Phase 3b: a toggle row's notes: the equipped flasks or charms (for reference, not replaced),
+/// an active item with the same name, and a charm limit already reached (edits 1, 3).
+fn toggle_notes(x: &Value) -> Vec<Msg> {
+    let mut out = Vec::new();
+    let items = x["equipped_items"].as_array().cloned().unwrap_or_default();
+    for e in &items {
+        let key = if e["active"] == true {
+            "cmp.equipped_active"
+        } else {
+            "cmp.equipped_inactive"
+        };
+        out.push(
+            Msg::new(key)
+                .k("slot", slot_key(e["slot"].as_str().unwrap_or("")))
+                .p("name", e["name"].as_str().unwrap_or("")),
+        );
+    }
+    if let Some(s) = x["already_active"].as_str() {
+        out.push(Msg::new("cmp.already_active").k("slot", slot_key(s)));
+    }
+    // edit 3: PoB counts this charm first, so active charms filling the limit push an equipped one
+    // out; a limit of 0 (no charm counted at all) gets no sentence (code review item 1)
+    if x["charms_empty"]["before"].as_f64() == Some(0.0)
+        && items.iter().any(|e| e["active"] == true)
+    {
+        out.push(Msg::new("cmp.charms_full"));
+    }
+    out
+}
+
+/// One slot's lines (CP3, edit 9; phase 3b: toggle and jewel rows).
+pub fn row_msgs(x: &Value, main_skill: Option<&str>) -> (Msg, Vec<Msg>) {
+    let slot = row_head(x);
     let mut lines = Vec::new();
     if x.get("error").is_some_and(|e| !e.is_null()) {
         lines.push(Msg::new("cmp.slot_error"));
@@ -1088,25 +1181,51 @@ pub fn row_msgs(x: &Value, main_skill: Option<&str>) -> (Msg, Vec<Msg>) {
         lines.push(
             match o["note"].as_str() {
                 Some("not counted (two-handed)") => Msg::new("cmp.offhand"),
+                // phase 3b code review: a jewel in a Weapon 1 item socket
+                Some("not counted (PoB treats a jewel in this socket like a two-handed item)") => {
+                    Msg::new("cmp.offhand_jewel")
+                }
                 _ => Msg::new("cmp.offhand_other"),
             }
             .k("slot", slot)
             .p("name", o["name"].as_str().unwrap_or("")),
         );
     }
+    let toggle = x["kind"] == "toggle";
+    if (toggle || x["socket"].is_object()) && no_change(x) {
+        lines.push(Msg::new("cmp.no_change"));
+    }
+    if toggle {
+        lines.extend(toggle_notes(x));
+    }
     (slot, lines)
 }
 
 /// A slot not compared (edit 9).
 pub fn skip_msg(s: &Value) -> Msg {
-    let slot = slot_key(s["slot"].as_str().unwrap_or(""));
+    let name = s["slot"].as_str().unwrap_or("");
+    let slot = slot_key(name);
+    // phase 3b (edit 7): an item jewel socket of the other weapon set, "<parent> Jewel Socket i"
+    let socket = name.rsplit_once(" Jewel Socket ").and_then(|(parent, i)| {
+        let key = slot_key(parent);
+        (key != "cmp.slot.other")
+            .then_some(())
+            .and(i.parse::<u8>().ok())
+            .map(|n| (key, n))
+    });
     match s["reason"].as_str() {
-        Some("not compared yet") => Msg::new("cmp.skip_not_yet").k("slot", slot),
-        Some("other weapon set") => Msg::new("cmp.skip_other_set").k("slot", slot),
+        Some("other weapon set") => match socket {
+            Some((key, n)) => Msg::new("cmp.skip_other_set_socket")
+                .k("slot", key)
+                .p("n", n),
+            None => Msg::new("cmp.skip_other_set").k("slot", slot),
+        },
         Some("no valid slot with the current main hand") => {
             Msg::new("cmp.skip_main_hand").k("slot", slot)
         }
         Some("no valid slot") => Msg::new("cmp.skip_no_slot"),
+        // phase 3b (edit 12): a jewel no allocated socket takes
+        Some("no allocated socket") => Msg::new("cmp.skip_no_socket"),
         _ => Msg::new("cmp.skip_other"),
     }
 }

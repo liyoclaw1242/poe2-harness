@@ -101,8 +101,10 @@ pob-agent compare <build> [ITEM_FILE|-] [--json]
 ```
 The item as the game copies it (Ctrl+C or Ctrl+Alt+C, English client), from a file or stdin, measured by PoB in every
 slot it can go in against the build as exported: main-skill multiple (the check-up's main skill), Full DPS ratio, EHP,
-life, ES, mana, resistances, attributes, max hit taken, Spirit, movement speed and unmet requirements. Flasks, charms
-and jewels are not compared yet. No verdict.
+life, ES, mana, resistances, attributes, max hit taken, Spirit, movement speed and unmet requirements. A flask or charm
+is measured as PoB's tooltip does, activated on top of the build (the equipped ones named for reference; a charm row
+notes when the build's charm slots are all in use). A jewel is measured in every allocated tree socket and item jewel
+socket that takes it, in PoB's slot order, tree sockets numbered as PoB numbers them. No verdict.
 
 ## Caveats to state when relevant
 - Trigger/meta gems, minion behaviour and uptime are approximations in PoB.

@@ -1113,7 +1113,10 @@ COMPARE_NOTES = (
     "The main skill is the check-up's (its highest-value socket group).",
     "Conditional modifiers follow the export's configuration.",
     "Only the English client's copy text is read.",
-    "Flasks, charms and jewels are not compared yet.",
+    "A flask or charm is measured as PoB's item tooltip measures it: activated on top of the build as exported, "
+    "beside the flasks and charms the export marks active; the equipped ones are named for reference, not replaced.",
+    "A jewel is measured in every allocated passive-tree socket and every item jewel socket that takes it, in PoB's "
+    "slot order (not ranked); tree sockets are numbered as PoB numbers them.",
     "PoB counts an item's stats even when its requirements are unmet.",
     "Full DPS counts only the skills marked for Full DPS in the export.",
     "A main skill granted by the replaced item reads 0.",
@@ -1206,6 +1209,56 @@ def _compare_move(x):
     return "—" if not _cfin(d) or abs(d) < 0.0005 else f"{d * 100:+.1f}%"
 
 
+def _compare_slot(x):
+    """The row's slot: a toggled flask or charm, a jewel socket (tree sockets numbered as PoB numbers them), or the
+    slot's name."""
+    if x.get("kind") == "toggle":
+        return "activate this charm" if x.get("slot") == "Charm" else f"activate this flask ({x.get('slot')})"
+    s = x.get("socket") or {}
+    if s.get("kind") == "tree":
+        return f"jewel socket {s.get('index')}"
+    if s.get("kind") == "item":
+        return f"{s.get('parent')} socket {s.get('index')}"
+    return x.get("slot")
+
+
+def _compare_equipped_items(x):
+    """A toggle row's equipped flasks or charms, named for reference."""
+    items = x.get("equipped_items") or []
+    if not items:
+        return "none equipped"
+    return "; ".join(f"{e.get('slot')}: {e.get('name')} ({'active' if e.get('active') else 'not active'})"
+                     for e in items)
+
+
+def _no_change(x) -> bool:
+    """Every number the row carries is the same before and after (phase 3b: "no change in the values shown")."""
+    pairs = [(x.get("value_before"), x.get("value_after")),
+             ((x.get("full_dps") or {}).get("before"), (x.get("full_dps") or {}).get("after")),
+             ((x.get("spirit_unreserved") or {}).get("before"), (x.get("spirit_unreserved") or {}).get("after"))]
+    pairs += [((x.get(k) or {}).get("before"), (x.get(k) or {}).get("after"))
+              for k in ("ehp", "life", "es", "mana", "str", "dex", "int", "spirit", "movement")]
+    pairs += [((r.get("before"), r.get("overcap_before"), r.get("missing_before")),
+               (r.get("after"), r.get("overcap_after"), r.get("missing_after"))) for r in x.get("resists") or []]
+    pairs += [((m.get("before"), m.get("immune_before")), (m.get("after"), m.get("immune_after")))
+              for m in x.get("max_hit") or []]
+    return all(b == a for b, a in pairs)
+
+
+def _compare_row_notes(x):
+    """The sentences under the tables for one row: the active same item, a full charm limit, nothing changed."""
+    out = []
+    if x.get("already_active"):
+        out.append(f"An item with this name is active in {x['already_active']}.")
+    ce = x.get("charms_empty") or {}
+    # active charms fill the limit (a limit of 0 counts no charm at all and gets no sentence)
+    if ce.get("before") == 0 and any(e.get("active") for e in x.get("equipped_items") or []):
+        out.append("The build's charm slots are all in use; PoB counts this charm ahead of the equipped ones.")
+    if (x.get("kind") == "toggle" or x.get("socket")) and _no_change(x):
+        out.append("No change in the values shown.")
+    return out
+
+
 def _compare_title(r):
     """The item's name; PoB names a rare `<name>, <base>`, so the base is added only when the name lacks it."""
     name, base = r.get("name"), r.get("base")
@@ -1232,7 +1285,8 @@ def render_compare(r):
         ok = [x for x in rows if not x.get("error")]
         _table(("slot", "equipped", "main skill", "Full DPS", "EHP", "life", "ES", "mana", "resistances", "attributes",
                 "requirements"),
-               [(x.get("slot"), _compare_equipped(x), main_cell(x)) + (("",) * 8 if x.get("error") else (
+               [(_compare_slot(x), _compare_equipped_items(x) if x.get("kind") == "toggle" else _compare_equipped(x),
+                 main_cell(x)) + (("",) * 8 if x.get("error") else (
                    "n/a" if not _cfin((x.get("full_dps") or {}).get("ratio")) else fx(x["full_dps"]["ratio"]),
                    _cdelta(g(x, "ehp")), _cdelta(g(x, "life")), _cdelta(g(x, "es")), _cdelta(g(x, "mana")),
                    _compare_res(x), _compare_attrs(x), _compare_reqs(x)))
@@ -1240,9 +1294,12 @@ def render_compare(r):
         if ok:
             print()
             _table(("slot", "max hit taken", "Spirit", "unreserved Spirit", "movement speed"),
-                   [(x.get("slot"), _compare_maxhit(x), _cdelta(g(x, "spirit")),
+                   [(_compare_slot(x), _compare_maxhit(x), _cdelta(g(x, "spirit")),
                      _cint((x.get("spirit_unreserved") or {}).get("after")), _compare_move(x))
                     for x in ok])
+        notes = [f"{_compare_slot(x)}: {n}" for x in ok for n in _compare_row_notes(x)]
+        if notes:
+            print("\n" + "\n".join(notes))
         print(f"\nMain skill = {skill} value multiple (after / before); Full DPS = ratio (n/a when the build's Full DPS "
               "is 0); EHP, life, ES, mana, attributes and max hit taken = after minus before.")
     for s in r.get("skipped") or []:

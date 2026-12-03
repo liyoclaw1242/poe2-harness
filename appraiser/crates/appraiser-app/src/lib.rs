@@ -3515,7 +3515,8 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
     // skipped line
     // phase 3a: the compare section with a chosen main skill (its header), and `settings`: the
     // settings window with the main-skill picker under the build line
-    if variant == Some("compare") || variant == Some("settings") {
+    // phase 3b: `jewel` shows a jewel result of five rows (two item sockets, three tree sockets)
+    if variant == Some("compare") || variant == Some("settings") || variant == Some("jewel") {
         let reference: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../harness/tests/data/engine_reference.json"
         ))
@@ -3527,6 +3528,19 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
         slots.extend(two["slots"].as_array().cloned().unwrap_or_default());
         result["slots"] = serde_json::json!(slots);
         result["skipped"] = two["skipped"].clone();
+        if variant == Some("jewel") {
+            result = calls[8]["result"].clone();
+            let mut rows = result["slots"].as_array().cloned().unwrap_or_default();
+            for i in 1..=2u8 {
+                let mut x = rows.first().cloned().unwrap_or_default();
+                x["slot"] = serde_json::json!(format!("Body Armour Jewel Socket {i}"));
+                x["equipped"] = serde_json::json!("Grim Spark, Ruby");
+                x["socket"] =
+                    serde_json::json!({"kind": "item", "parent": "Body Armour", "index": i});
+                rows.insert(usize::from(i) - 1, x);
+            }
+            result["slots"] = serde_json::json!(rows);
+        }
         app.build = Some(compare::SavedBuild {
             code: String::new(),
             gen: 1,

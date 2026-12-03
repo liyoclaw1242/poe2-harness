@@ -3861,13 +3861,17 @@ end
 -- compare: a copied item (the game's Ctrl+C / Ctrl+Alt+C text, English client) against the build, gates IC1-IC10 in
 -- docs/research/2026-12-03-item-compare.md. Every slot the item can go in (PoB's tooltip filter, ItemsTab.lua
 -- 4430-4433) is measured alone on a fresh misc calculator with { repSlotName, repItem } and no requirementsItems
--- (CalcSetup ignores repItem with it). Flasks, charms and jewels are not compared yet. The build's state is restored.
+-- (CalcSetup ignores repItem with it). The build's state is restored.
+-- Phase 3b (docs/research/2026-12-04-appraiser-compare-phase3b.md, edits 1-13): a flask or charm is measured as PoB's
+-- tooltip does, toggled on with { toggleFlask } / { toggleCharm } (ItemsTab.lua:4381-4423); a copied item is a new
+-- object, so it is always "activate". A jewel goes through the slot loop after UpdateSockets() (ItemsTab.lua:4425-4441):
+-- every allocated tree socket and every item socket whose parent item has that many jewel sockets, in PoB's slot order.
 local COMPARE_VALUE = ANOINT_ITEM                  -- the check-up's value (setsValue), items rebuilt on every call
 local COMPARE_STATS = { requirementsGems = true }  -- EHP and max hit need skipEHP off; FullDPS needs useFullDPS ~= false
 local COMPARE_KEYS = { "FullDPS", "TotalEHP", "Life", "EnergyShield", "Mana", "Str", "Dex", "Int", "Spirit",
-	"SpiritUnreserved", "EffectiveMovementSpeedMod" }
+	"SpiritUnreserved", "EffectiveMovementSpeedMod", "EmptyCharms" }
 local COMPARE_ATTRS = { "Str", "Dex", "Int" }
-local COMPARE_NOT_YET = { Flask = "Flasks", Charm = "Charms", Jewel = "Jewel sockets" }
+local COMPARE_TOGGLE = { Flask = "toggleFlask", Charm = "toggleCharm" }
 
 -- the fields a row reads, copied out of the output table before the next call reuses it
 local function compareSnap(o)
@@ -3907,13 +3911,9 @@ function commands.compare_item(req)
 	local res = { parsed = true, base = item.baseName or json.null, name = item.name or json.null,
 		rarity = item.rarity or json.null, type = item.type or json.null, unparsed_lines = unparsed, slots = {},
 		skipped = {}, level = build.characterLevel }
-	if COMPARE_NOT_YET[item.type] then
-		res.skipped[1] = { slot = COMPARE_NOT_YET[item.type], reason = "not compared yet" }
-		return res
-	end
-
 	local savedMain = build.mainSocketGroup
 	if req.group then build.mainSocketGroup = req.group end
+	local sockets -- a jewel compare's saved socket state (UpdateSockets writes it), restored below
 	-- the measurement runs under pcall so the main group and a full recalc are always restored, then any error is raised
 	local okAll, errAll = pcall(function()
 		recalc()
@@ -3927,27 +3927,123 @@ function commands.compare_item(req)
 		local instruments = modDB and modDB:Flag(nil, "InstrumentsOfPower")
 		local lordWilds = modDB and modDB:Flag(nil, "LordOfTheWilds")
 
-		-- slots: the tooltip filter; the other weapon set is named in `skipped`
-		local names = {}
-		for slotName, slot in pairs(it.slots) do
-			if it:IsItemValidForSlot(item, slotName) and not slot.inactive then
-				if slot.weaponSet and slot.weaponSet ~= weaponSet then
-					res.skipped[#res.skipped + 1] = { slot = slotName, reason = "other weapon set" }
-				elseif slot.weaponSet or slot.shown() then
-					names[#names + 1] = slotName
+		-- targets: { slotName, override, row } per row, the row holding its non-number fields
+		local targets = {}
+		local toggle = COMPARE_TOGGLE[item.type]
+		if toggle then
+			-- flask / charm (edits 1, 3, 11): one row; Flask 1 (life) or Flask 2 (mana) as PoB validates it, "Charm" for a
+			-- charm; the equipped items of that kind named for reference, not as the one replaced
+			local prefix = item.type == "Flask" and "^Flask %d+$" or "^Charm %d+$"
+			local kindSlots, valid = {}, {}
+			for slotName, slot in pairs(it.slots) do
+				if slotName:match(prefix) then
+					kindSlots[#kindSlots + 1] = slotName
+					if it:IsItemValidForSlot(item, slotName) then valid[#valid + 1] = slotName end
 				end
 			end
-		end
-		table.sort(names)
-		table.sort(res.skipped, function(a, b) return a.slot < b.slot end)
-		if #names == 0 then
-			local offHand = item.type == "Shield" or item.type == "Focus" or item.type == "Quiver"
-				or (item.base.tags and item.base.tags.one_hand_weapon)
-			local w2 = weaponSet == 2 and "Weapon 2 Swap" or "Weapon 2"
-			if offHand then
-				table.insert(res.skipped, 1, { slot = w2, reason = "no valid slot with the current main hand" })
-			elseif #res.skipped == 0 then
+			local function bySlotOrder(a, b) return (it.slotOrder[a] or 0) < (it.slotOrder[b] or 0) end
+			table.sort(kindSlots, bySlotOrder)
+			table.sort(valid, bySlotOrder)
+			if #valid > 0 then
+				local rowSlot = item.type == "Flask" and valid[1] or "Charm"
+				local equipped, already = {}, json.null
+				for _, sn in ipairs(kindSlots) do
+					-- a flask row names the flask slot it is valid for; a charm row every charm slot
+					if item.type == "Charm" or sn == rowSlot then
+						local slot = it.slots[sn]
+						local cur = slot.selItemId and slot.selItemId ~= 0 and it.items[slot.selItemId] or nil
+						if cur then
+							equipped[#equipped + 1] = { slot = sn, name = cur.name, active = slot.active == true }
+							if slot.active and already == json.null and cur.name == item.name and cur.baseName == item.baseName then
+								already = sn
+							end
+						end
+					end
+				end
+				targets[1] = { slotName = rowSlot, override = { [toggle] = item }, toggle = true,
+					row = { kind = "toggle", slot = rowSlot, action = "activate", equipped_items = equipped,
+						already_active = already } }
+			else
 				res.skipped[1] = { slot = json.null, reason = "no valid slot" }
+			end
+		elseif item.type == "Jewel" then
+			-- jewels (edits 4-8): PoB's sockets as the tooltip sees them after UpdateSockets(); the socket state it
+			-- writes is restored after the compare (STATE, check-up and feel JSON unchanged)
+			sockets = { list = it.activeSocketList, init = it.initSockets, last = it.lastSlot, slots = {} }
+			for id, slot in pairs(it.sockets) do sockets.slots[id] = { inactive = slot.inactive, label = slot.label } end
+			it:UpdateSockets()
+			local treeIndex = {}
+			for i, id in ipairs(it.activeSocketList) do treeIndex[id] = i end
+			local found = {}
+			for slotName, slot in pairs(it.slots) do
+				local socket
+				if slot.nodeId then
+					if not slot.inactive and treeIndex[slot.nodeId] then socket = { kind = "tree", index = treeIndex[slot.nodeId] } end
+				elseif slot.parentSlot then
+					-- an item socket counts while the parent item has that many jewel sockets (CalcSetup.lua:1446-1450)
+					local ps = slot.parentSlot
+					local parent = ps.selItemId and ps.selItemId ~= 0 and it.items[ps.selItemId] or nil
+					if parent and (parent.jewelSocketCount or 0) >= (slot.slotNum or 1) then
+						socket = { kind = "item", parent = ps.slotName, index = slot.slotNum }
+					end
+				end
+				if socket and it:IsItemValidForSlot(item, slotName) then
+					if slot.weaponSet and slot.weaponSet ~= weaponSet then
+						res.skipped[#res.skipped + 1] = { slot = slotName, reason = "other weapon set" }
+					elseif slot.weaponSet or slot.nodeId or slot.parentSlot.shown() then
+						local cur = slot.selItemId and slot.selItemId ~= 0 and it.items[slot.selItemId] or nil
+						found[#found + 1] = { slotName = slotName, cur = cur, socket = socket }
+					end
+				end
+			end
+			-- PoB's slot order (edit 5), not the tooltip's value sort: no ranking
+			table.sort(found, function(a, b) return it.slotOrder[a.slotName] < it.slotOrder[b.slotName] end)
+			table.sort(res.skipped, function(a, b) return it.slotOrder[a.slot] < it.slotOrder[b.slot] end)
+			-- limited uniques: only the sockets holding the same unique when no more fit (ItemsTab.lua:4475-4488)
+			local unique = item.rarity == "UNIQUE" or item.rarity == "RELIC"
+			if unique and item.limit then
+				local same = {}
+				for _, f in ipairs(found) do
+					if f.cur and f.cur.name == item.name then same[#same + 1] = f end
+				end
+				if #same == item.limit then found = same end
+			end
+			for _, f in ipairs(found) do
+				targets[#targets + 1] = { slotName = f.slotName, override = { repSlotName = f.slotName, repItem = item },
+					row = { slot = f.slotName, equipped = f.cur and f.cur.name or json.null, socket = f.socket } }
+			end
+			if #targets == 0 then
+				table.insert(res.skipped, 1, { slot = json.null, reason = "no allocated socket" })
+			end
+		else
+			-- slots: the tooltip filter; the other weapon set is named in `skipped`
+			local names = {}
+			for slotName, slot in pairs(it.slots) do
+				if it:IsItemValidForSlot(item, slotName) and not slot.inactive then
+					if slot.weaponSet and slot.weaponSet ~= weaponSet then
+						res.skipped[#res.skipped + 1] = { slot = slotName, reason = "other weapon set" }
+					elseif slot.weaponSet or slot.shown() then
+						names[#names + 1] = slotName
+					end
+				end
+			end
+			table.sort(names)
+			table.sort(res.skipped, function(a, b) return a.slot < b.slot end)
+			if #names == 0 then
+				local offHand = item.type == "Shield" or item.type == "Focus" or item.type == "Quiver"
+					or (item.base.tags and item.base.tags.one_hand_weapon)
+				local w2 = weaponSet == 2 and "Weapon 2 Swap" or "Weapon 2"
+				if offHand then
+					table.insert(res.skipped, 1, { slot = w2, reason = "no valid slot with the current main hand" })
+				elseif #res.skipped == 0 then
+					res.skipped[1] = { slot = json.null, reason = "no valid slot" }
+				end
+			end
+			for _, slotName in ipairs(names) do
+				local slot = it.slots[slotName]
+				local cur = slot.selItemId and slot.selItemId ~= 0 and it.items[slot.selItemId] or nil
+				targets[#targets + 1] = { slotName = slotName, override = { repSlotName = slotName, repItem = item },
+					row = { slot = slotName, equipped = cur and cur.name or json.null } }
 			end
 		end
 
@@ -4019,13 +4115,22 @@ function commands.compare_item(req)
 		end
 
 		local okBase, base = pcall(measure, {})
-		for _, slotName in ipairs(names) do
-			local slot = it.slots[slotName]
-			local cur = slot.selItemId and slot.selItemId ~= 0 and it.items[slot.selItemId] or nil
-			local row = { slot = slotName, equipped = cur and cur.name or json.null }
+		for _, target in ipairs(targets) do
+			local slotName, row = target.slotName, target.row
 			-- the misc calculator drops the off-hand for a two-hander in Weapon 1 (CalcSetup.lua:1229-1237)
 			local wt = item.base.type and data.weaponTypeInfo[item.base.type]
-			if item.base.type and not (wt or {}).oneHand and slotName:match("^Weapon 1") then
+			if row.socket and slotName:match("^Weapon 1") then
+				-- phase 3b code review (amendment to edit 11): a jewel in a Weapon 1 item socket has no weapon type, so
+				-- the same rule drops the off-hand of that weapon set; the partner is the weapon set's Weapon 2, never a
+				-- name derived from the socket's
+				local offName = slotName:match("^Weapon 1 Swap") and "Weapon 2 Swap" or "Weapon 2"
+				local offSlot = it.slots[offName]
+				local off = offSlot and offSlot.selItemId and offSlot.selItemId ~= 0 and it.items[offSlot.selItemId] or nil
+				if off then
+					row.offhand = { slot = offName, name = off.name,
+						note = "not counted (PoB treats a jewel in this socket like a two-handed item)" }
+				end
+			elseif not target.toggle and item.base.type and not (wt or {}).oneHand and slotName:match("^Weapon 1") then
 				local offName = slotName:gsub("^Weapon 1", "Weapon 2")
 				local offSlot = it.slots[offName]
 				local off = offSlot and offSlot.selItemId and offSlot.selItemId ~= 0 and it.items[offSlot.selItemId] or nil
@@ -4039,7 +4144,7 @@ function commands.compare_item(req)
 			end
 			local ok, err = pcall(function()
 				if not okBase then error(base, 0) end
-				local a = measure({ repSlotName = slotName, repItem = item })
+				local a = measure(target.override)
 				local b = base
 				local ignA, ignB = ignoredIn(a), ignoredIn(b)
 				row.value_before, row.value_after = b.value, a.value
@@ -4075,7 +4180,8 @@ function commands.compare_item(req)
 				if lvl > 0 then
 					own[#own + 1] = { attr = "Level", req = lvl, have = build.characterLevel, met = build.characterLevel >= lvl }
 				end
-				local ownReq = a.req[reqKey(slotName)] or {}
+				-- a toggled flask or charm sits in no slot: its own requirement is the level only (edit 11)
+				local ownReq = not target.toggle and a.req[reqKey(slotName)] or {}
 				for _, attr in ipairs(COMPARE_ATTRS) do
 					local r = ownReq[attr]
 					if r then
@@ -4115,12 +4221,23 @@ function commands.compare_item(req)
 					end
 				end
 				row.requirements = { own = own, unmet = unmet }
+				if item.type == "Charm" then
+					-- PoB counts at most CharmLimit charms, the copy first (CalcPerform.lua:1830-1841; edit 3)
+					row.charms_empty = { before = b.EmptyCharms or json.null, after = a.EmptyCharms or json.null }
+				end
 			end)
 			if not ok then row.error = tostring(err) end
 			res.slots[#res.slots + 1] = row
 		end
 	end)
 	build.mainSocketGroup = savedMain
+	if sockets then
+		local it = build.itemsTab
+		it.activeSocketList, it.initSockets, it.lastSlot = sockets.list, sockets.init, sockets.last
+		for id, st in pairs(sockets.slots) do
+			if it.sockets[id] then it.sockets[id].inactive, it.sockets[id].label = st.inactive, st.label end
+		end
+	end
 	recalc()
 	if not okAll then error(errAll, 0) end
 	return res

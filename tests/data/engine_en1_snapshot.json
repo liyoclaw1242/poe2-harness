@@ -1,5 +1,5 @@
 {
- "about": "EN1: harness JSON on the sunder example, recorded from the harness Lua of baseline_commit and equal to this tree's when written, except the additive keys this tree adds (appraiser item compare phase 3a, P4): calls[cmd=load].result.treeVersion, calls[cmd=load].result.targetVersion, calls[cmd=load].result.latestTreeVersion, calls[cmd=load].result.liveTargetVersion, calls[cmd=checkup_groups].result.useSecondWeaponSet, calls[cmd=checkup_groups].result.groups[*].weaponSet; `python3 tests/test_engine_en1.py --record <commit>`",
+ "about": "EN1: harness JSON on the sunder example, recorded from the harness Lua of baseline_commit and equal to this tree's when written, except the additive keys this tree adds (appraiser item compare phase 3a, P4): calls[cmd=load].result.treeVersion, calls[cmd=load].result.targetVersion, calls[cmd=load].result.latestTreeVersion, calls[cmd=load].result.liveTargetVersion, calls[cmd=checkup_groups].result.useSecondWeaponSet, calls[cmd=checkup_groups].result.groups[*].weaponSet; the results of the new reference calls (appraiser item compare phase 3b, edit 10: the flask, charm and jewel compares) are excluded: calls[6], calls[7], calls[8]; `python3 tests/test_engine_en1.py --record <commit>`",
  "additive": [
   "calls[cmd=load].result.treeVersion",
   "calls[cmd=load].result.targetVersion",
@@ -10,6 +10,11 @@
  ],
  "baseline_commit": "bc08487",
  "build": "examples/builds/sunder_gemling_pobbin_cbIdNpC1nKDX.code",
+ "new_calls": [
+  6,
+  7,
+  8
+ ],
  "outputs": {
   "calls": [
    {
@@ -1103,6 +1108,15 @@
      "type": "Ring",
      "unparsed_lines": []
     }
+   },
+   {
+    "cmd": "compare_item"
+   },
+   {
+    "cmd": "compare_item"
+   },
+   {
+    "cmd": "compare_item"
    },
    {
     "cmd": "anoint_candidates",

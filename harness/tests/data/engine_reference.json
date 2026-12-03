@@ -1118,6 +1118,903 @@
     "type": "Ring",
     "unparsed_lines": []
    }
+  },
+  {
+   "args": {
+    "raw": "Item Class: Life Flasks\nRarity: Magic\nUltimate Life Flask\n--------\nRecovers 2900 Life over 3 Seconds\nConsumes 10 of 75 Charges on use\nCurrently has 0 Charges\n--------\nRequires: Level 60\n--------\nItem Level: 80"
+   },
+   "cmd": "compare_item",
+   "group": "main",
+   "result": {
+    "base": "Ultimate Life Flask",
+    "level": 95,
+    "name": "Ultimate Life Flask",
+    "parsed": true,
+    "rarity": "MAGIC",
+    "skipped": [],
+    "slots": [
+     {
+      "action": "activate",
+      "already_active": null,
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 10983.044823696,
+       "before": 10983.044823696,
+       "delta": 0
+      },
+      "equipped_items": [
+       {
+        "active": false,
+        "name": "Effervescent Ultimate Life Flask of the Medic",
+        "slot": "Flask 1"
+       }
+      ],
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "kind": "toggle",
+      "life": {
+       "after": 3198,
+       "before": 3198,
+       "delta": 0
+      },
+      "mana": {
+       "after": 496,
+       "before": 496,
+       "delta": 0
+      },
+      "max_hit": [
+       {
+        "after": 4217,
+        "before": 4217,
+        "delta": 0,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13698,
+        "before": 13698,
+        "delta": 0,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13698,
+        "before": 13698,
+        "delta": 0,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13698,
+        "before": 13698,
+        "delta": 0,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 14162,
+        "before": 14162,
+        "delta": 0,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 1,
+      "requirements": {
+       "own": [
+        {
+         "attr": "Level",
+         "have": 95,
+         "met": true,
+         "req": 60
+        }
+       ],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 18,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 6,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 8,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 7,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Flask 1",
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 165,
+       "before": 165,
+       "delta": 0
+      },
+      "value_after": 218847.982479,
+      "value_before": 218847.982479
+     }
+    ],
+    "type": "Flask",
+    "unparsed_lines": []
+   }
+  },
+  {
+   "args": {
+    "raw": "Item Class: Charms\nRarity: Unique\nFor Utopia\nStone Charm\n--------\nRequires: Level 60\n--------\nItem Level: 60\n--------\nUsed when you become Stunned (implicit)\n--------\nDefend with 200% of Armour during effect"
+   },
+   "cmd": "compare_item",
+   "group": "main",
+   "result": {
+    "base": "Stone Charm",
+    "level": 95,
+    "name": "For Utopia, Stone Charm",
+    "parsed": true,
+    "rarity": "UNIQUE",
+    "skipped": [],
+    "slots": [
+     {
+      "action": "activate",
+      "already_active": null,
+      "charms_empty": {
+       "after": 1,
+       "before": 2
+      },
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 12763.991762441,
+       "before": 10983.044823696,
+       "delta": 1780.9469387453
+      },
+      "equipped_items": [
+       {
+        "active": false,
+        "name": "Sapphire Charm",
+        "slot": "Charm 1"
+       },
+       {
+        "active": false,
+        "name": "Mistbound Thawing Charm of the Verdant",
+        "slot": "Charm 2"
+       }
+      ],
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "kind": "toggle",
+      "life": {
+       "after": 3198,
+       "before": 3198,
+       "delta": 0
+      },
+      "mana": {
+       "after": 496,
+       "before": 496,
+       "delta": 0
+      },
+      "max_hit": [
+       {
+        "after": 4557,
+        "before": 4217,
+        "delta": 340,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13763,
+        "before": 13698,
+        "delta": 65,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13763,
+        "before": 13698,
+        "delta": 65,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13763,
+        "before": 13698,
+        "delta": 65,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 14162,
+        "before": 14162,
+        "delta": 0,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 1,
+      "requirements": {
+       "own": [
+        {
+         "attr": "Level",
+         "have": 95,
+         "met": true,
+         "req": 60
+        }
+       ],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 18,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 6,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 8,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 7,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Charm",
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 165,
+       "before": 165,
+       "delta": 0
+      },
+      "value_after": 218847.982479,
+      "value_before": 218847.982479
+     }
+    ],
+    "type": "Charm",
+    "unparsed_lines": [
+     "Used when you become Stunned"
+    ]
+   }
+  },
+  {
+   "args": {
+    "raw": "Item Class: Jewels\nRarity: Rare\nGrim Spark\nRuby\n--------\nItem Level: 80\n--------\n+10% to Fire Resistance\n10% increased Melee Damage\n+8 to Strength"
+   },
+   "cmd": "compare_item",
+   "group": "main",
+   "result": {
+    "base": "Ruby",
+    "level": 95,
+    "name": "Grim Spark, Ruby",
+    "parsed": true,
+    "rarity": "RARE",
+    "skipped": [],
+    "slots": [
+     {
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 11045.043539301,
+       "before": 10983.044823696,
+       "delta": 61.998715604997
+      },
+      "equipped": "Carrion Spark, Ruby",
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "life": {
+       "after": 3219,
+       "before": 3198,
+       "delta": 21
+      },
+      "mana": {
+       "after": 496,
+       "before": 496,
+       "delta": 0
+      },
+      "max_hit": [
+       {
+        "after": 4238,
+        "before": 4217,
+        "delta": 21,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 14246,
+        "before": 14162,
+        "delta": 84,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 0.98568598689138,
+      "requirements": {
+       "own": [],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 28,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 6,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 8,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 7,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Jewel 7960",
+      "socket": {
+       "index": 1,
+       "kind": "tree"
+      },
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 173,
+       "before": 165,
+       "delta": 8
+      },
+      "value_after": 215715.389589,
+      "value_before": 218847.982479
+     },
+     {
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 11045.043539301,
+       "before": 10983.044823696,
+       "delta": 61.998715604997
+      },
+      "equipped": "Brood Ember, Ruby",
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "life": {
+       "after": 3219,
+       "before": 3198,
+       "delta": 21
+      },
+      "mana": {
+       "after": 496,
+       "before": 496,
+       "delta": 0
+      },
+      "max_hit": [
+       {
+        "after": 4238,
+        "before": 4217,
+        "delta": 21,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 14246,
+        "before": 14162,
+        "delta": 84,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 0.98261933145139,
+      "requirements": {
+       "own": [],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 28,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 6,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 8,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 7,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Jewel 26196",
+      "socket": {
+       "index": 2,
+       "kind": "tree"
+      },
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 173,
+       "before": 165,
+       "delta": 8
+      },
+      "value_after": 215044.258233,
+      "value_before": 218847.982479
+     },
+     {
+      "dex": {
+       "after": 30,
+       "before": 30,
+       "delta": 0
+      },
+      "ehp": {
+       "after": 11045.043539301,
+       "before": 10983.044823696,
+       "delta": 61.998715604997
+      },
+      "equipped": "Split Personality, Ruby",
+      "es": {
+       "after": 553,
+       "before": 553,
+       "delta": 0
+      },
+      "full_dps": {
+       "after": 0,
+       "before": 0,
+       "ratio": null
+      },
+      "int": {
+       "after": 76,
+       "before": 76,
+       "delta": 0
+      },
+      "life": {
+       "after": 3219,
+       "before": 3198,
+       "delta": 21
+      },
+      "mana": {
+       "after": 496,
+       "before": 496,
+       "delta": 0
+      },
+      "max_hit": [
+       {
+        "after": 4238,
+        "before": 4217,
+        "delta": 21,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Physical"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Fire"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Cold"
+       },
+       {
+        "after": 13773,
+        "before": 13698,
+        "delta": 75,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Lightning"
+       },
+       {
+        "after": 14246,
+        "before": 14162,
+        "delta": 84,
+        "immune_after": false,
+        "immune_before": false,
+        "type": "Chaos"
+       }
+      ],
+      "movement": {
+       "after": 1.248,
+       "before": 1.248,
+       "delta": 0
+      },
+      "mult": 1.0102280935773,
+      "requirements": {
+       "own": [],
+       "unmet": []
+      },
+      "resists": [
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 28,
+        "overcap_before": 18,
+        "type": "Fire"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 6,
+        "overcap_before": 6,
+        "type": "Cold"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 8,
+        "overcap_before": 8,
+        "type": "Lightning"
+       },
+       {
+        "after": 75,
+        "before": 75,
+        "below_max": false,
+        "max_after": 75,
+        "max_before": 75,
+        "missing_after": 0,
+        "missing_before": 0,
+        "overcap_after": 7,
+        "overcap_before": 7,
+        "type": "Chaos"
+       }
+      ],
+      "slot": "Jewel 54127",
+      "socket": {
+       "index": 3,
+       "kind": "tree"
+      },
+      "spirit": {
+       "after": 257,
+       "before": 257,
+       "delta": 0
+      },
+      "spirit_unreserved": {
+       "after": 152,
+       "before": 152
+      },
+      "str": {
+       "after": 173,
+       "before": 165,
+       "delta": 8
+      },
+      "value_after": 221086.380123,
+      "value_before": 218847.982479
+     }
+    ],
+    "type": "Jewel",
+    "unparsed_lines": []
+   }
   }
  ],
  "luajit": "LuaJIT 2.1.1795119671",

@@ -2,8 +2,8 @@
 docs/research/2026-12-03-appraiser-engine.md, edit 8).
 
 The reference is the harness's (stock LuaJIT, POB_HOST unset) `load` -> `checkup_prepare` -> `checkup_groups` ->
-`compare_item` results on the sunder example with one ring and one two-handed weapon written here in the game's copy
-format (no player's copied item). It is regenerated three times (LuaJIT's string-hash seed varies per process) and
+`compare_item` results on the sunder example with one ring and one two-handed weapon (and, since item compare phase 3b,
+one flask, one charm and one jewel) written here in the game's copy format (no player's copied item). It is regenerated three times (LuaJIT's string-hash seed varies per process) and
 must be identical every time and equal to the committed harness/tests/data/engine_reference.json. The appraiser's
 Rust test (appraiser/crates/appraiser-engine/tests/engine.rs) runs the same calls through `appraiser-tray --engine`
 and compares with this file. Regenerate after a PoB pin bump with `python3 tests/test_engine_reference.py --write`.
@@ -60,6 +60,45 @@ Item Level: 82
 Adds 20 to 35 Physical Damage
 +3 to Level of all Melee Skills
 +40 to Strength"""
+
+# appraiser item compare phase 3b (J1, J2, J3; edit 2): a life flask, the For Utopia charm and a jewel as the game copies
+# them (Ctrl+C), written for this test. On sunder the flask changes no value shown (J1); For Utopia changes EHP and the
+# maximum hits (edit 2); the jewel is measured in sunder's three allocated tree sockets (J3).
+FLASK = """Item Class: Life Flasks
+Rarity: Magic
+Ultimate Life Flask
+--------
+Recovers 2900 Life over 3 Seconds
+Consumes 10 of 75 Charges on use
+Currently has 0 Charges
+--------
+Requires: Level 60
+--------
+Item Level: 80"""
+
+CHARM = """Item Class: Charms
+Rarity: Unique
+For Utopia
+Stone Charm
+--------
+Requires: Level 60
+--------
+Item Level: 60
+--------
+Used when you become Stunned (implicit)
+--------
+Defend with 200% of Armour during effect"""
+
+JEWEL = """Item Class: Jewels
+Rarity: Rare
+Grim Spark
+Ruby
+--------
+Item Level: 80
+--------
++10% to Fire Resistance
+10% increased Melee Damage
++8 to Strength"""
 
 
 # EN5 (edit 4): PoB's formatNumSep (Common.lua:816-830, lua-utf8 reverse/gsub/find/sub) for a fixed list of numbers
@@ -122,7 +161,15 @@ def calls() -> list[dict]:
         {"cmd": "compare_item", "args": {"raw": TWO_HAND}, "group": "main"},
         # appraiser item compare phase 3a (P1, edit 9): a chosen, non-automatic main group
         {"cmd": "compare_item", "args": {"raw": RING}, "group": "second"},
+        # phase 3b (J4, J5; edits 2, 10): a flask, a charm and a jewel, on the main group
+        {"cmd": "compare_item", "args": {"raw": FLASK}, "group": "main"},
+        {"cmd": "compare_item", "args": {"raw": CHARM}, "group": "main"},
+        {"cmd": "compare_item", "args": {"raw": JEWEL}, "group": "main"},
     ]
+
+
+# phase 3b (edit 10): the indexes in calls() of the flask, charm and jewel compares
+PHASE3B_CALLS = [6, 7, 8]
 
 
 # phase 3a (P3, edit 3): the sunder build with its Spark group on weapon set 2 only, edited here and never committed as
@@ -264,6 +311,18 @@ def test_reference_shape():
     cmp = set2["calls"][3]["result"]
     assert {(s["slot"], s["reason"]) for s in cmp["skipped"]} >= {("Weapon 1", "other weapon set")}
     assert [s["slot"] for s in cmp["slots"]] == ["Weapon 1 Swap"]
+    # phase 3b: the flask (no value changes), the For Utopia charm and the jewel in sunder's three tree sockets
+    flask, charm, jewel = (ref["calls"][i]["result"] for i in PHASE3B_CALLS)
+    assert [ref["calls"][i]["args"]["raw"] for i in PHASE3B_CALLS] == [FLASK, CHARM, JEWEL]
+    assert all(ref["calls"][i]["group"] == "main" for i in PHASE3B_CALLS)
+    assert [(x["kind"], x["slot"], x["action"]) for x in flask["slots"]] == [("toggle", "Flask 1", "activate")]
+    assert flask["slots"][0]["ehp"]["delta"] == 0 and flask["slots"][0]["mult"] == 1
+    assert [(x["kind"], x["slot"]) for x in charm["slots"]] == [("toggle", "Charm")]
+    assert charm["slots"][0]["ehp"]["delta"] > 0 and charm["slots"][0]["charms_empty"] == {"before": 2, "after": 1}
+    assert [(x["slot"], x["socket"]) for x in jewel["slots"]] == [
+        ("Jewel 7960", {"kind": "tree", "index": 1}), ("Jewel 26196", {"kind": "tree", "index": 2}),
+        ("Jewel 54127", {"kind": "tree", "index": 3})]
+    assert all("error" not in x for r in (flask, charm, jewel) for x in r["slots"])
 
 
 def test_main_skill_equals_compare_build():

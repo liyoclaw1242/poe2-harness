@@ -12,10 +12,12 @@ Item compare can use a main skill you choose, can stop PoB when idle, and says s
 - 選擇主要技能：設定視窗的組建列下方可選擇比較時計算的主要技能（列出每個有數值的技能、它的武器組與等級；預設為「自動」，即數值最高的技能）。選擇會存成設定資料夾中的 `build-main.txt`；貼上新組建或移除組建時清除；組建改變後若選擇已不符合，會改回自動並在組建列說明。組建列與比較段落標示使用的主要技能與「（自動）」或「（已選擇）」，比較段落也標示比較的武器組（選擇第 2 組武器的技能時，與第 2 組武器比較）。
 - 閒置時停止 PoB：新設定「閒置時停止 PoB」（永不、10、30 或 60 分鐘，預設永不）。停止後組建仍保留，下一次比較顯示「正在啟動 PoB…」並重新載入組建。
 - 組建來自較新的 Path of Building（未知的天賦樹版本或較新的目標版本）時，貼上視窗會說明無法讀取並請你在新版推出後更新估價器，組建不會儲存；過去這類代碼可能被當成可讀取並顯示錯誤的資料。組建列也會顯示估價器內建的 PoB 版本。
+- 藥劑、護符與珠寶也能比較：藥劑與護符照 PoB 物品提示框的方式計算「啟用這個藥劑／護符」的變化（已裝備的同類物品列出供參考，不視為被取代；同名物品已啟用、或組建的護符欄位已用滿時會說明）；珠寶在每個已配置的天賦珠寶插槽與物品珠寶插槽各一列，依 PoB 的欄位順序，天賦插槽以 PoB 的編號顯示（珠寶插槽 1、2…）。數值完全沒有變化時顯示「顯示的數值沒有變化」；沒有可放的插槽時顯示一行說明。
 
 - Main skill choice: under the build line, the settings window lists each skill with a value, its weapon set and level, to choose which one the compare measures (default "automatic", the highest value). The choice is stored as `build-main.txt` in the settings folder, cleared by a new paste or Remove build, and falls back to automatic with a note on the build line when the build no longer holds it. The build line and the compare section show the main skill used and "(automatic)" or "(chosen)"; the section also names the weapon set compared against (choosing a weapon set 2 skill compares against weapon set 2).
 - Idle stop: a new setting, "Stop PoB when idle" (never, 10, 30 or 60 minutes; never by default). The build stays saved; the next compare shows "starting PoB…" and loads it again.
 - A build made with a newer Path of Building (an unknown passive tree version or a newer target version) is not saved; the paste window says it can't be read and to update appraiser when a new version is out. Such codes could before be saved with wrong facts. The build line also shows the appraiser's PoB version.
+- Flasks, charms and jewels are compared too: a flask or charm shows what activating it changes, as PoB's item tooltip measures it (the equipped ones of that kind are named for reference, not as replaced; an active item with the same name and a build already using all its charm slots are noted); a jewel gets one row per allocated passive tree socket and item jewel socket, in PoB's slot order, tree sockets numbered as PoB numbers them (Jewel socket 1, 2…). A row where nothing changes says "No change in the values shown"; a jewel no socket takes gets one line.
 
 ## 0.2.0
 

@@ -97,7 +97,6 @@ test("UI3: the compare section is text nodes only, no control but none", () => {
 
 test("edit 9: no raw Lua string or key in the zh-TW compare section", () => {
   const raw = [
-    "not compared yet",
     "other weapon set",
     "no valid slot",
     "not counted",

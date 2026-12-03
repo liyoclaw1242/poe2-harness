@@ -1090,3 +1090,53 @@ fn en2_p6_refused_and_unreadable_builds_with_the_real_engine() {
     // the engine was shut down after each refusal: a fresh one per load
     assert_eq!(spawns.load(Ordering::SeqCst), 3);
 }
+
+// ---------------------------------------------------------------- item compare, phase 3b (J5)
+
+/// J5 with the real engine: the sunder build pasted, then the reference's written flask, For
+/// Utopia charm and jewel through the app with one engine: each view's rows carry the reference's
+/// `compare_item` numbers (edit 8's comparison) and their strings follow from them; the toggle
+/// headers and PoB's socket numbers. Fails, never skips, without a payload.
+#[test]
+fn en2_p3b_flask_charm_and_jewel_rows_equal_the_reference() {
+    let reference = common::reference();
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut a = cp::app("p3b-real", "en", Some(timed_factory(spawns.clone(), log)));
+    appraiser_app::bridge::paste_parse(&mut a, sunder_code()).expect("the build loads");
+    let mut heads = Vec::new();
+    for (i, raw) in [(6usize, cp::flask()), (7, cp::charm()), (8, cp::jewel())] {
+        assert_eq!(reference["calls"][i]["group"], "main");
+        appraiser_app::bridge::paste_parse(&mut a, raw).unwrap();
+        let v = cp::wait_compare(&mut a);
+        rows_equal(
+            &v,
+            &reference["calls"][i]["result"],
+            "Sunder",
+            &format!("call {i}"),
+        );
+        heads.extend(
+            v["compare"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["slot"].as_str().unwrap().to_string()),
+        );
+        assert_eq!(v["compare"]["skipped"], json!([]));
+    }
+    assert_eq!(
+        heads,
+        [
+            "Activating this flask (Flask 1)",
+            "Activating this charm",
+            "Jewel socket 1: Carrion Spark, Ruby",
+            "Jewel socket 2: Brood Ember, Ruby",
+            "Jewel socket 3: Split Personality, Ruby"
+        ]
+    );
+    assert_eq!(
+        spawns.load(Ordering::SeqCst),
+        1,
+        "one engine for the three items"
+    );
+}

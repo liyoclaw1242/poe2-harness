@@ -42,8 +42,9 @@ calculator takes `{ repSlotName, repItem }`; PoB's own tooltip compare is `Items
   as emptied (PoB's own behaviour for two-handers, stated, not invented); an item whose Int requirement exceeds the
   character's Int after the swap is reported unmet; a ring swap that drops a resistance below 75% says so.
 - IC5. Unreadable input: a zh-TW copy (test text with CJK) → "PoB could not read this item" plus the English-client
-  sentence, exit code 0, no slot rows; an empty or non-item text → the first sentence only. A flask or a jewel → rows
-  empty, `skipped` names it "not compared yet".
+  sentence, exit code 0, no slot rows; an empty or non-item text → the first sentence only. (Rewritten by phase 3b,
+  docs/research/2026-12-04-appraiser-compare-phase3b.md edit 12: a flask, charm or jewel is compared, gates J1-J4 there;
+  the "not compared yet" skip no longer exists.)
 - IC6. CLI `compare <build> [ITEM_FILE|-]`: reads the item from the file or stdin; text table, one row per slot
   (slot, equipped item, main skill multiple, Full DPS ratio, EHP delta, life/ES delta, resist changes, attribute
   changes, requirement notes); `--json` gives the RPC data. No verdict words ("better", "worse", "upgrade",
@@ -51,7 +52,8 @@ calculator takes `{ repSlotName, repItem }`; PoB's own tooltip compare is `Items
 - IC7. No served number moves: the check-up and every existing command untouched (no shared code changed except a new
   RPC and a new CLI command); existing tests pass.
 - IC8. Notes printed: values are PoB's on the build as exported; the main skill is the check-up's; conditional mods
-  follow the export's configuration; English-client text only; flasks, charms and jewels not compared yet.
+  follow the export's configuration; English-client text only; flasks, charms and jewels not compared yet (phase 3b
+  replaced this note with how flasks, charms and jewels are measured).
 - IC9. Red on old: the new tests fail on the commit before this feature.
 - IC10. `harness/SKILL.md` lists `compare`; README one line.
 

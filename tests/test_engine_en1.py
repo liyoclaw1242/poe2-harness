@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "harness"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pob_agent.engine as engine_mod  # noqa: E402
-from test_engine_reference import BUILD, calls, main_group  # noqa: E402
+from test_engine_reference import BUILD, PHASE3B_CALLS, calls, main_group  # noqa: E402
 
 SNAPSHOT = ROOT / "tests" / "data" / "engine_en1_snapshot.json"
 
@@ -33,6 +33,18 @@ ADDITIVE = [
     "calls[cmd=checkup_groups].result.useSecondWeaponSet",
     "calls[cmd=checkup_groups].result.groups[*].weaponSet",
 ]
+# Phase 3b (edit 10): the new reference calls (flask, charm, jewel compares; indexes in calls()) run inside EN1's
+# sequence before anoint_candidates and feel_skills; their results are new behaviour (the baseline answered "not
+# compared yet"), so the recorder and the test exclude them and compare every other call.
+NEW_CALLS = PHASE3B_CALLS
+
+
+def excluded(out: dict, indexes: list[int]) -> dict:
+    """A copy of `out` with the result of each call at `indexes` removed (its cmd stays)."""
+    out = json.loads(json.dumps(out))
+    for i in indexes:
+        del out["calls"][i]["result"]
+    return out
 
 
 def without(out: dict, paths: list[str]) -> tuple[dict, list[str]]:
@@ -93,9 +105,15 @@ def harness_json(lua_dir: Path) -> dict:
 def test_en1_harness_json_equals_the_pre_edit_snapshot():
     snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     assert snap["additive"] == ADDITIVE and all(p in snap["about"] for p in ADDITIVE)
+    assert snap["new_calls"] == NEW_CALLS and all(f"calls[{i}]" in snap["about"] for i in NEW_CALLS)
     # P4: this tree's JSON differs from the baseline's only by the additive keys, each present
-    now, missing = without(harness_json(ROOT / "harness" / "lua"), snap["additive"])
+    full = harness_json(ROOT / "harness" / "lua")
+    now, missing = without(full, snap["additive"])
     assert missing == [], f"additive keys not in this tree's JSON: {missing}"
+    # phase 3b, edit 10: the new calls are the flask, charm and jewel compares, measured (not skipped) here
+    assert all(full["calls"][i]["cmd"] == "compare_item" and full["calls"][i]["result"]["slots"] for i in NEW_CALLS)
+    assert all("result" not in snap["outputs"]["calls"][i] for i in NEW_CALLS)
+    now = excluded(now, NEW_CALLS)
     assert [c["cmd"] for c in now["calls"]] == [c["cmd"] for c in snap["outputs"]["calls"]]
     assert now["ready"] == snap["outputs"]["ready"]
     for i, (a, b) in enumerate(zip(now["calls"], snap["outputs"]["calls"])):
@@ -114,10 +132,11 @@ if __name__ == "__main__":
         for n in ("pob_headless.lua", "rpc.lua"):
             (old / n).write_bytes(subprocess.run(["git", "show", f"{commit}:harness/lua/{n}"], cwd=ROOT, check=True,
                                                  capture_output=True).stdout)
-        before = harness_json(old)
+        before = excluded(harness_json(old), NEW_CALLS)
     finally:
         shutil.rmtree(old.parent)
     after, missing = without(harness_json(ROOT / "harness" / "lua"), ADDITIVE)
+    after = excluded(after, NEW_CALLS)
     if missing:
         sys.exit(f"additive keys not in this tree's JSON: {missing}; not written")
     if before != after:
@@ -125,9 +144,13 @@ if __name__ == "__main__":
     SNAPSHOT.write_text(json.dumps({"about": "EN1: harness JSON on the sunder example, recorded from the harness Lua of "
                                              "baseline_commit and equal to this tree's when written, except the "
                                              "additive keys this tree adds (appraiser item compare phase 3a, P4): "
-                                             + ", ".join(ADDITIVE) + "; "
+                                             + ", ".join(ADDITIVE) + "; the results of the new reference "
+                                             "calls (appraiser item compare phase 3b, edit 10: the flask, charm and "
+                                             "jewel compares) are excluded: "
+                                             + ", ".join(f"calls[{i}]" for i in NEW_CALLS) + "; "
                                              "`python3 tests/test_engine_en1.py --record <commit>`",
                                     "baseline_commit": commit, "build": BUILD, "additive": ADDITIVE,
+                                    "new_calls": NEW_CALLS,
                                     "outputs": before},
                                    indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {SNAPSHOT.relative_to(ROOT)} (baseline {commit}, equal to this tree)")

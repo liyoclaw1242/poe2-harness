@@ -368,14 +368,18 @@ English client items only for now (Traditional Chinese items come later).
   slot the item can go in: the slot and the equipped item (or "empty"); the main skill's multiple
   and Full DPS's ratio (n/a when the build's Full DPS is 0); the EHP change in percent; life and
   energy shield changes; each resistance whose value changes (with its maximum when it drops
-  below it); attribute changes; requirement notes; the two-handed off-hand note. Slots not
-  compared (flasks, charms, jewels; the other weapon set) are listed. The values are PoB's
+  below it); attribute changes; requirement notes; the two-handed off-hand note. A flask or
+  charm gets one "Activating this flask/charm" row, measured as PoB's item tooltip measures it
+  (the equipped ones are named for reference); a jewel gets one row per allocated passive tree
+  socket and item jewel socket, in PoB's slot order, tree sockets numbered as PoB numbers them.
+  Slots not compared (the other weapon set) are listed. The values are PoB's
   numbers; the panel says nothing about which item to take. Prices never wait for the compare,
   and a compare that fails says so in one line and is tried again with the next item.
 - No build saved: no section and no engine process. The engine is started at launch when
   `build.txt` exists, and stopped by Remove build and on quit.
 - `--layout-check <lang> compare` measures the panel with a three-row compare section;
-  `--layout-check <lang> settings` measures the settings window with the main-skill picker.
+  `--layout-check <lang> settings` measures the settings window with the main-skill picker;
+  `--layout-check <lang> jewel` measures the panel with a five-row jewel result.
 
 ## After a game patch
 

@@ -107,3 +107,43 @@ CalcSetup.lua:930-937), so a toggled copy counts through env.flasks/charms witho
    copied flask or charm is a new object, so PoB's Deactivating header cannot occur in this tool.
 
 Gates approved with these edits by Opus on 2026-12-03 (Fable rate-limited until 2026-12-05; owner allowed Opus).
+
+## Implementation notes (2026-12-03, before code review)
+- Edit 2, flask texts tried on sunder (main group 6), none of which changed any field a row carries (value, Full DPS,
+  EHP, life, ES, mana, attributes, Spirit, unreserved Spirit, movement, every resistance with over-cap and missing,
+  every maximum hit): a magic Ultimate Life Flask with no mod (the EN2 reference flask, with its property lines); a
+  magic "Ultimate Life Flask of the Medic" (`24% Chance to gain a Charge when you kill an enemy`, unparsed by PoB);
+  Blood of the Warrior (Gargantuan Life Flask: recoup, rage, duration lines); Olroth's Resolve (Ultimate Life Flask:
+  charges per use, Runic Ward regeneration, Guard); a magic Ultimate Mana Flask with no mod; Melting Maelstrom
+  (Ultimate Mana Flask). Sunder's FullDPS is 0 and PoB models no recovery-over-time effect on these fields.
+- Edit 3: the note has no number (code review item 1): "The build's charm slots are all in use; PoB counts this charm
+  ahead of the equipped ones", shown only when `charms_empty.before == 0` and at least one equipped charm is active. A
+  build with a charm limit of 0 (no belt) counts no charm: `charms_empty` is {0, 0} and the row gets no such note.
+- Edit 1/11: a flask row's `equipped_items` names the flask slot the copy is valid for (a life flask: Flask 1); a charm
+  row names every charm slot holding a charm, in PoB's slot order. `already_active` is always present (null or a
+  slot).
+- Edit 4: the socket state `UpdateSockets()` writes (`activeSocketList`, `initSockets`, `lastSlot`, each tree socket's
+  `inactive` and `label`) is saved before and restored after a jewel compare, so the build's state is exactly as
+  before (tested with STATE, the socket state, `checkup_groups`, `checkup_value`, `checkup_next` and `feel_skills`).
+- Edit 8: the limited-unique rule applies to jewel compares only (other items' rows unchanged, J6).
+- "No change in the values shown" is shown on toggle and jewel rows when every number the row carries is the same
+  before and after (harness `_no_change`, appraiser `compare::no_change`); ring, armour and weapon rows never get it.
+- Item sockets of the other weapon set are listed one per socket ("Weapon 1 (swap) socket 1: the other weapon set, not
+  compared", key `cmp.skip_other_set_socket`); a toggle row whose slot is neither a flask nor "Charm" uses the generic
+  header `cmp.toggle_other`. The flask header names its slot ("Activating this flask (Flask 1)").
+- EN1 (edit 10): re-recorded against baseline bc08487 with `new_calls` [6, 7, 8] (the flask, charm and jewel compares)
+  excluded; every other call is byte-equal to the previous snapshot. The engine reference's earlier entries (calls 0-5,
+  probes, set2) are unchanged; calls 6-8 are new and regenerated three identical times.
+- Layout (J5): `appraiser-tray --layout-check en jewel` and `--layout-check zh-TW jewel` (five jewel rows, two item
+  sockets and three tree sockets) both exit 0: scrollWidth 406 = clientWidth 406 (vertical scrollbar present), overlaps
+  0, compare_rows 5, compare_lines 37; scrollHeight 7563 (en) / 7546 (zh-TW) at clientHeight 568.
+
+## Amendment from code review (Opus/orchestrator, 2026-12-03; binding)
+- Edit 11, jewel rows: a jewel in a Weapon 1 item socket (`Weapon 1 Jewel Socket i`, or `Weapon 1 Swap Jewel Socket i`)
+  has no weapon type, so PoB's misc calculator drops that weapon set's off-hand for it (CalcSetup.lua:1229-1237). When
+  Weapon 2 (resp. Weapon 2 Swap) holds an item, the row also carries `offhand` {slot, name, note "not counted (PoB
+  treats a jewel in this socket like a two-handed item)"}; the partner is never derived from the socket's name. Jewel
+  rows in other sockets keep exactly `ROW_FIELDS` plus `socket`. The panel says "PoB does not count <slot> <item> for
+  this socket (it treats a jewel here like a two-handed item)" (`cmp.offhand_jewel`, both tables).
+
+Code review: passed by Opus on 2026-12-03 (after one FAIL round: charm note, Weapon 1 socket off-hand).
