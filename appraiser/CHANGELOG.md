@@ -3,7 +3,7 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
-## 0.2.0
+## 0.2.1
 
 新增物品比較：貼上一次 Path of Building 匯出代碼，查價時就能看到物品換上後對組建的影響，藥劑、護符與珠寶也能比較，並可選擇主要技能。Path of Building 在你的電腦上執行（`engine` 資料夾），不連網。
 
