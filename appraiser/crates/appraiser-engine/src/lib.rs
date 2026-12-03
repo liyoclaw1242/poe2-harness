@@ -3,6 +3,7 @@
 //! it. No UI, no network: the engine reads the payload folder and its stdin only.
 
 pub mod base64;
+pub mod buildcode;
 pub mod client;
 pub mod host;
 pub mod zlib;

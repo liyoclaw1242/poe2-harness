@@ -13,7 +13,7 @@ const MEASURE: &str = r#"(() => {
   const d = document.documentElement;
   const boxes = (q) => [...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect());
   const fields = boxes("input.bound");
-  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn, .opt-label, .opt-select, .opt-line, .lines-count, .patch-day, .ages li, .unreadable, .hint, .frow .text, .fsummary, .fexplain, .ltext, .detail p");
+  const texts = boxes(".text, .tier, .header, .price p, .lines li, .note, .seg, .btn, .opt-label, .opt-select, .opt-line, .lines-count, .patch-day, .ages li, .unreadable, .hint, .frow .text, .fsummary, .fexplain, .ltext, .detail p, .cmp-build, .cmp-line, .cmp-slot, .cmp-value, .cmp-skip");
   let overlaps = 0;
   for (const a of fields) for (const b of texts)
     if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlaps++;
@@ -23,7 +23,10 @@ const MEASURE: &str = r#"(() => {
     search_options: document.querySelectorAll(".search-options > *").length,
     round2_notes: document.querySelectorAll(".lines-count, .patch-day, .ages li, .unreadable, .hint").length,
     filter_rows: document.querySelectorAll(".item-filters[open] .frow").length,
-    detail_lines: document.querySelectorAll(".detail .dline").length
+    detail_lines: document.querySelectorAll(".detail .dline").length,
+    compare_rows: document.querySelectorAll(".compare .cmp-row").length,
+    compare_lines: document.querySelectorAll(".compare p").length,
+    scrollHeight: d.scrollHeight, clientHeight: d.clientHeight
   });
 })()"#;
 

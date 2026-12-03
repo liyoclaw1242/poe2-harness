@@ -199,6 +199,7 @@ fn app_with(s: &Setup, t: TransportFactory, trade: Option<String>, p: FakePlatfo
             trade_base: trade,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(p),
     )
@@ -522,6 +523,7 @@ fn b7_a_second_start_exits_before_any_platform_call() {
         trade_base: None,
         ninja_base: None,
         release: Default::default(),
+        engine: None,
     };
     let first = appraiser_app::startup(cfg(&s), || Box::new(FakePlatform::default()));
     let Startup::Running(_state, _lock) = first else {

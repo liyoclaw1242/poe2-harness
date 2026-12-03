@@ -181,6 +181,7 @@ fn app_in_ninja(name: &str, lang: &str, trade: Option<String>, ninja: Option<Str
             trade_base: trade,
             ninja_base: ninja,
             release: Default::default(),
+            engine: None,
         },
         Box::new(FakePlatform::default()),
     )
@@ -219,6 +220,7 @@ pub fn app_intl_both(
             trade_base: trade,
             ninja_base: ninja,
             release: Default::default(),
+            engine: None,
         },
         Box::new(FakePlatform::default()),
     )
@@ -265,6 +267,7 @@ pub fn app_in(
             trade_base: trade,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(platform),
     )

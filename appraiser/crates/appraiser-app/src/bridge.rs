@@ -933,6 +933,10 @@ pub fn get_view(app: &AppState) -> Value {
     v["message"] = json!(app.message().map(|m| t(lang, m)));
     // round (s) UP3: a newer release, with or without an item
     v["update"] = app.update_view();
+    // item compare: only with a saved build (CP9: otherwise no `compare` key at all)
+    if let Some(c) = app.compare_view() {
+        v["compare"] = c;
+    }
     // B1-2, B1-3: the league step, with the stored list for the chooser
     if app.panel().and_then(|m| m.error.as_ref()) == Some(&ErrorState::NeedLeague) {
         v["need_league"] = json!({ "leagues": app.stored_leagues(&app.settings().realm) });
@@ -1231,12 +1235,102 @@ fn update_choice(app: &mut AppState, choice: &str) -> Result<Value, String> {
     Ok(get_view(app))
 }
 
-pub fn paste_parse(app: &mut AppState, text: String) -> Result<Value, String> {
+/// The paste window's first step: item text opens the panel at once; a build code is handed to
+/// the engine worker and waited for without the state (edit 1).
+pub enum PasteStep {
+    Done(Result<Value, String>),
+    /// The build's generation, and where the engine's answer comes.
+    Wait(u64, std::sync::mpsc::Receiver<crate::compare::LoadOutcome>),
+}
+
+/// Classifies the pasted text (edit 2, in Rust only) and does what needs no engine answer.
+pub fn paste_begin(app: &mut AppState, text: String) -> PasteStep {
+    use appraiser_engine::buildcode::{classify, code_shaped, Pasted};
+    let lang = app.language();
+    let refuse = |m: Msg| PasteStep::Done(Err(t(lang, &m)));
     if text.len() > MAX_PASTE {
-        return Err(format!("the text is longer than {} KB", MAX_PASTE / 1024));
+        // a build code past the limit says so in its own words
+        if code_shaped(&text) {
+            return refuse(Msg::new("build.too_large").p("kb", MAX_PASTE / 1024));
+        }
+        return PasteStep::Done(Err(format!(
+            "the text is longer than {} KB",
+            MAX_PASTE / 1024
+        )));
     }
-    app.open_text(&text).map_err(|e| e.text())?;
-    Ok(get_view(app))
+    match classify(&text) {
+        Pasted::NotCode => PasteStep::Done(
+            app.open_item(&text)
+                .map_err(|e| e.text())
+                .map(|_| get_view(app)),
+        ),
+        Pasted::Url => refuse(Msg::new("build.url")),
+        Pasted::Poe1 => refuse(Msg::new("build.poe1")),
+        Pasted::Unreadable => refuse(Msg::new("build.not_read")),
+        Pasted::TooLarge => refuse(Msg::new("build.too_large").p("kb", MAX_PASTE / 1024)),
+        Pasted::Build(code) => match app.submit_build(code) {
+            Ok((gen, rx)) => PasteStep::Wait(gen, rx),
+            Err(m) => refuse(m),
+        },
+    }
+}
+
+/// The paste window's last step: the engine's answer for generation `gen` (or none within
+/// `PASTE_WAIT`) to `{build: {line, facts}}` or the message.
+pub fn paste_finish(
+    app: &mut AppState,
+    gen: u64,
+    answer: Option<crate::compare::LoadOutcome>,
+) -> Result<Value, String> {
+    use crate::compare::LoadOutcome;
+    // the worker sends its event before the reply: the build is adopted here
+    app.poll_engine();
+    let lang = app.language();
+    match answer {
+        Some(LoadOutcome::Loaded(_)) if app.build_gen() == Some(gen) => {
+            Ok(json!({ "build": app.build_view() }))
+        }
+        // loaded, but `build.txt` could not be written: not saved, not adopted
+        Some(LoadOutcome::Loaded(_)) => Err(t(lang, &Msg::new("build.not_saved"))),
+        Some(LoadOutcome::Unreadable) => Err(t(lang, &Msg::new("build.not_read"))),
+        Some(LoadOutcome::Failed { .. }) => Err(t(lang, &Msg::new("build.load_failed"))),
+        // the wait ran out just as the timer thread adopted and wrote the build: it is saved
+        None if app.build_gen() == Some(gen) => Ok(json!({ "build": app.build_view() })),
+        None => {
+            // the window says "not saved", so a late answer must not save it (review item 1)
+            app.abandon_build(gen);
+            Err(t(lang, &Msg::new("build.load_failed")))
+        }
+    }
+}
+
+/// `paste_parse` on a state the caller holds (tests, the self-test): waits for a build's load
+/// while holding it.
+pub fn paste_parse(app: &mut AppState, text: String) -> Result<Value, String> {
+    match paste_begin(app, text) {
+        PasteStep::Done(r) => r,
+        PasteStep::Wait(gen, rx) => {
+            let answer = rx.recv_timeout(crate::compare::PASTE_WAIT).ok();
+            paste_finish(app, gen, answer)
+        }
+    }
+}
+
+/// `paste_parse` as the app runs it (edit 1): the lock is taken to classify and submit, released
+/// while the engine loads the build, and taken again for the answer.
+pub fn paste_parse_shared(
+    state: &std::sync::Mutex<AppState>,
+    text: String,
+) -> Result<Value, String> {
+    let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
+    let step = paste_begin(&mut lock(), text);
+    match step {
+        PasteStep::Done(r) => r,
+        PasteStep::Wait(gen, rx) => {
+            let answer = rx.recv_timeout(crate::compare::PASTE_WAIT).ok();
+            paste_finish(&mut lock(), gen, answer)
+        }
+    }
 }
 
 /// Current settings, the file's path, the stored leagues, restart notes (UI12, RB).
@@ -1308,6 +1402,8 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
             ("update_later", &[]),
             ("open_releases", &[]),
             ("open_issues", &[]),
+            // item compare (edit 8): the settings window's "Remove build"
+            ("remove_build", &[]),
         ],
     )?;
     match action["action"].as_str().unwrap_or("") {
@@ -1341,6 +1437,7 @@ pub fn menu_action(app: &mut AppState, action: Value) -> Result<Value, String> {
         "update_later" => app.update_choice("later")?,
         "open_releases" => app.open_project_page("releases")?,
         "open_issues" => app.open_project_page("issues")?,
+        "remove_build" => app.remove_build(),
         "set_league" => {
             let league = action["league"].as_str().ok_or("league must be text")?;
             let realm = app.settings().realm.clone();

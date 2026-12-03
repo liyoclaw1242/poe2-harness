@@ -102,6 +102,7 @@ fn app_in(name: &str, cache: &Path, trade: Option<String>, platform: FakePlatfor
             trade_base: trade,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(platform),
     )
@@ -133,6 +134,8 @@ fn hostile_item(name: &str) -> String {
     appraiser_app::SELF_TEST_ITEM.replace("Self Test Loop", name)
 }
 
+#[path = "cp/mod.rs"]
+mod cp_views;
 #[path = "f1/mod.rs"]
 mod f1_views;
 #[path = "r2/mod.rs"]
@@ -153,7 +156,8 @@ fn export_views(dir: &Path) -> usize {
         + r3_views::export(dir)
         + r4_views::export(dir)
         + r5_views::export(dir)
-        + r6_views::export(dir);
+        + r6_views::export(dir)
+        + cp_views::export(dir);
     let mut write = |name: &str, v: Value| {
         std::fs::write(dir.join(format!("{name}.json")), v.to_string()).unwrap();
         n += 1;
@@ -429,10 +433,19 @@ fn ui6_exactly_the_commands_and_narrow_capabilities() {
     ];
     assert_eq!(bridge::COMMANDS[..], names[..]);
     let src = rs_sources();
-    let n = src.matches("#[tauri::command]").count();
-    assert_eq!(n, names.len(), "#[tauri::command] count");
+    // item compare edit 1 (deliberate update): `paste_parse` is `#[tauri::command(async)]`, the
+    // only command with an attribute argument
+    let n = src.matches("#[tauri::command").count();
+    assert_eq!(n, names.len(), "#[tauri::command count");
+    assert_eq!(src.matches("#[tauri::command(async)]").count(), 1);
+    let at = src.find("#[tauri::command(async)]").unwrap() + "#[tauri::command(async)]".len();
+    // review item 6: an async fn whose wait runs on a blocking thread
+    assert!(src[at..].trim_start().starts_with("async fn paste_parse("));
+    assert!(
+        src.contains("tauri::async_runtime::spawn_blocking(move || bridge::paste_parse_shared(")
+    );
     let mut found = Vec::new();
-    for (i, _) in src.match_indices("#[tauri::command]") {
+    for (i, _) in src.match_indices("#[tauri::command") {
         let after = &src[i..];
         let f = after.find("fn ").unwrap();
         let name: String = after[f + 3..]

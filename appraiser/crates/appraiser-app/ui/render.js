@@ -208,6 +208,23 @@ export function updateStrip(u) {
   return [el("div", "update", kids)];
 }
 
+/**
+ * Item compare (phase 2): the section under the prices, filled asynchronously. Every text comes
+ * rendered from Rust (numbers formatted, names as PoB gives them); text nodes only (UI3).
+ */
+export function compareSection(c) {
+  if (!c) return [];
+  const kids = [el("h2", "section", [t(c.title)])];
+  if (c.build) kids.push(el("p", "cmp-build", [t(c.build)]));
+  if (c.line) kids.push(el("p", `cmp-line ${c.state || ""}`.trim(), [t(c.line)]));
+  if (c.unparsed) kids.push(el("p", "cmp-line unparsed-lines", [t(c.unparsed)]));
+  for (const r of c.rows || []) {
+    kids.push(el("div", r.error ? "cmp-row error" : "cmp-row", [el("p", "cmp-slot", [t(r.slot)]), ...(r.lines || []).map((l) => el("p", "cmp-value", [t(l)]))]));
+  }
+  for (const s of c.skipped || []) kids.push(el("p", "cmp-skip", [t(s)]));
+  return [el("div", "compare", kids)];
+}
+
 /** The panel. */
 export function render(view) {
   const out = [];
@@ -281,6 +298,8 @@ export function render(view) {
     if (p.kind === "listings" && view.unreadable) head.push(el("p", "unreadable", [t(view.unreadable)]));
     out.push(el("div", `price ${p.kind}`, [el("h2", "section", [t(p.title)]), ...head, ...p.lines.map((l) => el("p", "", [t(l)]))]));
   }
+  // item compare: under the prices
+  out.push(...compareSection(view.compare));
   // SC5: three "site changed" answers in a row
   if (view.newer_version) out.push(el("p", "hint", [t(view.newer_version)]));
   // LT2: an empty Instant Buyout result offers one wider search, pressed by the user
@@ -541,9 +560,13 @@ export function renderSettings(s, edited, status, opts = {}) {
       ]),
     );
   }
+  // item compare: the saved build's line (facts only) and, in the app, "Remove build"
+  const buildRow = [el("label", "field-label", [t(S("set.build"))]), el("span", "build-line", [t((s && s.build && s.build.line) || S("build.none"))])];
+  if (!opts.web && s && s.build) buildRow.push(button("btn.remove_build", "remove_build"));
   return el("div", "settings", [
     el("h1", "header", [t(S("set.title"))]),
     ...status1,
+    el("div", "field build", [el("div", "field-line", buildRow)]),
     ...welcome,
     el("p", "path", [t((s && s.path) || "")]),
     ...rows,

@@ -88,6 +88,7 @@ fn app(name: &str, base: Option<String>, unattended: bool, clock: FakeClock) -> 
                 unattended,
                 release_folder: false,
             },
+            engine: None,
         },
         Box::new(FakePlatform::default()),
     )

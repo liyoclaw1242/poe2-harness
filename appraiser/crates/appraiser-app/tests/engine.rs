@@ -51,14 +51,8 @@ fn run_reference(c: &mut EngineClient, reference: &Value) -> Option<String> {
             .call(cmd, Value::Object(args), CALL)
             .unwrap_or_else(|e| panic!("{cmd}: {e}"));
         if cmd == "checkup_groups" {
-            let mut best: Option<(f64, i64)> = None;
-            for g in res["groups"].as_array().unwrap() {
-                let v = g["value"].as_f64().unwrap();
-                if best.is_none_or(|(b, _)| v > b) {
-                    best = Some((v, g["index"].as_i64().unwrap()));
-                }
-            }
-            group = best.map(|(_, i)| i);
+            // item compare edit 4: the one selection function the panel uses too
+            group = appraiser_engine::buildcode::main_group(&res).map(|m| m.0);
         }
         if let Some(d) = common::diff(&format!("calls[{i}] {cmd}"), &res, &call["result"]) {
             return Some(d);
@@ -579,4 +573,309 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------- item compare, phase 2 (CP2, CP3, CP1, edit 7)
+
+#[path = "cp/mod.rs"]
+mod cp;
+
+use appraiser_app::compare::{self, Engine, EngineFactory};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// CP2 (edit 4): the shared selection function on the reference's groups equals the harness's
+/// main group (committed by tests/test_engine_reference.py from checkup.compare_build).
+#[test]
+fn en2_cp2_main_group_equals_the_harness() {
+    let reference = common::reference();
+    let main = appraiser_engine::buildcode::main_group(&reference["calls"][2]["result"]);
+    assert_eq!(
+        main,
+        Some((
+            reference["main"]["index"].as_i64().unwrap(),
+            reference["main"]["skill"].as_str().unwrap().to_string()
+        ))
+    );
+    assert_eq!(main, Some((6, "Sunder".to_string())));
+}
+
+/// The real engine, each call timed and printed (edit 11), spawns counted.
+struct Timed {
+    inner: EngineClient,
+    seen_starts: u32,
+    log: Arc<std::sync::Mutex<Vec<(String, Duration)>>>,
+}
+
+impl Engine for Timed {
+    fn call(&mut self, cmd: &str, args: Value, timeout: Duration) -> Result<Value, EngineError> {
+        let t = Instant::now();
+        let r = Engine::call(&mut self.inner, cmd, args, timeout);
+        let took = t.elapsed();
+        // a first call also starts the engine: its ready time is printed apart
+        let ready = self.inner.ready().map(|r| r.elapsed).unwrap_or_default();
+        let started = self.inner.starts() > self.seen_starts;
+        self.seen_starts = self.inner.starts();
+        if started {
+            println!("engine start (spawn to ready): {} ms", ready.as_millis());
+        }
+        println!(
+            "engine call {cmd}: {} ms{}",
+            took.saturating_sub(if started { ready } else { Duration::ZERO })
+                .as_millis(),
+            if started { " (after the start)" } else { "" }
+        );
+        self.log.lock().unwrap().push((cmd.to_string(), took));
+        r
+    }
+    fn shutdown(&mut self) {
+        Engine::shutdown(&mut self.inner)
+    }
+}
+
+fn timed_factory(
+    spawns: Arc<AtomicUsize>,
+    log: Arc<std::sync::Mutex<Vec<(String, Duration)>>>,
+) -> EngineFactory {
+    let p = payload();
+    Arc::new(move || {
+        spawns.fetch_add(1, Ordering::SeqCst);
+        Box::new(Timed {
+            inner: client(&p),
+            seen_starts: 0,
+            log: log.clone(),
+        }) as Box<dyn Engine>
+    })
+}
+
+/// CP3 (edits 8, 11, 12): the sunder build pasted and the written ring and two-handed texts
+/// compared through the app with one real engine: the view's rows carry the reference's
+/// `compare_item` numbers (edit 8's comparison) and their strings follow from them. Fails, never
+/// skips, without a payload.
+#[test]
+fn en2_cp3_compare_rows_equal_the_reference() {
+    let reference = common::reference();
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut a = cp::app(
+        "cp3-real",
+        "en",
+        Some(timed_factory(spawns.clone(), log.clone())),
+    );
+    let t = Instant::now();
+    let r = appraiser_app::bridge::paste_parse(&mut a, sunder_code()).expect("the build loads");
+    println!("paste to build saved: {} ms", t.elapsed().as_millis());
+    assert_eq!(
+        r["build"]["facts"]["class"],
+        reference["calls"][0]["result"]["className"]
+    );
+    assert_eq!(
+        r["build"]["facts"]["level"],
+        reference["calls"][0]["result"]["level"]
+    );
+    assert_eq!(
+        r["build"]["facts"]["main_skill"],
+        reference["main"]["skill"]
+    );
+    for (i, raw) in [(3usize, cp::ring()), (4, cp::two_hand())] {
+        let want = &reference["calls"][i]["result"];
+        appraiser_app::bridge::paste_parse(&mut a, raw).unwrap();
+        let v = cp::wait_compare(&mut a);
+        assert_eq!(v["compare"]["state"], "rows", "{v}");
+        let rows = v["compare"]["rows"].as_array().unwrap();
+        let slots = want["slots"].as_array().unwrap();
+        assert_eq!(rows.len(), slots.len());
+        for (j, (row, x)) in rows.iter().zip(slots).enumerate() {
+            let expect = json!({
+                "mult": x["mult"], "full_dps_ratio": x["full_dps"]["ratio"],
+                "ehp_before": x["ehp"]["before"], "ehp_after": x["ehp"]["after"],
+                "life_delta": x["life"]["delta"], "es_delta": x["es"]["delta"],
+                "str_delta": x["str"]["delta"], "dex_delta": x["dex"]["delta"], "int_delta": x["int"]["delta"],
+                "resists": x["resists"].as_array().unwrap().iter().map(|r| json!({
+                    "type": r["type"], "before": r["before"], "after": r["after"],
+                    "below_max": r["below_max"], "max_after": r["max_after"],
+                })).collect::<Vec<_>>(),
+            });
+            assert_eq!(
+                common::diff(&format!("call {i} row {j}"), &row["values"], &expect),
+                None
+            );
+            // the strings follow from the numbers
+            let (slot, lines) = compare::row_msgs(x, Some("Sunder"));
+            let en = |m: &appraiser_core::msg::Msg| appraiser_app::i18n::text("en", m).0;
+            assert_eq!(row["slot"], en(&slot));
+            assert_eq!(
+                row["lines"],
+                json!(lines.iter().map(en).collect::<Vec<_>>())
+            );
+        }
+    }
+    // the ring's figures as the panel prints them
+    let v = {
+        appraiser_app::bridge::paste_parse(&mut a, cp::ring()).unwrap();
+        cp::wait_compare(&mut a)
+    };
+    let first = v["compare"]["rows"][0]["lines"].clone();
+    assert_eq!(first[0], "Sunder <×1.01");
+    assert_eq!(first[1], "Full DPS n/a");
+    assert_eq!(first[2], "EHP -10.4%");
+    assert_eq!(first[3], "Life +37");
+    assert!(first
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l == "Chaos resistance 57% (below max 75%)"));
+    assert!(first
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l == "Strength +24"));
+    assert_eq!(
+        spawns.load(Ordering::SeqCst),
+        1,
+        "one engine for both items"
+    );
+    let calls = log.lock().unwrap().clone();
+    let names: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "load",
+            "checkup_prepare",
+            "checkup_groups",
+            "compare_item",
+            "compare_item",
+            "compare_item"
+        ]
+    );
+    // edit 11: each call's time against its stated timeout (printed above; not tuned here)
+    for (cmd, took) in calls {
+        let limit = if cmd == "compare_item" {
+            compare::COMPARE_TIMEOUT
+        } else {
+            compare::LOAD_TIMEOUT
+        };
+        assert!(took < limit, "{cmd} took {took:?}");
+    }
+}
+
+/// CP1 with the real engine: `build.txt` survives a restart and is loaded at launch, before any
+/// capture.
+#[test]
+fn cp1_real_engine_loads_the_saved_build_at_launch() {
+    let dir = cp::fresh_settings("cp1-real", "en");
+    std::fs::write(dir.join("build.txt"), sunder_code()).unwrap();
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut a = cp::app_on(
+        &dir,
+        Some(timed_factory(spawns.clone(), log.clone())),
+        appraiser_shell::fake::FakePlatform::default(),
+    );
+    assert!(a.engine_started());
+    cp::wait_build(&mut a);
+    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        a.build_state(),
+        Some(compare::BuildState::Ready(_))
+    ));
+    let line = appraiser_app::bridge::get_settings(&a)["build"]["line"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        line.contains("Mercenary") && line.contains("95") && line.contains("Sunder"),
+        "{line}"
+    );
+    let h = a.take_engine().unwrap();
+    assert!(
+        h.quit(compare::QUIT_WAIT),
+        "quit within two seconds when idle"
+    );
+}
+
+/// Edit 7: after the tray process exits (killed, or exiting without stopping the engine) the
+/// engine exits within 5 s because its stdin closed. The tray is this test binary re-run as a
+/// helper that starts the real engine and prints its process id.
+#[test]
+fn cp6_the_engine_exits_after_the_tray_process() {
+    for mode in ["kill", "exit"] {
+        let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "cp6_helper_holds_an_engine",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("CP6_HELPER", mode)
+            .env("APPRAISER_ENGINE_PAYLOAD", payload())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut out = std::io::BufReader::new(helper.stdout.take().unwrap());
+        let mut pid = None;
+        let mut line = String::new();
+        while std::io::BufRead::read_line(&mut out, &mut line).unwrap() > 0 {
+            // libtest prints the test's name on the same line
+            if let Some(p) = line.split("ENGINE_PID ").nth(1) {
+                pid = p.trim().parse::<u32>().ok();
+                break;
+            }
+            line.clear();
+        }
+        let pid = pid.expect("the helper's engine pid");
+        assert!(alive(pid), "{mode}: the engine runs while the tray runs");
+        if mode == "kill" {
+            helper.kill().unwrap();
+        }
+        let _ = helper.wait();
+        let t = Instant::now();
+        while alive(pid) && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let took = t.elapsed();
+        println!(
+            "{mode}: engine exited {} ms after the tray process",
+            took.as_millis()
+        );
+        assert!(!alive(pid), "{mode}: the engine outlived the tray");
+        assert!(took < Duration::from_secs(5), "{mode}: {took:?}");
+    }
+}
+
+#[test]
+#[ignore = "run by cp6_the_engine_exits_after_the_tray_process only"]
+fn cp6_helper_holds_an_engine() {
+    let Ok(mode) = std::env::var("CP6_HELPER") else {
+        return;
+    };
+    let mut c = client(&payload());
+    c.call("load", json!({ "code": sunder_code() }), CALL)
+        .unwrap();
+    println!("ENGINE_PID {}", c.pid().unwrap());
+    use std::io::Write;
+    std::io::stdout().flush().unwrap();
+    if mode == "exit" {
+        // the process ends without stopping the engine (no destructor runs)
+        std::process::exit(0);
+    }
+    std::thread::sleep(Duration::from_secs(120));
+}
+
+fn alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+            .unwrap_or(false)
+    } else {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
 }

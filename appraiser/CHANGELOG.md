@@ -3,6 +3,12 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## 未發行 / Unreleased
+
+- 物品比較（目前只支援英文客戶端的物品文字，中文之後支援）：在貼上視窗（系統匣選單「組建代碼…」）貼上 Path of Building 的匯出代碼（代碼本身，不開啟連結），組建會存成設定資料夾中的 `build.txt`，並顯示職業、昇華、等級、主要技能與儲存日期。之後查價的英文物品，面板在價格下方多一段「與我的組建比較」：每個可裝備欄位一列，列出主要技能倍率、Full DPS 比例、有效生命變化、生命與能量護盾、抗性、屬性與需求的變化。數值都是 PoB 的計算結果；價格不會等待比較。設定視窗可「移除組建」。
+
+- Item compare (English client items only for now; Chinese later): paste your Path of Building export code in the paste window (tray menu: Build code…; the code itself, links are not opened). The build is stored as `build.txt` in the settings folder and a build line shows its class, ascendancy, level, main skill and saved date. A priced English item's panel then gains "Compare with my build" under the prices: one row per slot it can go in, with the main skill's multiple, Full DPS ratio, EHP change, life and energy shield, resistances, attributes and requirement notes. The values are PoB's calculations; prices never wait for the compare. The settings window has Remove build.
+
 ## 0.1.0
 
 第一個公開版本：Windows x64 的可攜式 zip，不需安裝。

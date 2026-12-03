@@ -153,6 +153,7 @@ fn r1_lock_unavailable_is_its_own_outcome() {
         trade_base: None,
         ninja_base: None,
         release: Default::default(),
+        engine: None,
     };
     let mut called = false;
     let r = appraiser_app::startup(cfg, || {

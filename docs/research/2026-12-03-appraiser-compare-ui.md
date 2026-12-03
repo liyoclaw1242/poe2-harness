@@ -125,3 +125,5 @@ Main-skill or weapon-set picker, idle shutdown, newer-build warning, jewels/flas
    recommended, worse; zh-TW: 更好, 升級, 推薦, 較差).
 
 Gates approved with these edits by Opus on 2026-12-03 (Fable rate-limited until 2026-12-05; owner allowed Opus).
+
+Code review: passed by Opus on 2026-12-03 (findings fixed and re-checked); live Windows UI and Windows CI timings for edit 11 still to confirm.

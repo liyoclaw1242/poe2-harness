@@ -138,6 +138,7 @@ fn app_logged(
             trade_base: trade,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(p),
     );
@@ -155,6 +156,7 @@ fn app(s: &Setup, transport: TransportFactory, trade: Option<String>) -> AppStat
             trade_base: trade,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(FakePlatform::default()),
     )

@@ -123,8 +123,14 @@ def calls() -> list[dict]:
 
 def main_group(groups: list[dict]) -> int | None:
     """The check-up's main group (checkup.compare_build): the highest value, first on a tie."""
+    main = main_skill(groups)
+    return main["index"] if main else None
+
+
+def main_skill(groups: list[dict]) -> dict | None:
+    """The main group's index and skill name, as appraiser item compare (phase 2, CP2) names it."""
     ordered = sorted(groups, key=lambda g: -g["value"])
-    return ordered[0]["index"] if ordered else None
+    return {"index": ordered[0]["index"], "skill": ordered[0]["skill"]} if ordered else None
 
 
 def generate() -> dict:
@@ -132,7 +138,7 @@ def generate() -> dict:
     out = []
     with Engine() as eng:
         ready = {"version": eng.version, "pinnedStats": eng.pinned_stats}
-        group = None
+        group = main = None
         for c in calls():
             args = dict(c["args"])
             if c["cmd"] == "load":
@@ -141,7 +147,8 @@ def generate() -> dict:
                 args["group"] = group
             res = eng.call(c["cmd"], **args)
             if c["cmd"] == "checkup_groups":
-                group = main_group(res["groups"])
+                main = main_skill(res["groups"])
+                group = main["index"] if main else None
             out.append({"cmd": c["cmd"], "args": c["args"], **({"group": "main"} if c.get("group") else {}),
                         "result": res})
         luajit = eng.call("eval", code="return jit.version")
@@ -149,7 +156,9 @@ def generate() -> dict:
                   for name, code in (("format_num_sep", FORMAT_NUM_SEP), ("utf8", UTF8), ("zlib", ZLIB))}
     return {"about": "harness reference for the appraiser engine (EN2); regenerate with "
                      "`python3 tests/test_engine_reference.py --write`",
-            "build": BUILD, "luajit": luajit, "ready": ready, "calls": out, "probes": probes}
+            "build": BUILD, "luajit": luajit, "ready": ready, "calls": out, "probes": probes,
+            # appraiser item compare phase 2, CP2: the main skill the panel names (index and skill)
+            "main": main}
 
 
 def comparable(ref: dict) -> dict:
@@ -184,6 +193,18 @@ def test_reference_shape():
     assert z.pop("empty_stream") == "" and z.pop("empty_stream_gzip") == "" and all(z.values()), z
     fmt = ref["probes"]["format_num_sep"]["result"]
     assert fmt[0][12] == "1,000,000" and fmt[1][12] == "1000000"
+
+
+def test_main_skill_equals_compare_build():
+    """CP2 (appraiser item compare, phase 2): the committed main group is checkup.compare_build's main skill, and the
+    first among the highest value of the reference's checkup_groups."""
+    from pob_agent import checkup
+    ref = json.loads(REFERENCE.read_text(encoding="utf-8"))
+    assert ref["main"] == {"index": 6, "skill": "Sunder"}
+    groups = ref["calls"][2]["result"]["groups"]
+    assert main_skill(groups) == ref["main"]
+    res = checkup.compare_build(str(ROOT / BUILD), RING)
+    assert res["main_skill"] == ref["main"]["skill"]
 
 
 if __name__ == "__main__":

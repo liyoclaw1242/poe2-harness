@@ -3,6 +3,7 @@
 
 pub mod bridge;
 pub mod catalog;
+pub mod compare;
 pub mod dev;
 pub mod hub;
 pub mod i18n;
@@ -55,6 +56,8 @@ pub struct AppConfig {
     /// Round (s): the update check and the release folder (tests keep the default: no
     /// unattended check).
     pub release: update::ReleaseConfig,
+    /// Item compare, phase 2: makes the engine (`None`: this copy has no engine payload).
+    pub engine: Option<compare::EngineFactory>,
 }
 
 /// The shell's clock over the network crate's clock.
@@ -256,6 +259,17 @@ pub struct AppState {
     data_info: std::cell::RefCell<Option<DataInfo>>,
     /// Round (s) UP3–UP5.
     update: update::Tracker,
+    /// Item compare, phase 2: the engine worker (started with the first build to load).
+    engine: Option<compare::EngineHandle>,
+    /// The saved build (`build.txt`); `None`: no compare section and no engine.
+    build: Option<compare::SavedBuild>,
+    /// The last build generation handed out (edit 6).
+    next_gen: u64,
+    /// Pasted builds being loaded: (generation, code).
+    pending_builds: Vec<(u64, String)>,
+    /// Edit 5: bumped when an item opens and when the build changes.
+    compare_id: u64,
+    compare: Option<compare::Compare>,
 }
 
 impl AppState {
@@ -333,6 +347,12 @@ impl AppState {
                 started_ms: now,
                 ..update::Tracker::default()
             },
+            engine: None,
+            build: None,
+            next_gen: 0,
+            pending_builds: Vec::new(),
+            compare_id: 0,
+            compare: None,
         };
         app.leagues = app
             .hub
@@ -343,6 +363,7 @@ impl AppState {
             .unwrap_or_default();
         app.load_background();
         app.log(LogCategory::Settings, "started");
+        app.load_saved_build();
         app.first_launch = first_launch;
         if first_launch {
             // B1-4: the settings window opens once; nothing is requested
@@ -467,6 +488,8 @@ impl AppState {
         v["update"] = self.update_view();
         v["update_status"] = serde_json::json!(self.update_status());
         v["about"] = serde_json::json!(self.about_line());
+        // item compare (edit 8): the saved build's facts and line, never its code
+        v["build"] = self.build_view();
         v
     }
 
@@ -631,6 +654,7 @@ impl AppState {
         let lang = self.language();
         let mut v: Vec<(String, String)> = [
             ("paste", "tray.paste"),
+            ("build", "tray.build"),
             ("settings", "tray.settings"),
             ("log", "tray.log"),
             ("folder", "tray.folder"),
@@ -1224,6 +1248,7 @@ impl AppState {
         while let Some(ev) = self.worker.as_ref().and_then(|w| w.poll()) {
             self.on_event(ev);
         }
+        self.poll_engine();
     }
 
     fn on_event(&mut self, ev: Event) {
@@ -1951,7 +1976,7 @@ impl AppState {
                 }
                 let was_locked = self.overlay.is_locked();
                 let rect = self.overlay.rect();
-                match self.open_text(&text) {
+                match self.open_item(&text) {
                     Ok(()) => {
                         if slot == HotkeySlot::Locked || was_locked {
                             // a locked panel stays where it is; its content changes (LK1); a new
@@ -2598,6 +2623,406 @@ impl AppState {
     }
 }
 
+/// Item compare, phase 2 (docs/research/2026-12-03-appraiser-compare-ui.md).
+impl AppState {
+    fn engine_submit(&mut self, job: compare::Job) -> bool {
+        let Some(factory) = self.cfg.engine.clone() else {
+            return false;
+        };
+        let h = self
+            .engine
+            .get_or_insert_with(|| compare::EngineHandle::spawn(factory));
+        h.submit(job);
+        true
+    }
+
+    fn new_gen(&mut self) -> u64 {
+        self.next_gen += 1;
+        self.next_gen
+    }
+
+    /// At launch (owner decision 3): `build.txt` is loaded, starting the engine before any
+    /// capture; without it nothing starts.
+    fn load_saved_build(&mut self) {
+        let stored = compare::read_build(&self.cfg.settings_dir, bridge::MAX_PASTE);
+        let (code, saved_ms, state) = match stored {
+            compare::Stored::None => return,
+            compare::Stored::TooLarge(when) => {
+                self.log(
+                    LogCategory::Error,
+                    "build.txt is larger than the paste limit; not loaded",
+                );
+                (String::new(), when, compare::BuildState::TooLarge)
+            }
+            compare::Stored::Unreadable(when) => {
+                self.log(LogCategory::Error, "build.txt is not text; not loaded");
+                (String::new(), when, compare::BuildState::Unreadable)
+            }
+            compare::Stored::Code(code, when) => {
+                let state = if self.cfg.engine.is_some() {
+                    compare::BuildState::Loading
+                } else {
+                    compare::BuildState::Unavailable
+                };
+                (code, when, state)
+            }
+        };
+        let gen = self.new_gen();
+        if state == compare::BuildState::Loading {
+            self.engine_submit(compare::Job::Load {
+                code: code.clone(),
+                gen,
+                reply: None,
+            });
+            self.log(LogCategory::Settings, "saved build loading");
+        }
+        self.build = Some(compare::SavedBuild {
+            code,
+            gen,
+            state,
+            saved_ms,
+        });
+    }
+
+    /// The saved build for the paste and settings windows, or null.
+    pub fn build_view(&self) -> serde_json::Value {
+        match &self.build {
+            Some(b) => compare::build_json(self.language(), b),
+            None => serde_json::Value::Null,
+        }
+    }
+
+    /// Whether a build is saved (tests).
+    pub fn build_state(&self) -> Option<compare::BuildState> {
+        self.build.as_ref().map(|b| b.state.clone())
+    }
+
+    /// The paste window's build code (edit 1): the load is handed to the engine worker; the
+    /// answer comes on the returned channel. `Err` with the message when this copy has no engine.
+    pub fn submit_build(
+        &mut self,
+        code: String,
+    ) -> Result<(u64, std::sync::mpsc::Receiver<compare::LoadOutcome>), Msg> {
+        if self.cfg.engine.is_none() {
+            return Err(Msg::new("build.unavailable_paste"));
+        }
+        let gen = self.new_gen();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pending_builds.push((gen, code.clone()));
+        self.engine_submit(compare::Job::Load {
+            code,
+            gen,
+            reply: Some(tx),
+        });
+        self.log(LogCategory::Settings, "pasted build loading");
+        Ok((gen, rx))
+    }
+
+    /// The engine worker's answers; never blocks.
+    pub fn poll_engine(&mut self) {
+        while let Some(ev) = self.engine.as_ref().and_then(|h| h.poll()) {
+            self.on_engine_event(ev);
+        }
+    }
+
+    fn on_engine_event(&mut self, ev: compare::Event) {
+        use compare::{BuildState, CompareOutcome, CompareState, LoadOutcome};
+        match ev {
+            compare::Event::Loaded { gen, outcome } => {
+                if let Some(i) = self.pending_builds.iter().position(|p| p.0 == gen) {
+                    let (_, code) = self.pending_builds.remove(i);
+                    match outcome {
+                        LoadOutcome::Loaded(facts) => {
+                            let saved_ms = match compare::write_build(&self.cfg.settings_dir, &code)
+                            {
+                                Ok(t) => t,
+                                Err(e) => {
+                                    // not stored, so not adopted: the stored build stays in force
+                                    self.log(
+                                        LogCategory::Error,
+                                        &format!("build.txt not written: {}", e.kind()),
+                                    );
+                                    self.restore_engine_build();
+                                    return;
+                                }
+                            };
+                            self.build = Some(compare::SavedBuild {
+                                code,
+                                gen,
+                                state: BuildState::Ready(facts),
+                                saved_ms,
+                            });
+                            self.log(LogCategory::Settings, "pasted build saved");
+                            self.build_changed();
+                        }
+                        LoadOutcome::Unreadable => {
+                            self.log(LogCategory::Settings, "pasted build not read by PoB");
+                            self.stop_engine_without_build();
+                        }
+                        LoadOutcome::Failed { kind, cmd } => {
+                            self.log(LogCategory::Error, &format!("engine error: {kind} ({cmd})"));
+                            self.stop_engine_without_build();
+                        }
+                    }
+                    return;
+                }
+                let Some(b) = self.build.as_mut().filter(|b| b.gen == gen) else {
+                    return;
+                };
+                let (state, line) = match outcome {
+                    LoadOutcome::Loaded(f) => (BuildState::Ready(f), "saved build loaded".into()),
+                    LoadOutcome::Unreadable => {
+                        (BuildState::Unreadable, "saved build not read by PoB".into())
+                    }
+                    LoadOutcome::Failed { kind, cmd } => {
+                        (BuildState::Failed, format!("engine error: {kind} ({cmd})"))
+                    }
+                };
+                b.state = state.clone();
+                let ready = matches!(state, BuildState::Ready(_));
+                self.log(
+                    if ready {
+                        LogCategory::Settings
+                    } else {
+                        LogCategory::Error
+                    },
+                    &line,
+                );
+                // a compare waiting for this build will not get an answer
+                if !ready {
+                    if let Some(c) = self
+                        .compare
+                        .as_mut()
+                        .filter(|c| c.state == CompareState::Calculating)
+                    {
+                        c.state = if state == BuildState::Failed {
+                            CompareState::Failed
+                        } else {
+                            CompareState::Build
+                        };
+                    }
+                }
+            }
+            compare::Event::Compared { id, gen, outcome } => {
+                // edit 5, edit 6: an answer for an older item or build is dropped
+                if id != self.compare_id || self.build.as_ref().map(|b| b.gen) != Some(gen) {
+                    return;
+                }
+                // only a calculating section for a ready build takes an answer: a saved build
+                // PoB could not read keeps its own line (review item 2)
+                if self
+                    .compare
+                    .as_ref()
+                    .is_none_or(|c| c.id != id || c.state != CompareState::Calculating)
+                    || !matches!(
+                        self.build.as_ref().map(|b| &b.state),
+                        Some(BuildState::Ready(_))
+                    )
+                {
+                    return;
+                }
+                let state = match outcome {
+                    CompareOutcome::Result(v) => CompareState::Done(v),
+                    CompareOutcome::NoBuild => CompareState::Failed,
+                    CompareOutcome::Failed { kind, cmd } => {
+                        self.log(LogCategory::Error, &format!("engine error: {kind} ({cmd})"));
+                        CompareState::Failed
+                    }
+                };
+                if let Some(c) = self.compare.as_mut() {
+                    c.state = state;
+                }
+            }
+        }
+    }
+
+    /// The generation of the build in force (tests, the paste window).
+    pub fn build_gen(&self) -> Option<u64> {
+        self.build.as_ref().map(|b| b.gen)
+    }
+
+    /// The paste window gave up waiting for generation `gen` (review item 1): its late answer is
+    /// never adopted or written, and the engine is brought back to the stored build.
+    pub fn abandon_build(&mut self, gen: u64) {
+        let before = self.pending_builds.len();
+        self.pending_builds.retain(|p| p.0 != gen);
+        if self.pending_builds.len() != before {
+            self.log(
+                LogCategory::Error,
+                "pasted build not saved: no answer in time",
+            );
+            self.restore_engine_build();
+        }
+    }
+
+    /// A pasted build the engine may now hold was not adopted: the stored build is loaded again
+    /// under a new generation (its line unchanged), a calculating compare follows it; without a
+    /// stored build the engine is stopped.
+    fn restore_engine_build(&mut self) {
+        use compare::{BuildState, CompareState};
+        let Some(b) = self.build.as_ref() else {
+            self.stop_engine_without_build();
+            return;
+        };
+        if !matches!(b.state, BuildState::Ready(_) | BuildState::Loading) {
+            return;
+        }
+        let code = b.code.clone();
+        let gen = self.new_gen();
+        if let Some(b) = self.build.as_mut() {
+            b.gen = gen;
+        }
+        self.engine_submit(compare::Job::Load {
+            code,
+            gen,
+            reply: None,
+        });
+        if let Some(c) = self
+            .compare
+            .as_ref()
+            .filter(|c| c.state == CompareState::Calculating)
+        {
+            let (raw, id) = (c.text.clone(), c.id);
+            self.engine_submit(compare::Job::Compare { raw, id, gen });
+        }
+    }
+
+    /// No build stored and no paste waiting: no engine process (CP6).
+    fn stop_engine_without_build(&mut self) {
+        if self.build.is_none() && self.pending_builds.is_empty() {
+            if let Some(h) = &self.engine {
+                h.submit(compare::Job::Stop);
+            }
+        }
+    }
+
+    /// The build changed (pasted): an open item is compared again with it.
+    fn build_changed(&mut self) {
+        let text = self.panel_item_text().map(str::to_string);
+        self.compare_id += 1;
+        self.compare = None;
+        if let Some(t) = text {
+            self.start_compare(&t);
+        }
+    }
+
+    /// The text of the item the panel shows.
+    fn panel_item_text(&self) -> Option<&str> {
+        self.session
+            .as_ref()
+            .map(|s| s.item_text())
+            .or(self.placeholder.as_ref().map(|p| p.1.as_str()))
+    }
+
+    /// An item opened (captured or pasted): its compare starts (edit 5).
+    fn start_compare(&mut self, text: &str) {
+        use compare::{BuildState, CompareState};
+        self.compare_id += 1;
+        self.compare = None;
+        let Some((build_state, code)) = self
+            .build
+            .as_ref()
+            .map(|b| (b.state.clone(), b.code.clone()))
+        else {
+            return;
+        };
+        let zh = appraiser_core::lang::detect(text) == Some(appraiser_core::lang::Language::ZhTw);
+        let state = if zh {
+            CompareState::ZhTw
+        } else {
+            match build_state {
+                BuildState::Ready(_) | BuildState::Loading => CompareState::Calculating,
+                // the next item tries again (the client restarts the engine)
+                BuildState::Failed => {
+                    let gen = self.new_gen();
+                    if let Some(b) = self.build.as_mut() {
+                        b.gen = gen;
+                        b.state = BuildState::Loading;
+                    }
+                    self.engine_submit(compare::Job::Load {
+                        code,
+                        gen,
+                        reply: None,
+                    });
+                    CompareState::Calculating
+                }
+                BuildState::Unreadable | BuildState::TooLarge | BuildState::Unavailable => {
+                    CompareState::Build
+                }
+            }
+        };
+        if state == CompareState::Calculating {
+            let gen = self.build.as_ref().map(|b| b.gen).unwrap_or(0);
+            self.engine_submit(compare::Job::Compare {
+                raw: text.to_string(),
+                id: self.compare_id,
+                gen,
+            });
+        }
+        self.compare = Some(compare::Compare {
+            id: self.compare_id,
+            text: text.to_string(),
+            state,
+        });
+    }
+
+    /// An item captured or pasted: the panel opens (`open_text`) and its compare starts.
+    pub fn open_item(&mut self, text: &str) -> Result<(), ErrorState> {
+        self.open_text(text)?;
+        self.start_compare(text);
+        Ok(())
+    }
+
+    /// The panel's compare section, when a build is saved and the panel shows the item it is
+    /// for (CP9: no build, no section).
+    pub fn compare_view(&self) -> Option<serde_json::Value> {
+        let b = self.build.as_ref()?;
+        let c = self.compare.as_ref()?;
+        if self.panel_item_text() != Some(c.text.as_str()) {
+            return None;
+        }
+        Some(compare::view_json(self.language(), c, b))
+    }
+
+    /// "Remove build" (edit 8): `build.txt` deleted, the engine told to stop; returns at once.
+    pub fn remove_build(&mut self) {
+        if let Err(e) = compare::remove_build(&self.cfg.settings_dir) {
+            self.log(
+                LogCategory::Error,
+                &format!("build.txt not deleted: {}", e.kind()),
+            );
+        }
+        self.build = None;
+        self.pending_builds.clear();
+        self.new_gen();
+        self.compare_id += 1;
+        self.compare = None;
+        if let Some(h) = &self.engine {
+            h.submit(compare::Job::Stop);
+        }
+        self.log(LogCategory::Settings, "build removed");
+    }
+
+    /// Quit (edit 7): the engine worker, for the caller to stop without the state lock.
+    pub fn take_engine(&mut self) -> Option<compare::EngineHandle> {
+        self.engine.take()
+    }
+
+    /// Whether the engine worker has been started (CP6: never without a build).
+    pub fn engine_started(&self) -> bool {
+        self.engine.is_some()
+    }
+
+    /// Tests: the open item's compare answered with `result` (edit 9's cases rendered through
+    /// the same path as an engine answer).
+    #[cfg(feature = "test-support")]
+    pub fn set_compare_result_for_test(&mut self, result: serde_json::Value) {
+        if let Some(c) = self.compare.as_mut() {
+            c.state = compare::CompareState::Done(result);
+        }
+    }
+}
+
 fn fmt(v: f64) -> String {
     let r = (v * 1e6).round() / 1e6;
     if r.fract() == 0.0 {
@@ -2683,6 +3108,7 @@ pub fn self_test() -> Result<String, String> {
             trade_base: None,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(dev::DevPlatform),
     );
@@ -2764,6 +3190,7 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
             trade_base: None,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(dev::DevPlatform),
     );
@@ -2859,6 +3286,38 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
                 .k("unit", "unit.exalted")
                 .p("amount", "1")
                 .p("currency", "regal")],
+        });
+    }
+    // item compare edit 13: the same panel with the compare section under the prices: the
+    // reference's two-slot ring result plus the two-handed result (its off-hand note) and a
+    // skipped line
+    if variant == Some("compare") {
+        let reference: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../harness/tests/data/engine_reference.json"
+        ))
+        .map_err(|e| e.to_string())?;
+        let calls = reference["calls"].as_array().cloned().unwrap_or_default();
+        let (ring, two) = (&calls[3]["result"], &calls[4]["result"]);
+        let mut result = ring.clone();
+        let mut slots = ring["slots"].as_array().cloned().unwrap_or_default();
+        slots.extend(two["slots"].as_array().cloned().unwrap_or_default());
+        result["slots"] = serde_json::json!(slots);
+        result["skipped"] = two["skipped"].clone();
+        app.build = Some(compare::SavedBuild {
+            code: String::new(),
+            gen: 1,
+            state: compare::BuildState::Ready(compare::BuildFacts {
+                class_name: "Mercenary".into(),
+                ascendancy: Some("Gemling Legionnaire".into()),
+                level: Some(95),
+                main: Some((6, "Sunder".into())),
+            }),
+            saved_ms: Some(0),
+        });
+        app.compare = Some(compare::Compare {
+            id: 1,
+            text: text.to_string(),
+            state: compare::CompareState::Done(result),
         });
     }
     Ok(app)

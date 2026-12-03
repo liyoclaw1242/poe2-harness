@@ -184,6 +184,7 @@ fn app(
             trade_base: trade,
             ninja_base: ninja,
             release: Default::default(),
+            engine: None,
         },
         Box::new(FakePlatform::default()),
     )
@@ -580,6 +581,7 @@ fn pm7_error_states() {
             trade_base: None,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(FakePlatform::default()),
     );
@@ -689,6 +691,7 @@ fn pm8_start_up_and_idle_make_no_request() {
             trade_base: None,
             ninja_base: None,
             release: Default::default(),
+            engine: None,
         },
         Box::new(FakePlatform::with_game("x")),
     );

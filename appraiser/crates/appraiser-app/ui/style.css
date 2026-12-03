@@ -145,3 +145,10 @@ textarea.log { min-height: 420px; }
 .update { border: 1px solid var(--accent); padding: 4px 6px; margin: 4px 0; }
 .update .notes-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; margin: 4px 0; }
 .footer { margin-top: 12px; opacity: 0.85; }
+/* item compare (phase 2): the section under the prices; wraps inside the panel, vertical scroll only */
+.compare { margin-top: 6px; overflow-x: hidden; overflow-wrap: anywhere; }
+.compare p { margin: 1px 0; }
+.compare .cmp-build, .compare .cmp-skip { opacity: 0.85; }
+.compare .cmp-row { padding-left: 8px; border-left: 2px solid var(--line); margin: 4px 0; }
+.compare .cmp-slot { font-weight: 600; }
+.field.build .build-line { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }

@@ -58,9 +58,15 @@ fn act(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, String> 
     bridge::act(&mut state.lock(), action)
 }
 
-#[tauri::command]
-fn paste_parse(state: tauri::State<'_, Shared>, text: String) -> Result<Value, String> {
-    bridge::paste_parse(&mut state.lock(), text)
+/// Item compare edit 1: async, so a build's load waits off the main thread and without the state
+/// lock (`get_view` and `act` answer meanwhile).
+/// The wait itself runs on a blocking thread, never on an async runtime worker (review item 6).
+#[tauri::command(async)]
+async fn paste_parse(state: tauri::State<'_, Shared>, text: String) -> Result<Value, String> {
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || bridge::paste_parse_shared(&shared, text))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -478,6 +484,17 @@ fn main() {
             .map(|t| Box::new(t) as Box<dyn Transport>)
             .map_err(|e| e.to_string())
     });
+    // item compare (edit 7): the engine payload beside the exe; `APPRAISER_ENGINE_PAYLOAD` only
+    // in a non-release build. Without one, compare is unavailable and pricing is unaffected.
+    let engine = appraiser_app::compare::payload_dir(
+        exe_dir.as_deref(),
+        std::env::var_os("APPRAISER_ENGINE_PAYLOAD").as_deref(),
+        !cfg!(debug_assertions),
+    )
+    .and_then(|payload| {
+        let exe = std::env::current_exe().ok()?;
+        Some(appraiser_app::compare::client_factory(exe, payload))
+    });
     let mut hotkeys = None;
     // B7: one instance; a second start exits quietly before creating anything
     let started = appraiser_app::startup(
@@ -495,6 +512,7 @@ fn main() {
                 unattended: true,
                 release_folder: appraiser_data::release_folder(exe_dir.as_deref()),
             },
+            engine,
         },
         || {
             let (p, h) = make_platform();
@@ -579,6 +597,8 @@ fn main() {
                 )
             };
             let paste = item("paste", true)?;
+            // item compare: "Build code…" opens the paste window
+            let build = item("build", true)?;
             let settings = item("settings", true)?;
             let log = item("log", true)?;
             let folder = item("folder", true)?;
@@ -590,6 +610,7 @@ fn main() {
             let quit = item("quit", true)?;
             let tray_items: Vec<MenuItem<tauri::Wry>> = vec![
                 paste.clone(),
+                build.clone(),
                 settings.clone(),
                 log.clone(),
                 folder.clone(),
@@ -603,8 +624,8 @@ fn main() {
             let menu = Menu::with_items(
                 app,
                 &[
-                    &paste, &settings, &log, &folder, &refresh, &reload, &sep, &update, &version,
-                    &quit,
+                    &paste, &build, &settings, &log, &folder, &refresh, &reload, &sep, &update,
+                    &version, &quit,
                 ],
             )?;
             let n = 32;
@@ -616,9 +637,9 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     // queued for the timer thread: no window is built in an event handler (LW2)
-                    "paste" | "settings" | "log" => {
+                    "paste" | "build" | "settings" | "log" => {
                         let label = match event.id().as_ref() {
-                            "paste" => "paste",
+                            "paste" | "build" => "paste",
                             "settings" => "settings",
                             _ => "log",
                         };
@@ -656,10 +677,17 @@ fn main() {
                             .request_window(WindowRequest::Show("settings"));
                     }
                     "quit" => {
-                        tray_state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .localhost_stop();
+                        let engine = {
+                            let mut s = tray_state.lock().unwrap_or_else(|e| e.into_inner());
+                            s.localhost_stop();
+                            s.take_engine()
+                        };
+                        // item compare edit 7: Stop to the engine worker, waited for at most 2 s
+                        // without the state lock; an engine still running exits when its stdin
+                        // closes with this process
+                        if let Some(h) = engine {
+                            h.quit(appraiser_app::compare::QUIT_WAIT);
+                        }
                         app.exit(0)
                     }
                     _ => {}

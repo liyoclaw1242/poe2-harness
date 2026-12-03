@@ -333,6 +333,32 @@ upload work in WebView2.
 - **Tier lines** name the item level each candidate tier needs.
 - `--layout-check <lang> waystone` measures a waystone with every row.
 
+## Item compare: a copied item against your build
+
+English client items only for now (Traditional Chinese items come later).
+
+- **Saving your build.** Open the paste window (tray menu: **Build code…**) and paste your Path of
+  Building export code — the code itself, not a pobb.in or poe.ninja link (links are never
+  opened). Path of Building, running inside the app as a second `appraiser-tray --engine` process
+  with no network connection, loads it; the code is then stored as `build.txt` in the settings
+  folder and the paste window, the settings window and the panel show a build line: class,
+  ascendancy, level, main skill and the date it was saved. A code PoB cannot read, a Path of
+  Exile 1 build or a link is not stored and the window says why. The settings window has **Remove
+  build** (deletes `build.txt` and stops the engine).
+- **Main skill**: as the harness's `compare`, the check-up's highest-value socket group.
+- **The compare section.** With a build saved, a captured or pasted English item's panel gains
+  **Compare with my build** under the prices: "calculating…" until PoB answers, then one row per
+  slot the item can go in: the slot and the equipped item (or "empty"); the main skill's multiple
+  and Full DPS's ratio (n/a when the build's Full DPS is 0); the EHP change in percent; life and
+  energy shield changes; each resistance whose value changes (with its maximum when it drops
+  below it); attribute changes; requirement notes; the two-handed off-hand note. Slots not
+  compared (flasks, charms, jewels; the other weapon set) are listed. The values are PoB's
+  numbers; the panel says nothing about which item to take. Prices never wait for the compare,
+  and a compare that fails says so in one line and is tried again with the next item.
+- No build saved: no section and no engine process. The engine is started at launch when
+  `build.txt` exists, and stopped by Remove build and on quit.
+- `--layout-check <lang> compare` measures the panel with a three-row compare section.
+
 ## After a game patch
 
 The tool has no automatic update; it keeps working, degraded and honest about it, with what can be

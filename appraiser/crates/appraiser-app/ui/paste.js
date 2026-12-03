@@ -1,5 +1,5 @@
 // The paste window.
-import { setStrings, applyLabels } from "./strings.js";
+import { setStrings, applyLabels, S } from "./strings.js";
 import { pasteParse, getStrings, onView } from "./bridge.js";
 
 const text = document.getElementById("text");
@@ -12,8 +12,10 @@ async function loadStrings() {
 }
 
 document.getElementById("parse").addEventListener("click", () => {
+  // item compare: a build code loads in PoB first (edit 1); item text opens the panel
+  status.textContent = S("paste.loading");
   pasteParse(text.value).then(
-    () => (status.textContent = ""),
+    (r) => (status.textContent = r && r.build ? String(r.build.line || "") : ""),
     (e) => (status.textContent = String(e)),
   );
 });
