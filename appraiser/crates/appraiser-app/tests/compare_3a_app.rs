@@ -924,8 +924,8 @@ fn p9_without_a_choice_nothing_moves() {
 #[test]
 fn p11_changelog_and_readme_describe_the_choice_idle_stop_and_note() {
     let ch = read(&crate_dir().join("../../CHANGELOG.md"));
-    let top = &ch[..ch.find("## 0.2.0").expect("0.2.0 entry")];
-    assert!(top.contains("未發行 / Unreleased"), "{top}");
+    // the entries above 0.1.0: Unreleased while in progress, then its release
+    let top = &ch[..ch.find("## 0.1.0").expect("0.1.0 entry")];
     for want in [
         "main skill",
         "主要技能",
@@ -936,7 +936,7 @@ fn p11_changelog_and_readme_describe_the_choice_idle_stop_and_note() {
         "weapon set",
         "武器組",
     ] {
-        assert!(top.contains(want), "Unreleased lacks {want}");
+        assert!(top.contains(want), "the notes above 0.1.0 lack {want}");
     }
     let readme = read(&crate_dir().join("../../README.md"));
     for want in [

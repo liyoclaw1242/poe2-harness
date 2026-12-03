@@ -323,8 +323,8 @@ fn j5_zh_tw_rows_use_the_tables() {
 fn j7_changelog_readme_and_harness_notes() {
     let read = |p: &str| std::fs::read_to_string(crate_dir().join(p)).unwrap();
     let ch = read("../../CHANGELOG.md");
-    let top = &ch[..ch.find("## 0.2.0").expect("0.2.0 entry")];
-    assert!(top.contains("未發行 / Unreleased"));
+    // the entries above 0.1.0: Unreleased while in progress, then its release
+    let top = &ch[..ch.find("## 0.1.0").expect("0.1.0 entry")];
     for want in [
         "藥劑",
         "護符",
@@ -333,7 +333,7 @@ fn j7_changelog_readme_and_harness_notes() {
         "activating",
         "Jewel socket 1",
     ] {
-        assert!(top.contains(want), "Unreleased lacks {want}");
+        assert!(top.contains(want), "the notes above 0.1.0 lack {want}");
     }
     let readme = read("../../README.md");
     assert!(
