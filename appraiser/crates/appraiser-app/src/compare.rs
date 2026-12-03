@@ -23,7 +23,10 @@ pub const BUILD_FILE: &str = "build.txt";
 /// debug build, three runs, 2026-12-03): engine start 3.4–3.7 s (covered by the client's own
 /// `READY_TIMEOUT`), then `load` 1.3–1.5 s, `checkup_prepare` 0.15–0.22 s, `checkup_groups`
 /// 0.41–0.53 s. 30 s per call is twenty times the slowest; stated once and not tuned afterwards
-/// (edit 11). The Windows CI job prints the same lines.
+/// (edit 11). CI run 47028366856 (debug build): windows-latest start 3.2 s, `load` 0.54 s,
+/// `checkup_prepare` 0.07 s, `checkup_groups` 0.25 s, `compare_item` 0.19–0.25 s; macos-latest
+/// start 8.6 s, `load` 3.9 s, `checkup_prepare` 0.48 s, `checkup_groups` 1.0 s, `compare_item`
+/// 0.55–0.70 s. The slowest call is under a seventh of its timeout.
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// `compare_item` took 0.17–0.35 s in the same runs (ring: two slots; two-handed: one); 20 s,
 /// stated once (edit 11).
