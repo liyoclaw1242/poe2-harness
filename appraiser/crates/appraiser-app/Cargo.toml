@@ -24,6 +24,7 @@ test-support = ["appraiser-shell/test-support"]
 [dependencies]
 appraiser-core = { path = "../appraiser-core" }
 appraiser-data = { path = "../appraiser-data" }
+appraiser-engine = { path = "../appraiser-engine" }
 appraiser-net = { path = "../appraiser-net" }
 appraiser-shell = { path = "../appraiser-shell" }
 serde.workspace = true
@@ -41,3 +42,7 @@ appraiser-win = { path = "../appraiser-win" }
 appraiser-app = { path = ".", features = ["test-support"] }
 appraiser-net = { path = "../appraiser-net", features = ["mock"] }
 appraiser-cli = { path = "../appraiser-cli" }
+
+# EN8: the engine owns no top-level window (appraiser engine phase 1)
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

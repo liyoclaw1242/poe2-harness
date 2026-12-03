@@ -6,8 +6,9 @@ from this file's location unless given.
   release.py tag-check --tag appraiser-v0.1.0          VR2: the tag names the workspace version
   release.py notes [--version 0.1.0]                    VR3: the CHANGELOG entry (release notes)
   release.py notices --target T --pob DIR --out FILE    RL4: THIRD-PARTY-NOTICES.txt
-  release.py assemble --bin-dir D --data D --notices F --platform P --exe-suffix S --out-dir O
+  release.py assemble --bin-dir D --data D --engine D --notices F --platform P --exe-suffix S --out-dir O
   release.py check --zip Z --pob-commit SHA [--exe-suffix .exe]   RL3, RL4, RL6
+  release.py payload --pob DIR --harness DIR --out DIR  engine payload (appraiser engine phase 1)
   release.py sums --dir O                               RL5: SHA256SUMS.txt beside the zips
 """
 
@@ -16,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -30,6 +32,16 @@ PACK_FILES = ["bases.json", "meta.json", "mods.json", "stats.json", "uniques.jso
 DOCS = ["README.txt", "CHANGELOG.md", "LICENSE", "PRIVACY.md", "THIRD-PARTY-NOTICES.txt"]
 # RL4/RL6: build-machine paths that must not be in anything shipped
 FORBIDDEN = ["D:\\a\\", "C:\\Users\\", "/Users/", "/home/"]
+# appraiser engine phase 1 (docs/research/2026-12-03-appraiser-engine.md): the PoB payload at engine/
+ENGINE_DIR = "engine/"
+# runtime/lua is an allow-list (edit 3): no base64.lua (LGPL; replaced by the engine's MIT module),
+# no socket.lua, no lua-profiler.lua
+ENGINE_RUNTIME = ("dkjson.lua", "sha1/", "sha2.lua", "xml.lua")
+ENGINE_SRC_EXT = (".lua", ".txt", ".json")
+ENGINE_HARNESS = ("pob_headless.lua", "rpc.lua")
+# a payload is not complete without these
+ENGINE_REQUIRED = ["manifest.xml", "harness/pob_headless.lua", "harness/rpc.lua", "src/HeadlessWrapper.lua",
+                   "src/Launch.lua", "src/Modules/Common.lua", "runtime/lua/dkjson.lua", "runtime/lua/xml.lua"]
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense)([-._].*)?$", re.I)
 
 
@@ -52,6 +64,73 @@ def schema_version():
     if not m:
         fail("no SCHEMA_VERSION in appraiser-core/src/pack.rs")
     return int(m.group(1))
+
+
+def engine_rule(rel):
+    """None when `rel` (a path inside the payload, `/`-separated) may ship, else the reason it may not."""
+    parts = rel.split("/")
+    if not rel or rel.startswith("/") or "\\" in rel or ".." in parts or "" in parts:
+        return "unsafe path"
+    if rel == "manifest.xml":
+        return None
+    top = parts[0]
+    if top == "harness":
+        return None if len(parts) == 2 and parts[1] in ENGINE_HARNESS else "not a harness file"
+    if top == "runtime":
+        if parts[1:2] != ["lua"] or len(parts) < 3:
+            return "outside runtime/lua"
+        sub = "/".join(parts[2:])
+        if not any(sub == a or (a.endswith("/") and sub.startswith(a) and sub.endswith(".lua")) for a in ENGINE_RUNTIME):
+            return "runtime/lua file not in the allow-list"
+        return None
+    if top == "src":
+        if len(parts) > 1 and parts[1] == "Export":
+            return "src/Export"
+        if not rel.endswith(ENGINE_SRC_EXT):
+            return "not .lua/.txt/.json (tree art and other assets are left out)"
+        # PassiveTree.lua reads tree.lua; the JSON copy is not needed
+        if len(parts) == 4 and parts[1] == "TreeData" and parts[3] == "tree.json":
+            return "TreeData tree.json"
+        return None
+    return "outside src/, runtime/lua/, harness/ and manifest.xml"
+
+
+def payload_files(pob, harness):
+    """(source, payload path) for every payload file, sorted by payload path."""
+    pob, harness = Path(pob), Path(harness)
+    out = [(pob / "manifest.xml", "manifest.xml")]
+    for name in ENGINE_HARNESS:
+        out.append((harness / "lua" / name, "harness/" + name))
+    for root, rel_root in ((pob / "src", "src"), (pob / "runtime" / "lua", "runtime/lua")):
+        for p in sorted(root.rglob("*")):
+            if p.is_file():
+                rel = rel_root + "/" + p.relative_to(root).as_posix()
+                if engine_rule(rel) is None:
+                    out.append((p, rel))
+    return sorted(out, key=lambda t: t[1])
+
+
+def cmd_payload(a):
+    out = Path(a.out)
+    files = payload_files(a.pob, a.harness)
+    for src, _ in files:
+        if not src.is_file():
+            fail(f"missing {src}")
+    missing = [r for r in ENGINE_REQUIRED if r not in {rel for _, rel in files}]
+    if missing:
+        fail("payload incomplete: " + ", ".join(missing))
+    if out.exists():
+        if not (out / "manifest.xml").is_file():
+            fail(f"{out} exists and is not a payload; not overwriting")
+        shutil.rmtree(out)
+    size = 0
+    for src, rel in files:
+        dst = out / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        data = src.read_bytes()
+        dst.write_bytes(data)
+        size += len(data)
+    print(f"{out}: {len(files)} files, {size} bytes unpacked")
 
 
 def expected_entries(version, platform, exe_suffix):
@@ -88,7 +167,7 @@ def cmd_notes(a):
 # ---------------------------------------------------------------- RL4 notices
 
 
-def shipped_packages(target):
+def cargo_metadata(target):
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target],
         cwd=WORKSPACE,
@@ -97,7 +176,10 @@ def shipped_packages(target):
         text=True,
         encoding="utf-8",
     ).stdout
-    meta = json.loads(out)
+    return json.loads(out)
+
+
+def shipped_packages(meta):
     pkgs = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     members = set(meta["workspace_members"])
@@ -152,6 +234,39 @@ LICENSE_MARKERS = {
 }
 
 
+def lua_block(path, start, end):
+    """The lines of `path` from the first containing `start` up to (not including) the next containing `end`."""
+    lines = Path(path).read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+    i = next(n for n, l in enumerate(lines) if start in l)
+    j = next(n for n in range(i + 1, len(lines)) if end in lines[n])
+    return "\n".join(lines[i:j]).strip()
+
+
+def engine_notices(pob, meta):
+    """Appraiser engine (phase 1): LuaJIT (linked into appraiser-tray; vendored by the luajit-src crate, a
+    build dependency the crate list above does not reach), lua-utf8 (compiled in), and the MIT Lua files of
+    PoB's runtime that ship in engine/runtime/lua. Returns (title, text) pairs."""
+    pob = Path(pob)
+    srcs = sorted((p for p in meta["packages"] if p["name"] == "luajit-src"), key=lambda p: p["version"])
+    if not srcs:
+        fail("luajit-src not in cargo metadata")
+    luajit = Path(srcs[-1]["manifest_path"]).parent / "luajit2" / "COPYRIGHT"
+    luautf8 = REPO / "vendor" / "native" / "luautf8" / "LICENSE"
+    rt = pob / "runtime" / "lua"
+    for f in (luajit, luautf8, rt / "dkjson.lua", rt / "sha1" / "init.lua", rt / "sha2.lua"):
+        if not f.is_file():
+            fail(f"missing {f}")
+    return [
+        (f"LuaJIT (luajit-src {srcs[-1]['version']}), MIT licence", luajit.read_text(encoding="utf-8").replace("\r\n", "\n").strip()),
+        ("lua-utf8 (starwing/luautf8, lutf8lib.c), MIT licence", luautf8.read_text(encoding="utf-8").replace("\r\n", "\n").strip()),
+        ("dkjson.lua (engine/runtime/lua), MIT licence", lua_block(rt / "dkjson.lua", "David Kolf's JSON module", "--]==]")),
+        ("sha1 (engine/runtime/lua/sha1), MIT licence", lua_block(rt / "sha1" / "init.lua", "MIT LICENSE", "]]")),
+        ("sha2.lua (engine/runtime/lua), MIT licence", lua_block(rt / "sha2.lua", "-- sha2.lua", "-- DESCRIPTION:")
+         + "\n(the MIT licence text is the one above)"),
+        ("xml.lua and the Lua sources in engine/src", "Part of Path of Building Community (PoE2), under its MIT licence (section 1)."),
+    ]
+
+
 def spdx_ids(expr):
     return sorted(set(re.findall(r"[A-Za-z0-9.\-+]+", (expr or "").replace("WITH", " ").replace("OR", " ").replace("AND", " "))) - {"LLVM-exception"})
 
@@ -161,7 +276,8 @@ def cmd_notices(a):
     pob_license = next((p for p in sorted(pob.iterdir()) if p.name.lower().startswith("license")), None)
     if pob_license is None:
         fail(f"no LICENSE file in {pob}")
-    pkgs = shipped_packages(a.target)
+    meta = cargo_metadata(a.target)
+    pkgs = shipped_packages(meta)
     # distinct license texts, each with the crates that ship it
     texts = {}
     without = []
@@ -219,6 +335,10 @@ def cmd_notices(a):
             lines.append(f"{p['name']} {p['version']} ships no licence file; its licence {p.get('license')} is the text above for: {', '.join(got)}")
     if missing:
         fail("no licence text for: " + "; ".join(missing))
+    lines += ["", "4. Appraiser engine (Path of Building run inside appraiser-tray, engine/ folder)",
+              "-------------------------------------------------------------------------------", ""]
+    for title, text in engine_notices(a.pob, meta):
+        lines += [title, "", text, "", "-" * 72, ""]
     # every crate's licence has a full text: all identifiers of an AND expression, at least one
     # alternative of an OR expression (the one the crate is used under)
     ids = sorted({i for p in pkgs for i in spdx_ids(p.get("license"))})
@@ -259,6 +379,14 @@ def cmd_assemble(a):
         sources.append((docs[name], root + name))
     for f in PACK_FILES:
         sources.append((Path(a.data) / f, root + "data/" + f))
+    engine = Path(a.engine)
+    for p in sorted(engine.rglob("*")):
+        if p.is_file():
+            rel = p.relative_to(engine).as_posix()
+            why = engine_rule(rel)
+            if why:
+                fail(f"engine payload: {rel}: {why}")
+            sources.append((p, root + ENGINE_DIR + rel))
     for src, _ in sources:
         if not src.is_file():
             fail(f"missing {src}")
@@ -303,7 +431,15 @@ def cmd_check(a):
         print(f"{zpath.name}:")
         for i in z.infolist():
             print(f"  {i.file_size:>10}  {i.filename}")
-        extra = sorted(set(names) - set(want))
+        engine = [n for n in names if n.startswith(root + ENGINE_DIR)]
+        for n in engine:
+            why = engine_rule(n[len(root + ENGINE_DIR):])
+            if why:
+                errors.append(f"engine entry {n}: {why}")
+        absent_engine = [r for r in ENGINE_REQUIRED if root + ENGINE_DIR + r not in engine]
+        if absent_engine:
+            errors.append("missing engine entries: " + ", ".join(absent_engine))
+        extra = sorted(set(names) - set(want) - set(engine))
         absent = sorted(set(want) - set(names))
         if extra:
             errors.append("unexpected entries: " + ", ".join(extra))
@@ -329,6 +465,7 @@ def cmd_check(a):
         for e in errors:
             print("FAIL " + e, file=sys.stderr)
         sys.exit(1)
+    print(f"engine: {len(engine)} entries")
     print(f"ok: {len(names)} entries, meta pinned to {a.pob_commit[:12]}, schema {schema_version()}, no build-machine paths")
 
 
@@ -365,6 +502,7 @@ def main():
     s = sub.add_parser("assemble")
     s.add_argument("--bin-dir", required=True)
     s.add_argument("--data", required=True)
+    s.add_argument("--engine", required=True, help="the payload folder from `payload`")
     s.add_argument("--notices", required=True)
     s.add_argument("--platform", required=True)
     s.add_argument("--exe-suffix", default="")
@@ -375,6 +513,11 @@ def main():
     s.add_argument("--pob-commit", required=True)
     s.add_argument("--exe-suffix", default="")
     s.set_defaults(f=cmd_check)
+    s = sub.add_parser("payload")
+    s.add_argument("--pob", required=True, help="PathOfBuilding-PoE2 at the pin")
+    s.add_argument("--harness", required=True, help="the repository's harness/ folder")
+    s.add_argument("--out", required=True)
+    s.set_defaults(f=cmd_payload)
     s = sub.add_parser("sums")
     s.add_argument("--dir", required=True)
     s.set_defaults(f=cmd_sums)

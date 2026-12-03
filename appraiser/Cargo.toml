@@ -6,6 +6,7 @@ members = [
     "crates/appraiser-net",
     "crates/appraiser-cli",
     "crates/appraiser-datagen",
+    "crates/appraiser-engine",
     "crates/appraiser-shell",
     "crates/appraiser-win",
     "crates/appraiser-app",

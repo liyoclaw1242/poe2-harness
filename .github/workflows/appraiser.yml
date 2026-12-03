@@ -6,14 +6,27 @@ on:
   push:
     paths:
       - "appraiser/**"
+      - "harness/lua/**"
+      - "harness/tests/data/engine_reference.json"
       - ".github/workflows/appraiser.yml"
   pull_request:
     paths:
       - "appraiser/**"
+      - "harness/lua/**"
+      - "harness/tests/data/engine_reference.json"
       - ".github/workflows/appraiser.yml"
 
 permissions:
   contents: read
+
+env:
+  # appraiser engine phase 1 (edit 9): Path of Building at the release workflow's pin, and lua-utf8
+  # (compiled into appraiser-tray) at its pin
+  POB_COMMIT: 601768bd105869618c3d6581b883e5d7aeec91b2
+  POB_REPO: https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git
+  LUAUTF8_COMMIT: a845c5b7f89995b7e1f10e34608fd2fa37ea9d87
+  LUAUTF8_REPO: https://github.com/starwing/luautf8.git
+  PYTHONUTF8: "1"
 
 jobs:
   check:
@@ -34,6 +47,28 @@ jobs:
         run: |
           rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
           rustup default 1.95.0
+      # the pinned PoB as in appraiser-release.yml (fetched by SHA, read-only)
+      - name: Path of Building at the pin
+        working-directory: .
+        shell: bash
+        run: |
+          git init -q vendor/PathOfBuilding-PoE2
+          git -C vendor/PathOfBuilding-PoE2 remote add origin "$POB_REPO"
+          git -C vendor/PathOfBuilding-PoE2 fetch -q --depth 1 origin "$POB_COMMIT"
+          git -C vendor/PathOfBuilding-PoE2 checkout -q --detach FETCH_HEAD
+          head="$(git -C vendor/PathOfBuilding-PoE2 rev-parse HEAD)"
+          test "$head" = "$POB_COMMIT" || { echo "PoB is at $head, not $POB_COMMIT"; exit 1; }
+          chmod -R a-w vendor/PathOfBuilding-PoE2
+      - name: lua-utf8 at the pin
+        working-directory: .
+        shell: bash
+        run: |
+          git init -q vendor/native/luautf8
+          git -C vendor/native/luautf8 remote add origin "$LUAUTF8_REPO"
+          git -C vendor/native/luautf8 fetch -q --depth 1 origin "$LUAUTF8_COMMIT"
+          git -C vendor/native/luautf8 checkout -q --detach FETCH_HEAD
+          head="$(git -C vendor/native/luautf8 rev-parse HEAD)"
+          test "$head" = "$LUAUTF8_COMMIT" || { echo "lua-utf8 is at $head, not $LUAUTF8_COMMIT"; exit 1; }
       # cr1 runs `cargo tree --target all --offline`, which needs every target's crates in the
       # local registry; a plain build only downloads the host's
       - name: Fetch
@@ -44,8 +79,21 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build
         run: cargo build --workspace
-      # the datagen tests read vendor/PathOfBuilding-PoE2, which the runner does not have;
-      # they are skipped by name and nothing else is
+      # EN2, EN11: the engine payload from the pinned PoB, and the engine's results on the sunder
+      # example against the committed harness reference (the reference is regenerated locally only)
+      - name: Engine payload
+        shell: bash
+        run: |
+          # macOS runners may have python3 only; Windows runners have python
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" release/release.py payload --pob ../vendor/PathOfBuilding-PoE2 --harness ../harness --out target/engine-payload
+          p="$(pwd)/target/engine-payload"
+          if command -v cygpath >/dev/null; then p="$(cygpath -w "$p")"; fi
+          echo "APPRAISER_ENGINE_PAYLOAD=$p" >> "$GITHUB_ENV"
+      - name: Engine parity
+        run: cargo test -p appraiser-app --test engine -- --nocapture en2_
+      # the datagen tests run in the release workflow (edit 10 of the engine gates); here they are
+      # skipped by name and nothing else is
       - name: Test
         run: >
           cargo test --workspace --
@@ -60,5 +108,6 @@ jobs:
           --skip ti8_round_trip_mid_range_finds_each_tier
           --skip ti9_d8_production_local_rule_agrees_with_d7
           --skip cf2_bases_export_sub_type_and_quarterstaves_map
+          --skip d10_luajit_pack_equals_the_lua54_hashes
       - name: Self-test
         run: cargo run -p appraiser-app --bin appraiser-tray -- --self-test

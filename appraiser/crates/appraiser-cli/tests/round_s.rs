@@ -164,6 +164,22 @@ fn rl4_rl6_the_zip_check_on_a_stand_in_zip() {
         )
     };
     std::fs::write(data.join("meta.json"), meta(pin)).unwrap();
+    // appraiser engine phase 1: a stand-in payload (the files `check` requires)
+    let engine = dir.join("engine");
+    for f in [
+        "manifest.xml",
+        "harness/pob_headless.lua",
+        "harness/rpc.lua",
+        "src/HeadlessWrapper.lua",
+        "src/Launch.lua",
+        "src/Modules/Common.lua",
+        "runtime/lua/dkjson.lua",
+        "runtime/lua/xml.lua",
+    ] {
+        let p = engine.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "-- stand-in\n").unwrap();
+    }
     let notices = dir.join("NOTICES.txt");
     std::fs::write(&notices, "notices\n").unwrap();
     let out = dir.join("dist");
@@ -178,6 +194,8 @@ fn rl4_rl6_the_zip_check_on_a_stand_in_zip() {
             "windows-x64",
             "--data",
             data.to_str().unwrap(),
+            "--engine",
+            engine.to_str().unwrap(),
             "--notices",
             notices.to_str().unwrap(),
             "--out-dir",
@@ -215,12 +233,69 @@ fn rl4_rl6_the_zip_check_on_a_stand_in_zip() {
         "PRIVACY.md",
         "THIRD-PARTY-NOTICES.txt",
         "data/meta.json",
+        "engine/manifest.xml",
+        "engine/harness/rpc.lua",
+        "engine/runtime/lua/dkjson.lua",
     ] {
         assert!(
             listing.contains(&format!("appraiser-{v}-windows-x64/{e}")),
             "{e} in {listing}"
         );
     }
+    // engine entries outside the payload rules fail the check (the LGPL base64.lua, tree art,
+    // src/Export), and so does a payload without its required files
+    for (extra, why) in [
+        ("engine/runtime/lua/base64.lua", "allow-list"),
+        ("engine/runtime/lua/socket.lua", "allow-list"),
+        ("engine/src/TreeData/0_4/skills.png", "not .lua/.txt/.json"),
+        ("engine/src/Export/Main.lua", "src/Export"),
+        ("engine/src/TreeData/0_4/tree.json", "tree.json"),
+    ] {
+        let zip = assemble(&out);
+        let name = format!("appraiser-{v}-windows-x64/{extra}");
+        let add = std::process::Command::new("python3")
+            .args([
+                "-I",
+                "-c",
+                "import sys, zipfile; zipfile.ZipFile(sys.argv[1], 'a').writestr(sys.argv[2], 'x')",
+                zip.to_str().unwrap(),
+                &name,
+            ])
+            .status()
+            .unwrap();
+        assert!(add.success());
+        let o = check(&zip);
+        assert!(!o.status.success(), "{extra} passed");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(why), "{extra}: {err}");
+    }
+    std::fs::remove_file(engine.join("runtime/lua/xml.lua")).unwrap();
+    let zip = assemble(&out);
+    let o = check(&zip);
+    assert!(!o.status.success(), "a payload without xml.lua passed");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("missing engine entries"));
+    std::fs::write(engine.join("runtime/lua/xml.lua"), "-- stand-in\n").unwrap();
+    // assemble itself refuses a payload file outside the rules
+    std::fs::write(engine.join("runtime/lua/base64.lua"), "x").unwrap();
+    let o = script(&[
+        "assemble",
+        "--bin-dir",
+        bin.to_str().unwrap(),
+        "--exe-suffix",
+        ".exe",
+        "--platform",
+        "windows-x64",
+        "--data",
+        data.to_str().unwrap(),
+        "--engine",
+        engine.to_str().unwrap(),
+        "--notices",
+        notices.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+    ]);
+    assert!(!o.status.success(), "assemble took base64.lua");
+    std::fs::remove_file(engine.join("runtime/lua/base64.lua")).unwrap();
     // a build-machine path in an exe fails, in UTF-8 and in UTF-16
     let home = format!("{}{}", "C:\\Users", "\\someone\\.cargo");
     let utf16: Vec<u8> = home.encode_utf16().flat_map(u16::to_le_bytes).collect();

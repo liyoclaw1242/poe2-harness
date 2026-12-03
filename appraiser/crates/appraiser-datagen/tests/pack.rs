@@ -617,3 +617,52 @@ fn cf2_bases_export_sub_type_and_quarterstaves_map() {
     let classes: HashSet<&str> = pack.bases().iter().filter_map(class_for_base).collect();
     assert!(classes.contains("Quarterstaves") && classes.contains("Staves"));
 }
+
+/// Appraiser engine, phase 1, EN10 / edit 10: datagen moved from mlua `lua54` to `luajit` (the
+/// engine's backend, one mlua backend in the workspace). Before the switch the pack was generated on
+/// the pinned PoB (601768bd) with lua54 and these SHA-256 were recorded; the luajit pack must give
+/// the same bytes. meta.json is hashed without `generated_at`, as compact JSON with sorted keys.
+#[test]
+fn d10_luajit_pack_equals_the_lua54_hashes() {
+    use sha2::{Digest, Sha256};
+    const LUA54: [(&str, &str); 5] = [
+        (
+            "stats.json",
+            "4ae0e9208ef84df4db18f2ea931adb6e4efb3d1b6d89e94d27322717df38d508",
+        ),
+        (
+            "mods.json",
+            "e89050ae700238158b9cccd2cdb9f49059778deb7101fdd7a3844572b1947df3",
+        ),
+        (
+            "bases.json",
+            "18e20f825fa311017ccf920f53f7b6085165e86f53e662b0352311ffe62a056d",
+        ),
+        (
+            "uniques.json",
+            "4113014dd69505c80b5db5de740deb4d26be2d1729df55f571bfffe9b881b0bb",
+        ),
+        (
+            "meta.json",
+            "9e93a392526b2a8e879f3867bef44efc93dcdf00ef9616c3de43134061cd7713",
+        ),
+    ];
+    let hex = |b: &[u8]| -> String {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    for (file, want) in LUA54 {
+        let bytes = if file == "meta.json" {
+            let mut m = read_json(file);
+            m.as_object_mut().unwrap().remove("generated_at");
+            let sorted: std::collections::BTreeMap<String, Value> =
+                m.as_object().unwrap().clone().into_iter().collect();
+            serde_json::to_vec(&sorted).unwrap()
+        } else {
+            std::fs::read(pack_dir().join(file)).unwrap()
+        };
+        assert_eq!(hex(&bytes), want, "{file} differs from the lua54 pack");
+    }
+}

@@ -404,6 +404,12 @@ fn checkout_pack() -> Option<PathBuf> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // appraiser engine phase 1: `--engine <payload>` runs Path of Building on stdin/stdout and
+    // nothing else (no window, tray icon, hotkey, instance lock or network); checked before
+    // tauri's context and the instance lock
+    if let Some(code) = appraiser_engine::dispatch(&args) {
+        std::process::exit(code);
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("{}", version_line());
         return;

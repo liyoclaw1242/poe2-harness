@@ -7,8 +7,15 @@
 --
 -- Usage (cwd must be PoB's src/ directory):
 --   luajit pob_headless.lua            -> JSON-lines RPC on stdin/stdout
+--
+-- Under the appraiser engine (appraiser/crates/appraiser-engine) the host sets the global POB_HOST
+-- and provides Inflate/Deflate, `lua-utf8` and `base64` itself: ffi is never required, no C module
+-- path is added, and the host's package setup is kept. With POB_HOST unset nothing here changes.
 
-local HARNESS_DIR = (debug.getinfo(1, "S").source:sub(2):match("(.*/)")) or "./"
+local HARNESS_DIR = (debug.getinfo(1, "S").source:sub(2):match("(.*[/\\])")) or "./"
+local HOST = POB_HOST
+-- the host's functions, kept before HeadlessWrapper's _SimpleGraphic stubs overwrite the globals
+local hostInflate, hostDeflate = Inflate, Deflate
 
 ---------------------------------------------------------------------------
 -- Source preprocessing
@@ -98,6 +105,10 @@ end)
 ---------------------------------------------------------------------------
 -- zlib via FFI
 ---------------------------------------------------------------------------
+local inflateData, deflateData
+if HOST then
+	inflateData, deflateData = hostInflate, hostDeflate
+else
 local ffi = require("ffi")
 ffi.cdef([[
 typedef struct z_stream_s {
@@ -140,7 +151,7 @@ local function pump(strm, step)
 	end
 end
 
-local function inflateData(data)
+function inflateData(data)
 	local strm = zstream(data)
 	-- 15 + 32: auto-detect zlib or gzip header
 	if zlib.inflateInit2_(strm, 47, zlib.zlibVersion(), ffi.sizeof(strm)) ~= 0 then
@@ -151,7 +162,7 @@ local function inflateData(data)
 	return out
 end
 
-local function deflateData(data, isGzip)
+function deflateData(data, isGzip)
 	local strm = zstream(data)
 	local bits = isGzip and 31 or 15
 	if zlib.deflateInit2_(strm, 9, 8, bits, 8, 0, zlib.zlibVersion(), ffi.sizeof(strm)) ~= 0 then
@@ -161,12 +172,15 @@ local function deflateData(data, isGzip)
 	zlib.deflateEnd(strm)
 	return out
 end
+end
 
 ---------------------------------------------------------------------------
 -- Boot PoB
 ---------------------------------------------------------------------------
 package.path = "../runtime/lua/?.lua;../runtime/lua/?/init.lua;./?.lua;" .. package.path
-package.cpath = HARNESS_DIR .. "../../vendor/native/?.so;" .. package.cpath
+if not HOST then
+	package.cpath = HARNESS_DIR .. "../../vendor/native/?.so;" .. package.cpath
+end
 
 local realStdout = io.stdout
 local function log(...)

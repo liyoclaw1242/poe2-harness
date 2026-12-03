@@ -27,6 +27,9 @@ env:
   # RL3: the Path of Building commit the data pack is generated from (the local pack's commit)
   POB_COMMIT: 601768bd105869618c3d6581b883e5d7aeec91b2
   POB_REPO: https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git
+  # appraiser engine phase 1: lua-utf8, compiled into appraiser-tray, at its pin
+  LUAUTF8_COMMIT: a845c5b7f89995b7e1f10e34608fd2fa37ea9d87
+  LUAUTF8_REPO: https://github.com/starwing/luautf8.git
   PLATFORM: windows-x64
   # release.py reads cargo output and licence files as UTF-8; Windows Python defaults to cp1252
   PYTHONUTF8: "1"
@@ -76,6 +79,16 @@ jobs:
           head="$(git -C vendor/PathOfBuilding-PoE2 rev-parse HEAD)"
           test "$head" = "$POB_COMMIT" || { echo "PoB is at $head, not $POB_COMMIT"; exit 1; }
           chmod -R a-w vendor/PathOfBuilding-PoE2
+      - &luautf8
+        name: lua-utf8 at the pin
+        working-directory: .
+        run: |
+          git init -q vendor/native/luautf8
+          git -C vendor/native/luautf8 remote add origin "$LUAUTF8_REPO"
+          git -C vendor/native/luautf8 fetch -q --depth 1 origin "$LUAUTF8_COMMIT"
+          git -C vendor/native/luautf8 checkout -q --detach FETCH_HEAD
+          head="$(git -C vendor/native/luautf8 rev-parse HEAD)"
+          test "$head" = "$LUAUTF8_COMMIT" || { echo "lua-utf8 is at $head, not $LUAUTF8_COMMIT"; exit 1; }
       - &fetch
         name: Fetch
         run: cargo fetch --locked
@@ -89,6 +102,12 @@ jobs:
       - &pack
         name: Generate the data pack
         run: cargo run --locked -p appraiser-datagen -- --pob ../vendor/PathOfBuilding-PoE2 --out data/generated
+      # appraiser engine phase 1: PoB's Lua and the harness Lua, shipped at engine/ in the zip
+      - &payload
+        name: Engine payload
+        run: |
+          python release/release.py payload --pob ../vendor/PathOfBuilding-PoE2 --harness ../harness --out target/engine-payload
+          echo "APPRAISER_ENGINE_PAYLOAD=$(cygpath -w "$(pwd)/target/engine-payload")" >> "$GITHUB_ENV"
       # RL3: here the datagen tests run too (PoB is present), nothing is skipped
       - &test
         name: Test
@@ -127,7 +146,8 @@ jobs:
         name: Assemble the zip
         run: >
           python release/release.py assemble --bin-dir target/release --exe-suffix .exe
-          --platform "$PLATFORM" --data data/generated --notices target/THIRD-PARTY-NOTICES.txt
+          --platform "$PLATFORM" --data data/generated --engine target/engine-payload
+          --notices target/THIRD-PARTY-NOTICES.txt
           --out-dir dist
       # RL3, RL4, RL6: the listing (fails on any unexpected entry), the meta pin and schema, and
       # no build-machine path in the exes or any text file
@@ -169,10 +189,12 @@ jobs:
       - *toolchain
       - *remap
       - *pob
+      - *luautf8
       - *fetch
       - *fmt
       - *clippy
       - *pack
+      - *payload
       - *test
       - *selftest
       - *release

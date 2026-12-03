@@ -117,3 +117,19 @@ zh-TW items.
    Windows the child owns no top-level window; without `--engine` the existing tests pass.
 
 Gates approved with these edits by Opus on 2026-12-03 (Fable rate-limited until 2026-12-05; owner allowed Opus).
+
+## Amendments from the code review (Opus, 2026-12-03; binding)
+(a) EN10/mlua: appraiser-datagen and appraiser-engine both use mlua 0.12 (`luajit`, `vendored`; mlua-sys 0.14,
+luajit-src 210.7.x), because PoB at the pin uses `?.` safe navigation (Modules/ModParser.lua:6164) that luajit-src
+210.5.x (mlua 0.10) does not parse. The datagen pack generated with LuaJIT equals the SHA-256 recorded from the
+lua54/mlua 0.10 pack on the same pin (test `d10_luajit_pack_equals_the_lua54_hashes`); a PoB pin bump re-records them
+from a lua54 run, or stops and reports.
+(b) Edit 4, last sentence (replaces): lutf8lib.c compiles against the headers of the LuaJIT mlua-sys links: build.rs
+takes `include_dir()` from a `luajit-src` build-dependency pinned with `=` to the one version in Cargo.lock (mlua-sys
+0.14 exports no `DEP_LUA_INCLUDE`); nothing of that build is linked; bumping mlua-sys means bumping the pin.
+(c) Edit 5 (replaces the "throws" clause): an item whose calculation throws in a slot returns ok:true with that slot's
+row carrying `error` (IC1); a command that throws (e.g. `load` of a code that does not decode) returns ok:false; after
+each the next request works and the engine is not restarted.
+(d) EN9: "the zip grows by at most 10 MB" reads "the engine payload is at most 10 MB zipped".
+
+Code review: passed by Opus on 2026-12-03 (after one FAIL round); Windows behaviour (EN11, binary stdio, no-window) is shown only by the Windows CI job.

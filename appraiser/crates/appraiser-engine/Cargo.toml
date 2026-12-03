@@ -1,0 +1,22 @@
+[package]
+name = "appraiser-engine"
+description = "Path of Building inside `appraiser-tray --engine`: the LuaJIT host and its client (phase 1, no UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+serde_json.workspace = true
+mlua = { version = "0.12", features = ["luajit", "vendored"] }
+flate2 = "1"
+
+[build-dependencies]
+cc = "1"
+# lua-utf8 is compiled against this LuaJIT's headers: the exact release mlua-sys (vendored) links
+luajit-src = "=210.7.5"
+
+[dev-dependencies]
+sha2 = "0.11"

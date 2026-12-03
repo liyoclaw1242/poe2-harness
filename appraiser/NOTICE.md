@@ -5,7 +5,8 @@ The appraiser is part of this repository and is licensed under the MIT licence (
 ## Path of Building Community (PoE2)
 
 Path of Building Community, `vendor/PathOfBuilding-PoE2` (MIT licence), was consulted and is read
-by the development tool `appraiser-datagen`; it is never modified, copied into this tree or shipped.
+by the development tool `appraiser-datagen`; it is never modified or copied into this tree. Its Lua
+sources ship unmodified in the release zip's `engine/` folder (see "Appraiser engine" below).
 Files consulted:
 
 - `src/Classes/TradeQueryRateLimiter.lua`: the rate limiter's model (policy, rule and state headers,
@@ -18,6 +19,18 @@ Files consulted:
   `src/Data/ModCorrupted.lua`, `src/Data/ModRunes.lua`, `src/Data/ModVeiled.lua`,
   `src/Data/ModItemExclusive.lua`, `src/Data/Bases/*.lua`: read by `appraiser-datagen` to build the
   local data pack.
+
+## Appraiser engine (phase 1)
+
+`appraiser-tray --engine <payload>` runs Path of Building inside LuaJIT (MIT; through `mlua`,
+vendored by `luajit-src`) with the repository's `harness/lua/pob_headless.lua` and `rpc.lua`. The
+payload (`release.py payload`, the zip's `engine/` folder) holds PoB's `src/` Lua, text and JSON
+files (no `Export/`, no tree art), PoB's `manifest.xml`, and from `runtime/lua` only the MIT files
+`dkjson.lua`, `sha1/`, `sha2.lua` and `xml.lua`. PoB's LGPL `runtime/lua/base64.lua` is not shipped:
+`crates/appraiser-engine/src/base64.rs` is an MIT implementation written from RFC 4648 (a test reads
+the LGPL file from vendor/ as a black-box oracle only). lua-utf8 (starwing/luautf8, MIT) is compiled
+in from `vendor/native/luautf8/lutf8lib.c`; zlib is `flate2`. Their notices are in
+THIRD-PARTY-NOTICES.txt.
 
 ## Traditional Chinese client strings (Exiled Exchange 2)
 

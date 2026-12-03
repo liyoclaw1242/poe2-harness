@@ -2,8 +2,10 @@
 -- One request per stdin line: {"id":1,"cmd":"stats",...}
 -- One response per stdout line: {"id":1,"ok":true,"result":...}
 -- Run with cwd = PoB src/.
+-- Under the appraiser engine (global POB_HOST set by the host) `eval` does not exist and `load` reads no
+-- file path; every other command is the same.
 
-local HARNESS_DIR = (debug.getinfo(1, "S").source:sub(2):match("(.*/)")) or "./"
+local HARNESS_DIR = (debug.getinfo(1, "S").source:sub(2):match("(.*[/\\])")) or "./"
 local pob = dofile(HARNESS_DIR .. "pob_headless.lua")
 local json = require("dkjson")
 local out = pob.stdout
@@ -268,6 +270,7 @@ function commands.load(req)
 		if not xml or xml == "" then error("could not decode share code") end
 	end
 	if not xml and req.path then
+		if POB_HOST then error("load from a file path is not available in the engine") end
 		local f = assert(io.open(req.path, "rb"))
 		xml = f:read("*a")
 		f:close()
@@ -4060,6 +4063,9 @@ function commands.eval(req)
 	setfenv(f, setmetatable({ recalc = recalc, skillDps = skillDps, req = req }, { __index = _G }))
 	return f()
 end
+
+-- the engine runs no code sent to it
+if POB_HOST then commands.eval = nil end
 
 function commands.ping()
 	return { pong = true, version = launch.versionNumber }
