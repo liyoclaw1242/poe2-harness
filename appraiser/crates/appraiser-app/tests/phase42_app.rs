@@ -660,18 +660,21 @@ fn b10_3_style_rules() {
 }
 
 /// B10-5: the measuring script is injected only under the `layout-check` feature, which is off
-/// by default and absent from CI.
+/// by default and absent from CI. The Windows smoke test (feature `smoke`, CI only) also injects
+/// its painted signal and a command burst, from its own feature-gated module only.
 #[test]
 fn b10_5_layout_injection_only_under_the_feature() {
     for e in std::fs::read_dir(crate_dir().join("src")).unwrap() {
         let p = e.unwrap().path();
         let t = std::fs::read_to_string(&p).unwrap();
-        if p.file_name().unwrap() != "layout_check.rs" {
+        let name = p.file_name().unwrap();
+        if name != "layout_check.rs" && name != "smoke_run.rs" {
             assert!(!t.contains(".eval("), "{} injects script", p.display());
         }
     }
     let main = std::fs::read_to_string(crate_dir().join("src/main.rs")).unwrap();
     assert!(main.contains("#[cfg(feature = \"layout-check\")]\nmod layout_check;"));
+    assert!(main.contains("#[cfg(feature = \"smoke\")]\nmod smoke_run;"));
     let manifest = std::fs::read_to_string(crate_dir().join("Cargo.toml")).unwrap();
     assert!(manifest.contains("layout-check = []"));
     assert!(!manifest.contains("default = [\"layout-check\""));

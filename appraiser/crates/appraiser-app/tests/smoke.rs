@@ -314,6 +314,10 @@ fn ws2_stable_needs_three_equal_samples() {
     assert!(stable(&[r, r, r]).pass);
     assert!(!stable(&[r, r]).pass);
     assert!(!stable(&[r, Some(Rect::new(1000, 400, 136, 160)), r]).pass);
+    // settling once is fine: the last three agree
+    let moved = Some(Rect::new(1000, 401, 128, 160));
+    assert!(stable(&[r, moved, moved, moved]).pass);
+    assert!(!stable(&[r, moved, r, moved, r]).pass);
 }
 
 #[test]

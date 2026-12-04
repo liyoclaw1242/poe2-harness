@@ -515,13 +515,16 @@ mod win {
             cs.push(focus_check(&obs, state));
         }
         if ok {
-            // no resize loop: the same rectangle in three samples
+            // no resize loop: the last three samples agree
             let mut samples = Vec::new();
-            for i in 0..3 {
+            for i in 0..smoke::STABLE_MAX_SAMPLES {
                 if i > 0 {
                     sleep(smoke::STABLE_SAMPLE_MS);
                 }
                 samples.push(observe(hwnd).rect);
+                if stable(&samples).pass {
+                    break;
+                }
             }
             cs.push(stable(&samples));
             // the pixels, once the window has settled
@@ -600,6 +603,11 @@ mod win {
             let mut g = REPORT.lock().unwrap_or_else(|e| e.into_inner());
             let r = g.get_or_insert_with(Report::default);
             r.record(rec);
+            if r.notes.is_empty() {
+                if let Ok(d) = std::fs::read_to_string(c.out.join("decoy.txt")) {
+                    r.notes.push(format!("decoy foreground: {d}"));
+                }
+            }
             r.foreground = if c.control.injected() || !c.control.real_game_seen() {
                 "injected".into()
             } else {

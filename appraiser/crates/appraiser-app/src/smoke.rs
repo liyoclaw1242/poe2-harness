@@ -466,9 +466,16 @@ pub fn pixel_checks(
     v
 }
 
-/// Three rectangles sampled `STABLE_SAMPLE_MS` apart agree (no resize loop).
+/// At most this many samples are taken for `stable`.
+pub const STABLE_MAX_SAMPLES: usize = 8;
+
+/// The last three rectangles, sampled `STABLE_SAMPLE_MS` apart, agree (a window still settling
+/// after a size report may move once; a resize loop never settles).
 pub fn stable(samples: &[Option<Rect>]) -> Check {
-    let ok = samples.len() >= 3 && samples.windows(2).all(|w| w[0] == w[1]);
+    let ok = samples.len() >= 3
+        && samples[samples.len() - 3..]
+            .windows(2)
+            .all(|w| w[0] == w[1]);
     Check::gate(
         "stable",
         ok,
@@ -575,6 +582,8 @@ pub struct Report {
     pub reason: Option<String>,
     /// Whether any pixel check ran (the capture worked at least once).
     pub pixels_ran: bool,
+    /// Facts about the run (how the decoy took the foreground).
+    pub notes: Vec<String>,
 }
 
 impl Report {
@@ -607,6 +616,7 @@ impl Report {
             "failed_step": self.failed_step,
             "reason": self.reason,
             "pass": self.failed_step.is_none(),
+            "notes": self.notes,
             "steps": self.steps.iter().map(StepRecord::to_json).collect::<Vec<_>>(),
         })
     }

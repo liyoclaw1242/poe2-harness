@@ -802,29 +802,16 @@ fn main() {
     #[cfg(not(feature = "smoke"))]
     let quiet = false;
     #[cfg(feature = "smoke")]
-    if let Some(d) = smoke {
-        run(
-            &args,
-            Some(d.settings_dir),
-            Some(d.cache_dir),
-            Some(d.data_dir),
-            quiet,
-            context,
-        );
-        return;
-    }
-    run(&args, None, None, None, quiet, context);
-}
-
-/// The application, with the smoke test's folders when given.
-fn run(
-    args: &[String],
-    smoke_settings: Option<PathBuf>,
-    smoke_cache: Option<PathBuf>,
-    smoke_data: Option<PathBuf>,
-    quiet: bool,
-    context: tauri::Context<tauri::Wry>,
-) {
+    let (smoke_settings, smoke_cache, smoke_data) = match smoke {
+        Some(d) => (Some(d.settings_dir), Some(d.cache_dir), Some(d.data_dir)),
+        None => (None, None, None),
+    };
+    #[cfg(not(feature = "smoke"))]
+    let (smoke_settings, smoke_cache, smoke_data): (
+        Option<PathBuf>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    ) = (None, None, None);
     let vars: HashMap<String, String> = std::env::vars().collect();
     let Some(settings_dir) =
         smoke_settings.or_else(|| appraiser_shell::settings::config_dir(&vars))
@@ -851,7 +838,7 @@ fn run(
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf));
     let checkout = checkout_pack();
-    let cli_dir = arg_value(args, "--data-dir").map(PathBuf::from);
+    let cli_dir = arg_value(&args, "--data-dir").map(PathBuf::from);
     let data_dir = smoke_data.or_else(|| {
         appraiser_shell::datadir::resolve(
             cli_dir.as_deref(),

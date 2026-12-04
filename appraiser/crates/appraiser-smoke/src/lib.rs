@@ -26,14 +26,17 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, RGN_ERROR, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows,
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-    IsWindowVisible, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, ShowWindow, SystemParametersInfoW, TranslateMessage, ASFW_ANY, GWL_EXSTYLE,
-    MSG, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_SHOW,
-    WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_POPUP, WS_VISIBLE,
+    AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DefWindowProcW, DispatchMessageW,
+    EnumChildWindows, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, SwitchToThisWindow,
+    SystemParametersInfoW, TranslateMessage, ASFW_ANY, GWL_EXSTYLE, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SPIF_SENDCHANGE, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE,
+    WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_POPUP, WS_VISIBLE,
 };
 
 /// The decoy's colour as (red, green, blue).
@@ -265,6 +268,49 @@ unsafe extern "system" fn decoy_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+/// Brings the decoy to the front on a runner, where a new process is often refused the
+/// foreground: a plain request, then with this thread's input attached to the foreground
+/// window's thread, then a minimize and restore, then SwitchToThisWindow. Returns which one
+/// worked (or "refused").
+fn take_foreground(h: HWND) -> String {
+    // SAFETY: plain window-manager calls on this process's own window; the input attach is
+    // undone right after the request on every path.
+    unsafe {
+        let front = || GetForegroundWindow() == h;
+        let _ = SetForegroundWindow(h);
+        if front() {
+            return "plain".into();
+        }
+        let fg = GetForegroundWindow();
+        let me = GetCurrentThreadId();
+        let other = if fg.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg, None)
+        };
+        if other != 0 && other != me {
+            let _ = AttachThreadInput(me, other, true);
+            let _ = BringWindowToTop(h);
+            let _ = SetForegroundWindow(h);
+            let _ = AttachThreadInput(me, other, false);
+            if front() {
+                return "attached".into();
+            }
+        }
+        let _ = ShowWindow(h, SW_MINIMIZE);
+        let _ = ShowWindow(h, SW_RESTORE);
+        let _ = SetForegroundWindow(h);
+        if front() {
+            return "restored".into();
+        }
+        SwitchToThisWindow(h, true);
+        if front() {
+            return "switched".into();
+        }
+        format!("refused (foreground {:?})", fg.0)
+    }
+}
+
 /// Runs the decoy: a full-screen window of one colour titled `title`, in front, until the parent
 /// process `parent_pid` ends or the window is closed. Returns the exit code.
 pub fn run_decoy(title: &str, parent_pid: u32) -> i32 {
@@ -308,7 +354,14 @@ pub fn run_decoy(title: &str, parent_pid: u32) -> i32 {
             return 3;
         };
         let _ = ShowWindow(h, SW_SHOW);
-        let _ = SetForegroundWindow(h);
+        let how = take_foreground(h);
+        // what happened, for the smoke run's report (beside this copy of the binary)
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+        {
+            let _ = std::fs::write(dir.join("decoy.txt"), how);
+        }
         let _ = SetTimer(Some(h), 1, 500, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
