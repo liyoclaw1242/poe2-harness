@@ -79,6 +79,8 @@ pub struct FakePlatform {
     pub foreground_reads: Arc<std::sync::atomic::AtomicUsize>,
     /// Answers `has_real_cursor` with false (the development platform's case).
     pub no_real_cursor: bool,
+    /// When set, the cursor comes from here (shared with the test, which moves it).
+    pub cursor_shared: Option<std::sync::Arc<Mutex<Point>>>,
 }
 
 impl FakePlatform {
@@ -174,7 +176,10 @@ impl Platform for FakePlatform {
         Ok(())
     }
     fn cursor(&self) -> Point {
-        self.cursor
+        match &self.cursor_shared {
+            Some(c) => *c.lock().unwrap_or_else(|e| e.into_inner()),
+            None => self.cursor,
+        }
     }
     fn work_area_at(&self, p: Point) -> Rect {
         self.monitors

@@ -235,12 +235,16 @@ test("audit: the collapsed bubble carries Pin, the wider search, Link copied, th
   assert.equal(texts(ex).at(-1), "refused", "in Details too");
 });
 
-test("audit: Enter in a typed bound commits it before the search; other keys in an input do nothing", () => {
+test("audit: Enter in a typed bound commits it, then searches once the commit answered; no second change on blur", async () => {
   const doc = new FakeDocument();
   const root = doc.createElement("div");
   const order = [];
+  let answer;
   const d = { tag: "input", cls: "bound min", type: "number", step: 1, value: 3, bound: { index: 0, which: "min", other: null }, children: [] };
-  mount(doc, root, d, (a) => order.push(a.action));
+  mount(doc, root, d, (a) => {
+    order.push(a.action);
+    return new Promise((r) => (answer = r));
+  });
   const input = root.children[0];
   input.value = "50";
   const panelKey = (k) => (k === "Enter" ? { action: "search" } : k === "Escape" ? { action: "escape" } : null);
@@ -248,27 +252,38 @@ test("audit: Enter in a typed bound commits it before the search; other keys in 
   const acted = onPanelKey({ key: "Enter", target: input, preventDefault: () => (prevented = true) }, panelKey, (a) => order.push(a.action));
   assert.equal(acted, true);
   assert.ok(prevented);
-  assert.deepEqual(order, ["set_bound", "search"], "the bound first");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(order, ["set_bound"], "the search waits for the commit's answer");
+  answer();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(order, ["set_bound", "search"]);
+  // the native change on blur with the same value sends nothing again
+  input.dispatch("change");
+  assert.deepEqual(order, ["set_bound", "search"]);
   assert.equal(onPanelKey({ key: "a", target: input, preventDefault() {} }, panelKey, () => order.push("x")), false);
   assert.deepEqual(order, ["set_bound", "search"]);
 });
 
-test("audit: a focused bound keeps what was typed and its focus across a re-render", () => {
+test("audit: a focused bound keeps what was typed and its focus across a re-render of the same bubble only", () => {
   const doc = new FakeDocument();
   const root = doc.createElement("div");
   const desc = (v) => ({ tag: "div", children: [{ tag: "input", cls: "bound min", type: "number", step: 1, value: v, bound: { index: 2, which: "min", other: null }, children: [] }] });
-  mount(doc, root, desc(3), () => {});
+  mount(doc, root, desc(3), () => {}, 1);
   const first = root.children[0].children[0];
   first.focus();
   first.value = "4";
-  mount(doc, root, desc(3), () => {});
+  mount(doc, root, desc(3), () => {}, 1);
   const again = root.children[0].children[0];
   assert.notEqual(again, first, "a new element");
   assert.equal(again.value, "4", "the typed value stays");
   assert.equal(doc.activeElement, again, "and the focus");
+  // a new bubble (another generation): its own value
+  again.value = "5";
+  mount(doc, root, desc(9), () => {}, 2);
+  assert.equal(root.children[0].children[0].value, "9");
   // nothing focused: the rendered value
   doc.activeElement = null;
-  mount(doc, root, desc(7), () => {});
+  mount(doc, root, desc(7), () => {}, 2);
   assert.equal(root.children[0].children[0].value, "7");
 });
 

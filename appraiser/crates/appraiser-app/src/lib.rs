@@ -142,6 +142,9 @@ pub const NO_ITEM_KEY: &str = "msg.no_item";
 
 /// Default panel height used to place it before the first frame.
 pub const PANEL_HEIGHT: i32 = 560;
+/// How long Ctrl+F1's focus call may stay unanswered before the foreground check stops waiting
+/// for it (the answer normally comes within one tick).
+pub const FOCUS_PENDING_MS: u64 = 2000;
 
 /// The result of starting the tray (B7).
 pub enum Startup {
@@ -287,6 +290,10 @@ pub struct AppState {
     /// What the last foreground check saw (the linger rule pauses while another of the app's
     /// windows is in front).
     last_front: appraiser_shell::spirit::Front,
+    /// Ctrl+F1 asked the main thread to focus the spirit and has no answer yet (since when): the
+    /// foreground check does not reset the focus state meanwhile (the game is still in front until
+    /// the posted call runs).
+    spirit_focus_pending: Option<u64>,
     last_spirit_check: u64,
     /// Jobs in flight per item session (search, exchange, poe.ninja); the spirit is busy only
     /// with the open item's own requests, never with leagues, lists or releases (S-B).
@@ -389,6 +396,7 @@ impl AppState {
             spirit,
             spirit_unknown_front: false,
             last_front: appraiser_shell::spirit::Front::Unknown,
+            spirit_focus_pending: None,
             last_spirit_check: 0,
             session_jobs: HashMap::new(),
         };
@@ -639,7 +647,12 @@ impl AppState {
     fn apply_focus_effect(&mut self, e: FocusEffect) {
         match e {
             FocusEffect::Nothing => {}
-            FocusEffect::FocusPanel => self.requests.push(WindowRequest::FocusPanel),
+            FocusEffect::FocusPanel => {
+                if self.presenter == Presenter::Spirit {
+                    self.spirit_focus_pending = Some(self.now_ms());
+                }
+                self.requests.push(WindowRequest::FocusPanel);
+            }
             FocusEffect::RestoreNoActivate => self.requests.push(WindowRequest::RestoreNoActivate),
             FocusEffect::ClosePanel => {
                 self.requests.push(WindowRequest::RestoreNoActivate);
@@ -722,7 +735,7 @@ impl AppState {
         }
         // the bubble had keyboard focus and something else is in front now (the player clicked
         // back into the game): the focus state follows, without moving any window (audit)
-        if matches!(front, Front::Game | Front::Other) {
+        if matches!(front, Front::Game | Front::Other) && !self.spirit_focus_waiting(now) {
             self.spirit_focus_lost("another window is in front");
         }
         let was = self.spirit.is_visible();
@@ -760,14 +773,37 @@ impl AppState {
         }
     }
 
+    /// Whether Ctrl+F1's focus call is still on its way (at most `FOCUS_PENDING_MS`, in case
+    /// its answer never comes).
+    fn spirit_focus_waiting(&mut self, now: u64) -> bool {
+        match self.spirit_focus_pending {
+            Some(t) if now.saturating_sub(t) < FOCUS_PENDING_MS => true,
+            Some(_) => {
+                self.spirit_focus_pending = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// The binary: the spirit took keyboard focus for Ctrl+F1.
+    pub fn spirit_focus_done(&mut self) {
+        self.spirit_focus_pending = None;
+    }
+
     /// The binary: the system refused to bring the spirit to the front for Ctrl+F1.
     pub fn spirit_focus_failed(&mut self) {
+        self.spirit_focus_pending = None;
         self.spirit_focus_lost("the system refused to bring the spirit to the front");
     }
 
     /// The binary: the spirit window lost focus. Checked against the foreground at once (the web
     /// content taking focus inside the spirit also reports it, so this alone resets nothing).
     pub fn spirit_blurred(&mut self) {
+        let now = self.now_ms();
+        if self.spirit_focus_waiting(now) {
+            return;
+        }
         let fr = self.platform.front();
         if !fr.own {
             self.spirit_focus_lost("the spirit lost focus");
@@ -2891,10 +2927,12 @@ impl AppState {
     /// `None` when the panel presents.
     pub fn spirit_frame(&self) -> Option<spirit::Frame> {
         (self.presenter == Presenter::Spirit).then(|| {
+            // the rectangle and the shape from the same layout: the shape is measured from the
+            // rectangle actually applied (review of b7b2702)
             let l = self.spirit_layout(self.overlay.is_open());
             spirit::Frame {
                 visible: self.spirit.is_visible(),
-                rect: self.overlay.rect().unwrap_or(l.window),
+                rect: l.window,
                 region: l.region(self.spirit.scale),
             }
         })

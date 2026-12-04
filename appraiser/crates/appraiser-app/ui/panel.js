@@ -19,7 +19,8 @@ async function show(view) {
   last = view;
   if (view.language && view.language !== language()) await loadStrings();
   applyAppearance(document.documentElement, view.appearance);
-  mount(document, root, render(view), onAction);
+  // a typed value is kept across re-renders of the same item only
+  mount(document, root, render(view), onAction, view && view.open ? view.header : null);
 }
 
 function fail(e) {
@@ -27,15 +28,15 @@ function fail(e) {
 }
 
 function send(a) {
-  act(a).then(show, fail);
+  return act(a).then(show, fail);
 }
 
 function onAction(a) {
   if (a.action === "drag_start") {
     drag = { x: a.x - window.screenX, y: a.y - window.screenY };
-    return;
+    return undefined;
   }
-  send(a);
+  return send(a);
 }
 
 document.addEventListener("mousemove", (ev) => {

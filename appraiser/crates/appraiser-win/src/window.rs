@@ -11,6 +11,7 @@
 //! reach the game, so the window is neither layered nor WS_EX_TRANSPARENT and nothing polls the
 //! cursor (a layered window without layer attributes may never be drawn, and a poll lost clicks).
 
+use appraiser_shell::platform::Rect;
 use appraiser_shell::spirit::Region;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
@@ -24,7 +25,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsHungAppWindow,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
@@ -99,20 +100,24 @@ pub fn show_spirit(hwnd: isize) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Shapes the spirit window (S-A): the spirit's ellipse, plus the bubble's rounded rectangle when
-/// one is open, in window pixels. On success the system owns the region.
-pub fn set_spirit_region(hwnd: isize, r: &Region) -> Result<(), String> {
+/// Shapes the spirit window (S-A) and, with `rect`, moves and sizes it, in that order and in one
+/// call: the region (the spirit's ellipse, plus the bubble's rounded rectangle when one is open,
+/// in window pixels; `right` and `bottom` exclusive) is set without a redraw, then the move and
+/// size redraw once, so no frame shows the new place with the old shape. Without `rect` the
+/// region is set with a redraw. On success the system owns the region.
+pub fn place_spirit(hwnd: isize, rect: Option<&Rect>, r: &Region) -> Result<(), String> {
+    let h = hwnd_of(hwnd);
     let s = r.spirit;
     // SAFETY: plain GDI region calls on regions created here; each region is either handed to
     // the system by SetWindowRgn (which then owns it) or deleted on every other path.
     unsafe {
-        let rgn: HRGN = CreateEllipticRgn(s.left, s.top, s.right + 1, s.bottom + 1);
+        let rgn: HRGN = CreateEllipticRgn(s.left, s.top, s.right, s.bottom);
         if rgn.is_invalid() {
             return Err("the spirit's region could not be created".into());
         }
         if let Some(b) = r.bubble {
             let d = 2 * r.radius;
-            let bubble = CreateRoundRectRgn(b.left, b.top, b.right + 1, b.bottom + 1, d, d);
+            let bubble = CreateRoundRectRgn(b.left, b.top, b.right, b.bottom, d, d);
             if bubble.is_invalid() {
                 let _ = DeleteObject(rgn.into());
                 return Err("the bubble's region could not be created".into());
@@ -124,12 +129,28 @@ pub fn set_spirit_region(hwnd: isize, r: &Region) -> Result<(), String> {
                 return Err("the window's regions could not be combined".into());
             }
         }
-        if SetWindowRgn(hwnd_of(hwnd), Some(rgn), true) == 0 {
+        if SetWindowRgn(h, Some(rgn), rect.is_none()) == 0 {
             let _ = DeleteObject(rgn.into());
             return Err("the window's shape was not set".into());
         }
     }
-    Ok(())
+    let Some(p) = rect else {
+        return Ok(());
+    };
+    // SAFETY: `h` is a window of this process; moved and sized in physical pixels without
+    // changing its z-order or activating it.
+    unsafe {
+        SetWindowPos(
+            h,
+            None,
+            p.left,
+            p.top,
+            p.width(),
+            p.height(),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Sets WS_EX_NOACTIVATE and WS_EX_TOPMOST on a window this process created (the panel, and the

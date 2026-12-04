@@ -980,9 +980,17 @@ fn sp6_size_reports_through_act_and_the_click_through_order() {
         "the bubble left of the spirit, 8 px apart"
     );
     assert_eq!(f.region.radius, 12);
+    let place = SpiritChange::Place {
+        rect: Some(f.rect),
+        region: f.region,
+    };
     assert_eq!(
-        spirit_ops(SpiritChange::Shape(f.region)),
-        [WindowOp::Shape(f.region)]
+        spirit_ops(place),
+        [WindowOp::Place {
+            rect: Some(f.rect),
+            region: f.region
+        }],
+        "the place and the shape in one op"
     );
 }
 
@@ -1306,7 +1314,7 @@ fn winfix1_spirit_window_changes_are_raw_win32_only() {
     for raw in [
         "show_spirit(h)",
         "hide_window(h)",
-        "set_spirit_region(h, region)",
+        "place_spirit(h, rect.as_ref(), region)",
         "make_panel_window(h)",
         "spirit_focus(h)",
     ] {
@@ -1316,7 +1324,17 @@ fn winfix1_spirit_window_changes_are_raw_win32_only() {
     assert!(spirit_parts[3].contains("w.run_on_main_thread(move ||"));
     // the shape, not click-through: the spirit is never made layered or transparent
     let win = read(&crate_dir().join("../appraiser-win/src/window.rs"));
-    assert!(win.contains("SetWindowRgn(hwnd_of(hwnd), Some(rgn), true)"));
+    // the shape first without a redraw, then the move and size redraw once (review of b7b2702)
+    let place = win.split("pub fn place_spirit").nth(1).unwrap();
+    let rgn = place
+        .find("SetWindowRgn(h, Some(rgn), rect.is_none())")
+        .expect("rgn");
+    let pos = place.find("SWP_NOZORDER | SWP_NOACTIVATE").expect("move");
+    assert!(rgn < pos, "the shape before the move");
+    assert!(
+        place.contains("CreateEllipticRgn(s.left, s.top, s.right, s.bottom)"),
+        "right and bottom are exclusive already: no +1"
+    );
     assert!(!win.contains("SetLayeredWindowAttributes"));
     let init = win.split("pub fn spirit_init").nth(1).unwrap();
     let init = init.split("\n}").next().unwrap();
@@ -1453,6 +1471,7 @@ fn focused_spirit(name: &str) -> (AppState, FakeClock, Arc<std::sync::Mutex<bool
     let mut p = spirit_platform();
     p.own_shared = Some(own.clone());
     let (mut a, clock) = app_with(name, p, |_| {});
+    // ticks every 50 ms from the start: a foreground check runs at 50 ms and at 300 ms
     tick_for(&mut a, &clock, 300);
     a.hotkey_pressed();
     a.focus_toggle();
@@ -1461,12 +1480,41 @@ fn focused_spirit(name: &str) -> (AppState, FakeClock, Arc<std::sync::Mutex<bool
     (a, clock, own)
 }
 
+/// Review of b7b2702: right after Ctrl+F1 the game is still in front until the posted focus call
+/// runs; a foreground check exactly then (250 ms after the last) does not reset the state. The
+/// wait ends with the call's answer, or after `FOCUS_PENDING_MS` without one.
+#[test]
+fn review_no_reset_while_the_focus_call_is_on_its_way() {
+    let (mut a, clock, _own) = focused_spirit("focus-pending");
+    clock.advance(250);
+    a.tick();
+    assert_eq!(
+        a.focus_state(),
+        FocusState::Panel,
+        "the check at the boundary waits"
+    );
+    assert!(a.take_window_requests().is_empty());
+    // no answer at all: the wait ends after FOCUS_PENDING_MS and the state follows the game
+    tick_for(&mut a, &clock, appraiser_app::FOCUS_PENDING_MS + 300);
+    assert_eq!(a.focus_state(), FocusState::Game);
+    assert_eq!(a.take_window_requests(), [WindowRequest::RestoreNoActivate]);
+}
+
 /// Interaction audit 1: after Ctrl+F1 the player clicks back into the game; the next foreground
 /// check resets the focus state and restores the no-activate style, without moving any window.
 /// While the spirit itself (an own window) is in front, nothing changes.
 #[test]
 fn audit_focus_resets_when_another_window_comes_to_the_front() {
     let (mut a, clock, own) = focused_spirit("focus-reset");
+    // the first check after the toggle sees the game (the focus call has not run yet)
+    tick_for(&mut a, &clock, 250);
+    assert_eq!(
+        a.focus_state(),
+        FocusState::Panel,
+        "waiting for the focus call"
+    );
+    // the main thread answers: the spirit is in front
+    a.spirit_focus_done();
     *own.lock().unwrap() = true;
     tick_for(&mut a, &clock, 500);
     assert_eq!(a.focus_state(), FocusState::Panel, "the spirit is in front");
@@ -1483,7 +1531,8 @@ fn audit_focus_resets_when_another_window_comes_to_the_front() {
 }
 
 /// Lifecycle audit: a refused SetForegroundWindow resets the focus state; a lost focus is checked
-/// against the foreground (the web content taking focus inside the spirit keeps it).
+/// against the foreground (the web content taking focus inside the spirit keeps it), and not
+/// while the focus call is still on its way.
 #[test]
 fn audit_focus_failure_and_blur_reset_the_state() {
     let (mut a, _clock, _own) = focused_spirit("focus-failed");
@@ -1491,12 +1540,45 @@ fn audit_focus_failure_and_blur_reset_the_state() {
     assert_eq!(a.focus_state(), FocusState::Game);
     assert_eq!(a.take_window_requests(), [WindowRequest::RestoreNoActivate]);
     let (mut b, _clock, own) = focused_spirit("focus-blur");
+    b.spirit_blurred();
+    assert_eq!(
+        b.focus_state(),
+        FocusState::Panel,
+        "the focus call is on its way"
+    );
+    b.spirit_focus_done();
     *own.lock().unwrap() = true;
     b.spirit_blurred();
     assert_eq!(b.focus_state(), FocusState::Panel, "still an own window");
     *own.lock().unwrap() = false;
     b.spirit_blurred();
     assert_eq!(b.focus_state(), FocusState::Game);
+}
+
+/// Review of b7b2702: the window's rectangle and its shape come from the same layout. A locked
+/// bubble on one monitor, then an item opened with the cursor on another: the rectangle applied
+/// is on the new monitor, where the shape was measured.
+#[test]
+fn review_the_rectangle_and_the_shape_come_from_one_layout() {
+    let cursor = Arc::new(std::sync::Mutex::new(Point { x: 400, y: 300 }));
+    let mut p = spirit_platform();
+    p.monitors = vec![Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 2560, 1440)];
+    p.cursor_shared = Some(cursor.clone());
+    let (mut a, clock) = app_with("two-monitors", p, |_| {});
+    tick_for(&mut a, &clock, 300);
+    a.hotkey_slot_pressed(appraiser_shell::platform::HotkeySlot::Locked);
+    assert!(a.panel_locked());
+    assert!(a.spirit_frame().unwrap().rect.right <= 1920);
+    *cursor.lock().unwrap() = Point { x: 2500, y: 600 };
+    let zh = "物品種類: 技能寶石\n稀有度: 寶石\n火球\n--------\n等級: 5\n--------\n物品等級: 1\n";
+    a.open_item(zh).unwrap();
+    let f = a.spirit_frame().unwrap();
+    assert!(f.rect.left >= 1920, "on the second monitor: {f:?}");
+    let b = f.region.bubble.expect("open");
+    assert!(
+        b.right <= f.rect.width() && f.region.spirit.right <= f.rect.width(),
+        "{f:?}"
+    );
 }
 
 /// Interaction audit 7: Ctrl+F1 focuses a placeholder bubble like any other (not the menu), and

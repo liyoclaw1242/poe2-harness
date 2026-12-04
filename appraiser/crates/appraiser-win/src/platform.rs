@@ -225,7 +225,7 @@ impl WinPlatform {
     fn open_clipboard(&self) -> bool {
         for i in 0..CLIPBOARD_TRIES {
             let owner = CLIPBOARD_OWNER.load(Ordering::Relaxed);
-            let owner = (owner != 0).then(|| HWND(owner as *mut core::ffi::c_void));
+            let owner = (owner != 0).then_some(HWND(owner as *mut core::ffi::c_void));
             // SAFETY: opens the clipboard with our message-only window as its owner (null when
             // that window could not be created); every success is paired with CloseClipboard by
             // the caller on all paths.

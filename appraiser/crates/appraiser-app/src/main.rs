@@ -262,27 +262,47 @@ fn show_window(
 static SPIRIT_HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
 
 /// A line for the log from the main thread (window events, posted window calls), written by the
-/// timer: nothing on the main thread takes the state lock for it.
+/// timer: nothing on the main thread takes the state lock for it. A line equal to the one before
+/// is dropped (a call that keeps failing is retried every tick).
 fn spirit_log(error: bool, line: String) {
-    SPIRIT_LOG
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((error, line));
+    let mut log = SPIRIT_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SPIRIT_LAST_LINE.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_deref() == Some(line.as_str()) {
+        return;
+    }
+    *last = Some(line.clone());
+    log.push((error, line));
+}
+
+/// A failed op on the main thread: the timer applies the place or the visibility again.
+fn spirit_retry(op: &WindowOp) {
+    use std::sync::atomic::Ordering::Relaxed;
+    match op {
+        WindowOp::Place { .. } => SPIRIT_RETRY_PLACE.store(true, Relaxed),
+        WindowOp::ShowNoActivate | WindowOp::Hide => SPIRIT_RETRY_SHOW.store(true, Relaxed),
+        WindowOp::Focus => SPIRIT_FOCUS_FAILED.store(true, Relaxed),
+        WindowOp::NoActivate => {}
+    }
 }
 
 /// Carries out the spirit window's ops (S-A). On Windows only raw Win32 calls, never tao's flag
 /// setters (`spirit::WindowOp` says why), posted to the main thread that owns the window: the
 /// timer never waits on it, so a busy main thread (a menu, a window being built) cannot stall
-/// hotkeys (audit). Results reach the log through `spirit_log`.
+/// hotkeys (audit). Results reach the log through `spirit_log`; a failure is retried. Returns
+/// whether the ops were posted.
 #[cfg(windows)]
-fn apply_spirit_ops(w: &WebviewWindow, ops: Vec<WindowOp>) {
+fn apply_spirit_ops(w: &WebviewWindow, ops: Vec<WindowOp>) -> bool {
     let h = match SPIRIT_HWND.get() {
         Some(h) => *h,
         None => match w.hwnd() {
             Ok(h) => h.0 as isize,
-            Err(e) => return spirit_log(true, format!("spirit window: {e}")),
+            Err(e) => {
+                spirit_log(true, format!("spirit window: {e}"));
+                return false;
+            }
         },
     };
+    let focus = ops.contains(&WindowOp::Focus);
     let posted = w.run_on_main_thread(move || {
         for op in ops {
             let r = match &op {
@@ -291,41 +311,64 @@ fn apply_spirit_ops(w: &WebviewWindow, ops: Vec<WindowOp>) {
                     appraiser_win::window::hide_window(h);
                     Ok(())
                 }
-                WindowOp::Shape(region) => appraiser_win::window::set_spirit_region(h, region),
+                WindowOp::Place { rect, region } => {
+                    appraiser_win::window::place_spirit(h, rect.as_ref(), region)
+                }
                 WindowOp::NoActivate => appraiser_win::window::make_panel_window(h),
                 WindowOp::Focus => appraiser_win::window::spirit_focus(h),
             };
-            match (op, r) {
-                (WindowOp::Focus, Ok(())) => {
+            match r {
+                Ok(()) if op == WindowOp::Focus => {
+                    SPIRIT_FOCUS_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
                     spirit_log(false, "spirit took keyboard focus".into());
                 }
-                (WindowOp::Focus, Err(e)) => {
-                    SPIRIT_FOCUS_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-                    spirit_log(true, format!("spirit window Focus: {e}"));
+                Ok(()) => {}
+                Err(e) => {
+                    spirit_retry(&op);
+                    spirit_log(true, format!("spirit window {op:?}: {e}"));
                 }
-                (op, Err(e)) => spirit_log(true, format!("spirit window {op:?}: {e}")),
-                (_, Ok(())) => {}
             }
         }
     });
-    if let Err(e) = posted {
-        spirit_log(true, format!("spirit window call not posted: {e}"));
+    match posted {
+        Ok(()) => true,
+        Err(e) => {
+            if focus {
+                SPIRIT_FOCUS_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            spirit_log(true, format!("spirit window call not posted: {e}"));
+            false
+        }
     }
 }
 
-/// Elsewhere the spirit is never built (S-F); show and hide go through Tauri for completeness.
+/// Elsewhere the spirit is never built (S-F); Tauri's own calls for completeness.
 #[cfg(not(windows))]
-fn apply_spirit_ops(w: &WebviewWindow, ops: Vec<WindowOp>) {
+fn apply_spirit_ops(w: &WebviewWindow, ops: Vec<WindowOp>) -> bool {
     for op in ops {
         let r = match op {
             WindowOp::ShowNoActivate => w.show(),
             WindowOp::Hide => w.hide(),
-            WindowOp::Shape(_) | WindowOp::NoActivate | WindowOp::Focus => Ok(()),
+            WindowOp::Place { rect: Some(r), .. } => w
+                .set_position(tauri::PhysicalPosition::new(r.left, r.top))
+                .and_then(|()| {
+                    w.set_size(tauri::PhysicalSize::new(
+                        r.width() as u32,
+                        r.height() as u32,
+                    ))
+                }),
+            WindowOp::Focus => {
+                SPIRIT_FOCUS_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(())
+            }
+            WindowOp::Place { rect: None, .. } | WindowOp::NoActivate => Ok(()),
         };
         if let Err(e) = r {
+            spirit_retry(&op);
             spirit_log(true, format!("spirit window {op:?}: {e}"));
         }
     }
+    true
 }
 
 /// Prepares the spirit window once, on the main thread after it is built (S-A): its handle,
@@ -354,6 +397,14 @@ static SPIRIT_CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// Log lines from the main thread (window events, posted window calls), written by the timer:
 /// `(error, line)`. Nothing on the main thread takes the state lock for them.
 static SPIRIT_LOG: Mutex<Vec<(bool, String)>> = Mutex::new(Vec::new());
+/// The last line `spirit_log` took (repeats are dropped).
+static SPIRIT_LAST_LINE: Mutex<Option<String>> = Mutex::new(None);
+/// Set on the main thread when Ctrl+F1's focus call succeeded: the timer ends the wait for it.
+static SPIRIT_FOCUS_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set on the main thread when placing or showing the spirit failed: the timer applies it again.
+static SPIRIT_RETRY_PLACE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static SPIRIT_RETRY_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Set on the main thread when the system refused Ctrl+F1's SetForegroundWindow: the timer
 /// resets the focus state (audit).
 static SPIRIT_FOCUS_FAILED: std::sync::atomic::AtomicBool =
@@ -413,9 +464,9 @@ fn spirit_window_event(e: &WindowEvent) {
 }
 
 /// Applies one change to the spirit window (no state lock held by the caller; failures reach the
-/// log through `spirit_log`).
-fn spirit_change(w: &WebviewWindow, change: SpiritChange) {
-    apply_spirit_ops(w, spirit_ops(change));
+/// log through `spirit_log`). Returns whether it was posted.
+fn spirit_change(w: &WebviewWindow, change: SpiritChange) -> bool {
+    apply_spirit_ops(w, spirit_ops(change))
 }
 
 /// Carries out the state's window requests (FT2, FM1, menu entries). `presenting` is the window
@@ -486,7 +537,7 @@ fn run_timer(
         .unwrap_or_else(|e| e.into_inner())
         .presenting_label();
     // the spirit window as last applied: shown, where, its shape (S-A)
-    let mut spirit_shown = false;
+    let mut spirit_shown: Option<bool> = None;
     let mut spirit_rect: Option<appraiser_shell::platform::Rect> = None;
     let mut spirit_region: Option<appraiser_shell::spirit::Region> = None;
     loop {
@@ -558,10 +609,11 @@ fn run_timer(
                 continue;
             };
             let lines = std::mem::take(&mut *SPIRIT_LOG.lock().unwrap_or_else(|e| e.into_inner()));
-            let focus_failed =
-                SPIRIT_FOCUS_FAILED.swap(false, std::sync::atomic::Ordering::Relaxed);
-            let blurred = SPIRIT_BLURRED.swap(false, std::sync::atomic::Ordering::Relaxed);
-            if !lines.is_empty() || focus_failed || blurred {
+            use std::sync::atomic::Ordering::Relaxed;
+            let focus_failed = SPIRIT_FOCUS_FAILED.swap(false, Relaxed);
+            let focus_done = SPIRIT_FOCUS_DONE.swap(false, Relaxed);
+            let blurred = SPIRIT_BLURRED.swap(false, Relaxed);
+            if !lines.is_empty() || focus_failed || focus_done || blurred {
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
                 for (error, l) in lines {
                     let cat = if error {
@@ -571,6 +623,9 @@ fn run_timer(
                     };
                     s.log_event(cat, &l);
                 }
+                if focus_done {
+                    s.spirit_focus_done();
+                }
                 if focus_failed {
                     s.spirit_focus_failed();
                 }
@@ -578,31 +633,40 @@ fn run_timer(
                     s.spirit_blurred();
                 }
             }
-            if SPIRIT_REPLACE.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            if SPIRIT_REPLACE.swap(false, Relaxed) || SPIRIT_RETRY_PLACE.swap(false, Relaxed) {
                 spirit_rect = None;
                 spirit_region = None;
             }
-            if spirit_rect != Some(f.rect) {
+            if SPIRIT_RETRY_SHOW.swap(false, Relaxed) {
+                spirit_shown = None;
+            }
+            // place and shape in one posted call; the shape before the first show, so only the
+            // spirit is ever drawn (S-A)
+            let moved = spirit_rect != Some(f.rect);
+            if moved || spirit_region != Some(f.region) {
                 let r = f.rect;
-                let _ = w.set_position(tauri::PhysicalPosition::new(r.left, r.top));
-                let size = (r.width() as u32, r.height() as u32);
-                *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = Some(size);
-                let _ = w.set_size(tauri::PhysicalSize::new(size.0, size.1));
-                spirit_rect = Some(r);
+                if moved {
+                    *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((r.width() as u32, r.height() as u32));
+                }
+                let change = SpiritChange::Place {
+                    rect: moved.then_some(r),
+                    region: f.region,
+                };
+                if spirit_change(&w, change) {
+                    spirit_rect = Some(r);
+                    spirit_region = Some(f.region);
+                }
             }
-            // the shape before the first show, so only the spirit is ever drawn (S-A)
-            if spirit_region != Some(f.region) {
-                spirit_change(&w, SpiritChange::Shape(f.region));
-                spirit_region = Some(f.region);
-            }
-            if f.visible != spirit_shown {
+            if spirit_shown != Some(f.visible) {
                 let change = if f.visible {
                     SpiritChange::Show
                 } else {
                     SpiritChange::Hide
                 };
-                spirit_change(&w, change);
-                spirit_shown = f.visible;
+                if spirit_change(&w, change) {
+                    spirit_shown = Some(f.visible);
+                }
             }
             if open {
                 if let Some(t) = hotkey_at.take() {

@@ -324,8 +324,12 @@ fn compare_line(lang: &str, c: &Compare, b: &SavedBuild) -> Option<(Look, Msg)> 
 pub enum SpiritChange {
     Show,
     Hide,
-    /// The window's shape: only the spirit and the bubble are drawn and take clicks.
-    Shape(appraiser_shell::spirit::Region),
+    /// A new place (when `rect` is set) and shape, applied together: only the spirit and the
+    /// bubble are drawn and take clicks, and no frame shows a new place with the old shape.
+    Place {
+        rect: Option<appraiser_shell::platform::Rect>,
+        region: appraiser_shell::spirit::Region,
+    },
     /// Ctrl+F1: the bubble takes keyboard focus.
     Focus,
     /// Focus goes back to the game.
@@ -344,8 +348,14 @@ pub enum WindowOp {
     /// ShowWindow(SW_HIDE).
     Hide,
     /// SetWindowRgn with the spirit's ellipse and the bubble's rounded rectangle (no layered
-    /// window, no click-through style, no cursor polling: the 2026-12-04 audit).
-    Shape(appraiser_shell::spirit::Region),
+    /// window, no click-through style, no cursor polling: the 2026-12-04 audit), then, when
+    /// `rect` is set, SetWindowPos(SWP_NOZORDER | SWP_NOACTIVATE) to it, in one call on the main
+    /// thread: the region is set without a redraw first and the move redraws, so a growing
+    /// right-anchored window never shows a frame with the old shape.
+    Place {
+        rect: Option<appraiser_shell::platform::Rect>,
+        region: appraiser_shell::spirit::Region,
+    },
     /// WS_EX_NOACTIVATE and WS_EX_TOPMOST on again.
     NoActivate,
     /// WS_EX_NOACTIVATE off, then SetForegroundWindow (bounded: never attached to a hung
@@ -358,7 +368,7 @@ pub fn spirit_ops(change: SpiritChange) -> Vec<WindowOp> {
     match change {
         SpiritChange::Show => vec![WindowOp::ShowNoActivate],
         SpiritChange::Hide => vec![WindowOp::Hide],
-        SpiritChange::Shape(r) => vec![WindowOp::Shape(r)],
+        SpiritChange::Place { rect, region } => vec![WindowOp::Place { rect, region }],
         SpiritChange::Focus => vec![WindowOp::Focus],
         SpiritChange::Unfocus => vec![WindowOp::NoActivate],
     }

@@ -27,7 +27,7 @@ function fail(e) {
 }
 
 function send(a) {
-  act(a).then((v) => {
+  return act(a).then((v) => {
     lastError = "";
     show(v);
   }, fail);
@@ -35,8 +35,8 @@ function send(a) {
 
 function onAction(a) {
   // the spirit stays at its anchor (owner decision D4): no drag
-  if (a.action === "drag_start") return;
-  send(a);
+  if (a.action === "drag_start") return undefined;
+  return send(a);
 }
 
 /** The collapsed bubble's size in CSS pixels (0 × 0 without one) and the pixel ratio. */
@@ -63,7 +63,7 @@ async function show(view) {
   } else {
     bubble.hidden = false;
     bubble.className = sp.expanded ? "bubble expanded" : "bubble";
-    mount(document, bubble, d, onAction);
+    mount(document, bubble, d, onAction, sp.open_seq);
   }
   report();
 }
