@@ -28,7 +28,7 @@ Sources were read on 2026-12-04; items marked *inferred* are not confirmed by a 
 | | how | fits the written rules | build cost | notes |
 |---|---|---|---|---|
 | A. Hover + hotkey per item (today) | the existing Ctrl+C capture, one item per press | yes (one clipboard read per press) | none | works only where the game copies the item; PoE1 exceptions exist (Heist curio, Kirac, div tab). Ritual: *inferred* to work (favours are real items); remnant options: not found |
-| B. One press, one screenshot, recognise the screen | capture the game window once per press; OCR names (Windows.Media.Ocr, built into Windows, en and zh-Hant with the language pack) or match icons; price by name from the poe.ninja data the appraiser already has; draw prices beside each entry | yes as written (one screen read per manual press, no input sent to the game) | large: capture, layout detection per screen and resolution/UI scale, OCR or icon matching, overlay positioning | how poe2mt's paid "Ritual Loot Overlay" and free "Rune Rewards Overlay" appear to work (*inferred*: its changelog mentions scanning the screen and OCR; 2-3 s per scan) |
+| B. One press, one screenshot, recognise the screen | capture the game window once per press; OCR names (Windows.Media.Ocr, built into Windows, en and zh-Hant with the language pack) or match icons; price by name from the poe.ninja data the appraiser already has; draw prices beside each entry | yes as written (one screen read per manual press, no input sent to the game) | large: capture, layout detection per screen and resolution/UI scale, OCR or icon matching, overlay positioning | the usual design for screen-reading overlays |
 | C. One press, Ctrl+C on every item | move the cursor over each entry and copy | **no**: many clipboard reads and inputs per press, cursor movement | medium | rejected |
 | D. Client.txt or an API | read what the game logs | n/a | — | no evidence the game logs reward items; the official API has no reward list. Rejected |
 
@@ -46,7 +46,7 @@ Sources were read on 2026-12-04; items marked *inferred* are not confirmed by a 
   step or a one-time calibration.
 - **Privacy.** The screenshot stays in memory, is never saved or sent; the log records only that a scan ran.
 - **Risk.** Within the written rule, but GGG states no community app is approved and will not rule on specific
-  tools. The same risk class as any OCR overlay (Lailloken UI, PoE-Enchantress, poe2mt).
+  tools. The same risk class as any OCR overlay.
 
 ## Recommendation
 1. **Now, no code:** the owner checks in game (a) whether the price hotkey works on a Ritual favour and on a remnant
