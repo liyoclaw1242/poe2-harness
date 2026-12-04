@@ -20,6 +20,14 @@ pub enum GameState {
     Other,
 }
 
+/// Whether a foreground check reads the window's title (SH1). Never for one of the app's own
+/// windows: reading an own window's title sends it a message, which the main thread answers, and
+/// the main thread can be waiting for the state lock the reader holds (a hang in the 0.3.0
+/// draft). An own window is never the game, so its title is not needed.
+pub fn reads_title(foreground_pid: u32, own_pid: u32) -> bool {
+    foreground_pid != own_pid
+}
+
 pub fn classify(fg: Option<&ForegroundWindow>) -> GameState {
     let Some(w) = fg else { return GameState::Other };
     let image = w.process_image.to_ascii_lowercase();

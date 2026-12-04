@@ -31,8 +31,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindow, PostThreadMessageW, SetForegroundWindow, MSG, SW_SHOWNORMAL, WM_APP, WM_HOTKEY,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+    InternalGetWindowText, IsWindow, PostThreadMessageW, SetForegroundWindow, MSG, SW_SHOWNORMAL,
+    WM_APP, WM_HOTKEY,
 };
 
 /// Hotkey ids per slot (1, 2, 3); also the WPARAM of the register and unregister messages.
@@ -236,10 +237,18 @@ impl Platform for WinPlatform {
 
     fn foreground(&self) -> Option<ForegroundWindow> {
         let (hwnd, pid) = self.foreground_pid()?;
-        let mut title = [0u16; 512];
-        // SAFETY: `title` is a writable buffer whose length is passed through the slice.
-        let n = unsafe { GetWindowTextW(hwnd, &mut title) };
-        let title = from_wide(&title[..n.max(0) as usize]);
+        // SAFETY: no preconditions.
+        let me = unsafe { GetCurrentProcessId() };
+        // an own window's title is never read (`game::reads_title`); for others
+        // InternalGetWindowText reads the stored text without sending the window a message
+        let title = if appraiser_shell::game::reads_title(pid, me) {
+            let mut buf = [0u16; 512];
+            // SAFETY: `buf` is a writable buffer whose length is passed through the slice.
+            let n = unsafe { InternalGetWindowText(hwnd, &mut buf) };
+            from_wide(&buf[..n.max(0) as usize])
+        } else {
+            String::new()
+        };
         // SAFETY: limited-information access only, for the image name; the handle is closed below.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
         let mut buf = [0u16; 1024];

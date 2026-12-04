@@ -298,6 +298,7 @@ impl Spirit {
         self.reported = None;
         self.outside_since = None;
         self.visible = true;
+        self.away_polls = 0;
         self.look_since = now_ms;
     }
 

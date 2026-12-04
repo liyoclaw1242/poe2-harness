@@ -10,7 +10,7 @@
 mod layout_check;
 
 use appraiser_app::nav::navigation_allowed;
-use appraiser_app::spirit::{resize_decision, spirit_ops, ResizeAction, SpiritChange, WindowOp};
+use appraiser_app::spirit::{spirit_ops, ResizeAction, ResizeGuard, SpiritChange, WindowOp};
 use appraiser_app::winspec::{
     window_def, window_defs, window_defs_for, window_defs_with, WindowDef,
 };
@@ -124,8 +124,8 @@ fn build_window(app: &AppHandle, d: &WindowDef, title: &str) -> tauri::Result<We
         .focused(d.focused)
         .focusable(d.focusable)
         .resizable(d.resizable);
-    // a fixed-size window has no minimum track size: the spirit is narrower than the system's
-    // minimum for a sizable window, which fought every placement in the 0.3.0 draft
+    // the spirit is narrower than the system's minimum width for a window (it fought every
+    // placement in the 0.3.0 draft): its own minimum of 1×1 lifts it; it is also fixed-size
     let b = if d.resizable {
         b
     } else {
@@ -311,8 +311,9 @@ fn spirit_init(_w: &WebviewWindow) -> Result<(), String> {
 static SPIRIT_REPLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The spirit window's size as last placed, to tell our own resize from another one.
 static SPIRIT_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
-/// Resizes in a row that were not ours (`spirit::resize_decision`).
-static SPIRIT_MISMATCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Resizes that were not ours (`spirit::ResizeGuard`), with the clock it counts by.
+static SPIRIT_RESIZES: Mutex<ResizeGuard> = Mutex::new(ResizeGuard::new());
+static SPIRIT_CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// Log lines from the main thread's window events, written by the timer: the event handler never
 /// takes the state lock.
 static SPIRIT_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -322,15 +323,20 @@ fn spirit_window_event(e: &WindowEvent) {
     use std::sync::atomic::Ordering::Relaxed;
     let line = match e {
         WindowEvent::ScaleFactorChanged { .. } => {
-            SPIRIT_MISMATCHES.store(0, Relaxed);
+            SPIRIT_RESIZES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reset();
             SPIRIT_REPLACE.store(true, Relaxed);
             Some("spirit placed again after a scale change".to_string())
         }
         WindowEvent::Resized(s) => {
             let placed = *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner());
-            let (action, n) =
-                resize_decision(placed, (s.width, s.height), SPIRIT_MISMATCHES.load(Relaxed));
-            SPIRIT_MISMATCHES.store(n, Relaxed);
+            let now = SPIRIT_CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64;
+            let mut guard = SPIRIT_RESIZES.lock().unwrap_or_else(|e| e.into_inner());
+            let action = guard.decide(placed, (s.width, s.height), now);
+            let n = guard.count();
+            drop(guard);
             match action {
                 ResizeAction::Replace => {
                     SPIRIT_REPLACE.store(true, Relaxed);
@@ -370,6 +376,9 @@ fn spirit_change(
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
     match result {
         Ok(()) => {
+            if change == SpiritChange::Focus {
+                s.log_event(LogCategory::Hotkey, "spirit took keyboard focus");
+            }
             if let SpiritChange::ClickThrough(on) = change {
                 s.log_event_verbose(
                     LogCategory::Hotkey,

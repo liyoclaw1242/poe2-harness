@@ -366,14 +366,17 @@ pub fn spirit_ops(change: SpiritChange, focused: bool) -> Vec<WindowOp> {
 /// A size difference the window may show against the size placed, in physical pixels (rounding
 /// at fractional scales).
 pub const RESIZE_TOLERANCE_PX: u32 = 2;
-/// Re-placements in a row after resizes we did not make, before the timer stops trying (a
-/// size the system refuses would otherwise be fought every tick).
+/// Re-placements after resizes we did not make, within `RESIZE_QUIET_MS` of each other, before
+/// the timer stops trying (a size the system refuses would otherwise be fought every tick).
 pub const RESIZE_REPLACE_LIMIT: u32 = 3;
+/// Time without a mismatch after which the count starts again. Our own resizes in between do
+/// not reset it, so a cycle of "ours, refused, placed again" still reaches the limit.
+pub const RESIZE_QUIET_MS: u64 = 2000;
 
 /// What a window resize means for the spirit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResizeAction {
-    /// Our own placement (within the tolerance): the mismatch count starts again.
+    /// Our own placement (within the tolerance).
     Ours,
     /// Not ours: place the window again.
     Replace,
@@ -383,26 +386,59 @@ pub enum ResizeAction {
     Ignore,
 }
 
-/// Decides on a `Resized` event: `placed` is the size last set, `got` the size the window
-/// reports, `mismatches` the count so far. Returns the action and the new count.
-pub fn resize_decision(
-    placed: Option<(u32, u32)>,
-    got: (u32, u32),
-    mismatches: u32,
-) -> (ResizeAction, u32) {
-    let Some((w, h)) = placed else {
-        return (ResizeAction::Ignore, mismatches);
-    };
-    if w.abs_diff(got.0) <= RESIZE_TOLERANCE_PX && h.abs_diff(got.1) <= RESIZE_TOLERANCE_PX {
-        return (ResizeAction::Ours, 0);
+/// Counts resizes we did not make (`Resized` events on the main thread).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResizeGuard {
+    count: u32,
+    last_mismatch_ms: Option<u64>,
+}
+
+impl ResizeGuard {
+    pub const fn new() -> ResizeGuard {
+        ResizeGuard {
+            count: 0,
+            last_mismatch_ms: None,
+        }
     }
-    let n = mismatches.saturating_add(1);
-    let action = match n {
-        n if n <= RESIZE_REPLACE_LIMIT => ResizeAction::Replace,
-        n if n == RESIZE_REPLACE_LIMIT + 1 => ResizeAction::GiveUp,
-        _ => ResizeAction::Ignore,
-    };
-    (action, n)
+
+    /// A real scale change: the count starts again.
+    pub fn reset(&mut self) {
+        *self = ResizeGuard::new();
+    }
+
+    /// Decides on a `Resized` event: `placed` is the size last set, `got` the size the window
+    /// reports.
+    pub fn decide(
+        &mut self,
+        placed: Option<(u32, u32)>,
+        got: (u32, u32),
+        now_ms: u64,
+    ) -> ResizeAction {
+        let Some((w, h)) = placed else {
+            return ResizeAction::Ignore;
+        };
+        if w.abs_diff(got.0) <= RESIZE_TOLERANCE_PX && h.abs_diff(got.1) <= RESIZE_TOLERANCE_PX {
+            return ResizeAction::Ours;
+        }
+        if self
+            .last_mismatch_ms
+            .is_some_and(|t| now_ms.saturating_sub(t) >= RESIZE_QUIET_MS)
+        {
+            self.count = 0;
+        }
+        self.last_mismatch_ms = Some(now_ms);
+        self.count = self.count.saturating_add(1);
+        match self.count {
+            n if n <= RESIZE_REPLACE_LIMIT => ResizeAction::Replace,
+            n if n == RESIZE_REPLACE_LIMIT + 1 => ResizeAction::GiveUp,
+            _ => ResizeAction::Ignore,
+        }
+    }
+
+    /// Mismatches counted in the current run.
+    pub fn count(&self) -> u32 {
+        self.count
+    }
 }
 
 /// The spirit window as the binary applies it each tick.

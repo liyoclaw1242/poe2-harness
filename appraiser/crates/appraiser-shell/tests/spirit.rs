@@ -375,3 +375,30 @@ fn winfix4_foreground_blips_and_unknown_do_not_hide() {
     );
     assert_eq!(image_file_name("explorer.exe"), "explorer.exe");
 }
+
+/// Windows fix 5 (a hang: reading an own window's title sends our main thread a message while
+/// the reader holds the state lock): an own window's title is never read; others are read with
+/// InternalGetWindowText, which sends no message. A new bubble also clears the away count.
+#[test]
+fn winfix5_own_window_titles_are_never_read() {
+    assert!(!appraiser_shell::game::reads_title(42, 42), "own process");
+    assert!(appraiser_shell::game::reads_title(7, 42), "another process");
+    let win = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../appraiser-win/src/platform.rs"),
+    )
+    .unwrap();
+    assert!(!win.contains("GetWindowTextW"));
+    let fg = win.split("fn foreground(&self)").nth(1).unwrap();
+    assert!(fg.contains("appraiser_shell::game::reads_title(pid, me)"));
+    assert!(fg.contains("InternalGetWindowText(hwnd, &mut buf)"));
+    // a bubble opening clears a half-counted hide
+    let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
+    s.note_foreground(Front::Game, 0);
+    s.note_foreground(Front::Other, 250);
+    s.open_at(FHD, 300);
+    assert!(
+        !s.note_foreground(Front::Other, 500),
+        "the count started again"
+    );
+    assert!(s.is_visible());
+}

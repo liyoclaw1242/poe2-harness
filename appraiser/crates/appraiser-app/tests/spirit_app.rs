@@ -7,8 +7,8 @@ use appraiser_app::bridge;
 use appraiser_app::compare::{BuildFacts, BuildState, Compare, CompareState, Group, SavedBuild};
 use appraiser_app::i18n;
 use appraiser_app::spirit::{
-    self, resize_decision, spirit_ops, Facts, Look, ResizeAction, SpiritChange, WindowOp,
-    RESIZE_REPLACE_LIMIT,
+    self, spirit_ops, Facts, Look, ResizeAction, ResizeGuard, SpiritChange, WindowOp,
+    RESIZE_QUIET_MS, RESIZE_REPLACE_LIMIT,
 };
 use appraiser_app::winspec::{spirit_def, window_defs_for, window_defs_with, WindowDef};
 use appraiser_app::{AppConfig, AppState, WindowRequest};
@@ -1247,14 +1247,51 @@ fn winfix1_spirit_window_changes_are_raw_win32_only() {
         .filter(|l| !l.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    for setter in ["set_ignore_cursor_events", "show_spirit"] {
-        assert!(!code.contains(setter), "main.rs still calls {setter}");
+    const TAO: [&str; 6] = [
+        "set_ignore_cursor_events",
+        "set_focusable",
+        "set_focus",
+        ".show()",
+        ".hide()",
+        "show_spirit",
+    ];
+    let between = |from: &str, to: &str| -> String {
+        let t = code
+            .split(from)
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {from}"));
+        t.split(to).next().unwrap().to_string()
+    };
+    // every place that touches the spirit window: the timer's spirit block, the focus
+    // requests' spirit branches, and the Windows executor
+    let spirit_parts = [
+        between(
+            "if let Some(f) = frame {",
+            "let Some(panel) = app.get_webview_window(\"panel\")",
+        ),
+        between(
+            "WindowRequest::FocusPanel =>",
+            "if mode == PanelMode::Overlay",
+        ),
+        between(
+            "WindowRequest::RestoreNoActivate =>",
+            "if mode == PanelMode::Overlay",
+        ),
+        between(
+            "#[cfg(windows)]\nfn apply_spirit_ops",
+            "#[cfg(not(windows))]",
+        ),
+    ];
+    for part in &spirit_parts {
+        for setter in TAO {
+            assert!(
+                !part.contains(setter),
+                "a tao setter on the spirit: {setter}\n{part}"
+            );
+        }
     }
-    // the spirit's show, hide, click-through and focus all go through one executor
-    let exec = code
-        .split("fn apply_spirit_ops")
-        .nth(1)
-        .expect("the Windows executor");
+    assert!(spirit_parts[1].contains("SpiritChange::Focus"));
+    assert!(spirit_parts[2].contains("SpiritChange::Unfocus"));
     for raw in [
         "show_no_activate(h)",
         "hide_window(h)",
@@ -1262,16 +1299,16 @@ fn winfix1_spirit_window_changes_are_raw_win32_only() {
         "make_panel_window(h)",
         "spirit_focus(h)",
     ] {
-        assert!(exec.contains(raw), "the executor lacks {raw}");
+        assert!(spirit_parts[3].contains(raw), "the executor lacks {raw}");
     }
-    let focus = code
-        .split("WindowRequest::FocusPanel =>")
-        .nth(1)
-        .and_then(|t| t.split("WindowRequest::OpenMenu").next())
-        .unwrap();
-    assert!(focus.contains("SpiritChange::Focus") && focus.contains("SpiritChange::Unfocus"));
+    // click-through mirrors tao exactly: layered and transparent together, no layer attributes
     let win = read(&crate_dir().join("../appraiser-win/src/window.rs"));
-    assert!(win.contains("SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)"));
+    assert!(win.contains("const CLICK_THROUGH: u32 = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;"));
+    assert!(!win.contains("SetLayeredWindowAttributes"));
+    // Ctrl+F1 attaches input to the foreground thread for the call and detaches after it
+    let focus = win.split("pub fn spirit_focus").nth(1).unwrap();
+    assert!(focus.contains("AttachThreadInput(me, fg_thread, true)"));
+    assert!(focus.contains("AttachThreadInput(me, fg_thread, false)"));
 }
 
 /// Windows fix 2: the spirit is a fixed-size window (no minimum track size to fight), and every
@@ -1296,29 +1333,25 @@ fn winfix2_spirit_is_not_resizable_and_sizable_windows_are_wide_enough() {
     assert!(main.contains("b.min_inner_size(1.0, 1.0)"));
 }
 
-/// Windows fix 3: a size the system refuses is fought at most `RESIZE_REPLACE_LIMIT` times in a
-/// row, then left alone (logged once); our own resize within 2 px starts the count again.
+/// Windows fix 3: a size the system refuses is fought at most `RESIZE_REPLACE_LIMIT` times,
+/// then left alone (logged once). Our own resizes in between do not reset the count, so a cycle
+/// of "ours, refused, placed again" still stops; two seconds without a mismatch start it again.
 #[test]
 fn winfix3_the_resize_loop_stops_after_the_limit() {
     assert_eq!(RESIZE_REPLACE_LIMIT, 3);
+    assert_eq!(RESIZE_QUIET_MS, 2000);
     let placed = Some((120, 160));
+    let mut g = ResizeGuard::new();
     // before any placement: nothing
-    assert_eq!(
-        resize_decision(None, (136, 160), 0),
-        (ResizeAction::Ignore, 0)
-    );
+    assert_eq!(g.decide(None, (136, 160), 0), ResizeAction::Ignore);
     // ours, within the tolerance
-    assert_eq!(
-        resize_decision(placed, (121, 159), 2),
-        (ResizeAction::Ours, 0)
-    );
-    // the system keeps the window at 136 px: three re-placements, then one give-up, then quiet
-    let mut n = 0;
+    assert_eq!(g.decide(placed, (121, 159), 0), ResizeAction::Ours);
+    // the system keeps it at 136 px, our own placement lands between every refusal
     let mut actions = Vec::new();
-    for _ in 0..10 {
-        let (a, m) = resize_decision(placed, (136, 160), n);
-        actions.push(a);
-        n = m;
+    for i in 0..8u64 {
+        let t = i * 50;
+        assert_eq!(g.decide(placed, (120, 160), t), ResizeAction::Ours);
+        actions.push(g.decide(placed, (136, 160), t + 10));
     }
     assert_eq!(
         actions,
@@ -1331,17 +1364,19 @@ fn winfix3_the_resize_loop_stops_after_the_limit() {
             ResizeAction::Ignore,
             ResizeAction::Ignore,
             ResizeAction::Ignore,
-            ResizeAction::Ignore,
-            ResizeAction::Ignore,
-        ]
+        ],
+        "ours in between does not reset the count"
     );
-    // a later placement that the system accepts starts the count again
+    // two quiet seconds: a new refusal is fought again
     assert_eq!(
-        resize_decision(Some((420, 300)), (420, 300), n),
-        (ResizeAction::Ours, 0)
+        g.decide(placed, (136, 160), 360 + RESIZE_QUIET_MS),
+        ResizeAction::Replace
     );
+    // a scale change starts the count again too
+    g.reset();
+    assert_eq!(g.count(), 0);
     let main = read(&crate_dir().join("src/main.rs"));
-    assert!(main.contains("resize_decision(placed, (s.width, s.height)"));
+    assert!(main.contains("guard.decide(placed, (s.width, s.height), now)"));
 }
 
 /// Windows fix 4, app level (owner's 0.3.0 log): no foreground window keeps the spirit, a
