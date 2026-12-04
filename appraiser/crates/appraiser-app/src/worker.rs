@@ -69,7 +69,7 @@ pub enum Job {
 }
 
 impl Job {
-    fn session(&self) -> u64 {
+    pub fn session(&self) -> u64 {
         match self {
             Job::Search { session, .. }
             | Job::Exchange { session, .. }

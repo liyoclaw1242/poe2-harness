@@ -2,9 +2,20 @@
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
 };
+
+/// Shows a window of this process without activating it (the spirit, S-A): the game keeps the
+/// foreground and keyboard focus when the spirit appears on every return to the game.
+pub fn show_no_activate(hwnd: isize) -> Result<(), String> {
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    // SAFETY: `hwnd` is a window of this process (from Tauri's window handle); ShowWindow with
+    // SW_SHOWNOACTIVATE only shows it, and its return value (the previous visibility) is not an
+    // error.
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    Ok(())
+}
 
 /// Sets WS_EX_NOACTIVATE and WS_EX_TOPMOST on a window this process created.
 pub fn make_panel_window(hwnd: isize) -> Result<(), String> {

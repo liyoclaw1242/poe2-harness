@@ -101,6 +101,14 @@ const isHex = (v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
 const inRange = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 const isImage = (v) => typeof v === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
 
+/**
+ * The spirit's bubble width in CSS pixels, as Rust clamped it to the work area (the spirit spec,
+ * code review finding 9); a fixed custom-property name, a range-checked number.
+ */
+export function applyBubbleWidth(rootEl, w) {
+  if (inRange(w, 60, 800)) rootEl.style.setProperty("--bubble-width", `${Math.round(w)}px`);
+}
+
 /** Applies validated appearance values to the root element (RA1, RA2). */
 export function applyAppearance(rootEl, ap) {
   if (!ap) return;

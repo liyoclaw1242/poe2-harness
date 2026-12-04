@@ -29,11 +29,13 @@ export function spiritClasses(sp) {
   return `spirit look-${pick((sp || {}).look, LOOKS, "idle")}`;
 }
 
-/** How many motes move: none when motion is off or the system asks for reduced motion. */
-export function animatedMotes(sp, reducedMotion) {
-  const s = sp || {};
-  if (reducedMotion || pick(s.motion, MOTIONS, "calm") === "off" || s.paused) return 0;
-  return MOTES;
+/**
+ * The bubble's full size in CSS pixels: its whole content height plus its borders, even while
+ * the current (smaller) window cuts it; Rust clamps the window to the work area.
+ */
+export function measureBubble(el) {
+  const borders = Math.max(0, el.offsetHeight - el.clientHeight);
+  return { w: el.offsetWidth, h: el.scrollHeight + borders };
 }
 
 /** The bubble: the state label, one sentence, the actions; Details adds the whole panel. */

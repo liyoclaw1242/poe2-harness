@@ -245,8 +245,35 @@ fn show_window(
     }
 }
 
+/// Shows the spirit without activating it (S-A): on Windows through ShowWindow
+/// (SW_SHOWNOACTIVATE), elsewhere through Tauri.
+#[cfg(windows)]
+fn show_spirit(w: &WebviewWindow) {
+    match w.hwnd() {
+        Ok(h) => {
+            let _ = appraiser_win::window::show_no_activate(h.0 as isize);
+        }
+        Err(_) => {
+            let _ = w.show();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn show_spirit(w: &WebviewWindow) {
+    let _ = w.show();
+}
+
+/// Set when the spirit window's size or scale changed outside our own placement (a DPI change):
+/// the timer places it again (finding 5 of the code review).
+static SPIRIT_REPLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The spirit window's size as last placed, to tell our own resize from another one.
+static SPIRIT_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
 /// Applies the spirit window's ignore-cursor change and re-applies its no-activate style after it
-/// (S-A: tao rewrites the extended style), unless the bubble has keyboard focus.
+/// (S-A), unless the bubble has keyboard focus. tao already sets WS_EX_NOACTIVATE for a
+/// non-focusable window; the re-apply is belt-and-braces in case a style rewrite drops it, and
+/// nothing relies on the order of the two calls.
 fn set_spirit_ignore(w: &WebviewWindow, ignore: bool, focused: bool) {
     for op in ignore_cursor_ops(ignore, focused) {
         match op {
@@ -396,17 +423,23 @@ fn run_timer(
             let Some(w) = app.get_webview_window("spirit") else {
                 continue;
             };
+            if SPIRIT_REPLACE.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                spirit_rect = None;
+            }
             if spirit_rect != Some(f.rect) {
                 let r = f.rect;
                 let _ = w.set_position(tauri::PhysicalPosition::new(r.left, r.top));
-                let _ = w.set_size(tauri::PhysicalSize::new(
-                    r.width() as u32,
-                    r.height() as u32,
-                ));
+                let size = (r.width() as u32, r.height() as u32);
+                *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = Some(size);
+                let _ = w.set_size(tauri::PhysicalSize::new(size.0, size.1));
                 spirit_rect = Some(r);
             }
             if f.visible != spirit_shown {
-                let _ = if f.visible { w.show() } else { w.hide() };
+                if f.visible {
+                    show_spirit(&w);
+                } else {
+                    let _ = w.hide();
+                }
                 spirit_shown = f.visible;
             }
             // the focus toggle set the mouse state itself; apply ours again once focus returns
@@ -645,6 +678,21 @@ fn main() {
                 if d.label == "spirit" {
                     // S-A: clicks pass through until the cursor is over the spirit
                     set_spirit_ignore(&w, true, false);
+                    // a DPI change resizes the window behind our back: place it again
+                    w.on_window_event(|e| {
+                        let ours = |s: &tauri::PhysicalSize<u32>| {
+                            *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner())
+                                == Some((s.width, s.height))
+                        };
+                        let other = match e {
+                            WindowEvent::ScaleFactorChanged { .. } => true,
+                            WindowEvent::Resized(s) => !ours(s),
+                            _ => false,
+                        };
+                        if other {
+                            SPIRIT_REPLACE.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    });
                 }
                 if (d.label == "panel" && mode == PanelMode::Overlay) || d.label == "spirit" {
                     if let Err(e) = panel_no_activate(&w, true) {

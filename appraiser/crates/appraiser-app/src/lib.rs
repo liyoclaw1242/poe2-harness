@@ -283,6 +283,9 @@ pub struct AppState {
     /// The spirit spec (S-A to S-C): placement, visibility, cursor and linger state.
     spirit: Spirit,
     last_spirit_check: u64,
+    /// Jobs in flight per item session (search, exchange, poe.ninja); the spirit is busy only
+    /// with the open item's own requests, never with leagues, lists or releases (S-B).
+    session_jobs: HashMap<u64, usize>,
 }
 
 impl AppState {
@@ -380,6 +383,7 @@ impl AppState {
             presenter,
             spirit,
             last_spirit_check: 0,
+            session_jobs: HashMap::new(),
         };
         app.leagues = app
             .hub
@@ -1008,8 +1012,12 @@ impl AppState {
             ));
         }
         if let Some(w) = &self.worker {
+            let session = job.session();
             w.submit(job);
             self.pending += 1;
+            if session != 0 {
+                *self.session_jobs.entry(session).or_insert(0) += 1;
+            }
         }
     }
 
@@ -1249,7 +1257,9 @@ impl AppState {
         let l = self.spirit_layout(open);
         let cursor = self.platform.cursor();
         self.spirit.cursor_tick(cursor, &l);
-        if open && !self.overlay.is_locked() && self.focus.state() != FocusState::Panel {
+        if !open || self.overlay.is_locked() || self.focus.state() == FocusState::Panel {
+            self.spirit.reset_linger();
+        } else {
             let ctrl = self.platform.modifiers().ctrl;
             if self.spirit.linger_tick(ctrl, cursor, &l, now) {
                 self.overlay.close();
@@ -1337,7 +1347,15 @@ impl AppState {
     fn on_event(&mut self, ev: Event) {
         let current = self.session_id;
         match ev {
-            Event::Done { .. } => self.pending = self.pending.saturating_sub(1),
+            Event::Done { session } => {
+                self.pending = self.pending.saturating_sub(1);
+                if let Some(n) = self.session_jobs.get_mut(&session) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        self.session_jobs.remove(&session);
+                    }
+                }
+            }
             Event::DataRefreshed {
                 realm,
                 error,
@@ -2686,7 +2704,8 @@ impl AppState {
         match self.presenter {
             Presenter::Panel => place(cursor, self.settings.panel_width as i32, PANEL_HEIGHT, work),
             Presenter::Spirit => {
-                self.spirit.open_at(work);
+                let now = self.now_ms();
+                self.spirit.open_at(work, now);
                 self.spirit_window_rect(true)
             }
         }
@@ -2761,7 +2780,11 @@ impl AppState {
         spirit::Facts {
             panel: self.panel(),
             compare: self.spirit_compare(),
-            busy: !self.idle(),
+            busy: self
+                .session_jobs
+                .get(&self.session_id)
+                .is_some_and(|n| *n > 0)
+                && self.panel().is_some(),
             now_ms: self.now_ms(),
             hotkey: self.settings.hotkey.clone(),
         }
@@ -2788,6 +2811,10 @@ impl AppState {
             "open": self.overlay.is_open(),
             "expanded": self.spirit.expanded,
             "motion": self.settings.spirit_motion,
+            // the bubble's width in CSS pixels after the work-area clamp (finding 9)
+            "bubble_width": self.spirit_layout(true).bubble.map(|b| {
+                (f64::from(b.width()) / self.spirit.scale).round() as i64
+            }),
             "paused": paused,
         }))
     }

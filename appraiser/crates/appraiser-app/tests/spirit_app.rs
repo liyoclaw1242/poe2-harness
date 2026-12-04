@@ -611,8 +611,56 @@ fn numbers(s: &str) -> Vec<String> {
     out
 }
 
+/// The rendered panel text a sentence is drawn from: the price block it names, the rate line,
+/// the error, the compare's first row with its header, the skip lines.
+fn source_texts(key: &str, panel: &Value, m: &PanelModel) -> Vec<String> {
+    let strs = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect()
+    };
+    let block = |kind: &str| -> Vec<String> {
+        panel["prices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["kind"] == kind)
+            .flat_map(|b| strs(&b["lines"]))
+            .collect()
+    };
+    let one = |v: &Value| v.as_str().map(|s| vec![s.to_string()]).unwrap_or_default();
+    match key {
+        k if k.starts_with("spirit.line.price.listings") => block("listings"),
+        "spirit.line.price.exchange" => block("exchange"),
+        "spirit.line.price.single" => block("ninja"),
+        "spirit.line.busy.wait" | "spirit.line.blocked" => one(&panel["rate"]),
+        "spirit.line.error" => one(&panel["error"]),
+        k if k.starts_with("spirit.line.compare.") => {
+            let c = &panel["compare"];
+            let mut v = one(&c["header"]);
+            if let Some(r) = c["rows"].as_array().and_then(|r| r.first()) {
+                v.extend(one(&r["slot"]));
+                v.extend(strs(&r["lines"]));
+            }
+            v.extend(strs(&c["skipped"]));
+            v.extend(one(&c["line"]));
+            v
+        }
+        // the rest carry the item's name, or a compare or build line, and nothing else
+        _ => {
+            let mut v = vec![m.name_line.clone()];
+            v.extend(one(&panel["compare"]["line"]));
+            v.extend(one(&panel["compare"]["build"]));
+            v
+        }
+    }
+}
+
 #[test]
-fn sp3_every_number_said_is_a_number_the_panel_shows() {
+fn sp3_every_number_said_is_a_number_of_the_panel_line_it_comes_from() {
+    let mut checked = 0;
     for (name, m, c, busy) in cases() {
         let Some(m) = m.as_ref() else { continue };
         for lang in LANGS {
@@ -622,15 +670,20 @@ fn sp3_every_number_said_is_a_number_the_panel_shows() {
             if let Some((c, b)) = c.as_ref() {
                 panel["compare"] = appraiser_app::compare::view_json(lang, c, b);
             }
-            let shown = numbers(&panel.to_string());
+            let source: Vec<String> = source_texts(&line.key, &panel, m)
+                .iter()
+                .flat_map(|t| numbers(t))
+                .collect();
             for n in numbers(&said) {
                 assert!(
-                    shown.contains(&n),
-                    "{name} {lang}: {n} in \"{said}\" is not in the panel"
+                    source.contains(&n),
+                    "{name} {lang}: {n} in \"{said}\" is not in its panel line {source:?}"
                 );
+                checked += 1;
             }
         }
     }
+    assert!(checked >= 30, "{checked} numbers checked");
 }
 
 // ---------------------------------------------------------------- SP4
@@ -1030,13 +1083,79 @@ fn sp9_the_view_pauses_after_twenty_idle_seconds() {
     assert_eq!(bridge::get_view(&a)["spirit"]["motion"], "off");
     tick_for(&mut a, &clock, 20_000);
     assert_eq!(bridge::get_view(&a)["spirit"]["paused"], true);
-    // a new look (the bubble's attention or a result) wakes it
+    // a capture wakes it, whatever its look
     a.hotkey_pressed();
+    assert_eq!(bridge::get_view(&a)["spirit"]["paused"], false);
     tick_for(&mut a, &clock, 100);
-    let look = bridge::get_view(&a)["spirit"]["look"].clone();
-    if look != "idle" {
-        assert_eq!(bridge::get_view(&a)["spirit"]["paused"], false);
-    }
+    assert_eq!(bridge::get_view(&a)["spirit"]["paused"], false);
+    tick_for(&mut a, &clock, 20_000);
+    assert_eq!(
+        bridge::get_view(&a)["spirit"]["paused"],
+        true,
+        "and rests again"
+    );
+}
+
+#[test]
+fn finding1_a_pasted_item_outside_the_game_shows_the_spirit_and_its_bubble() {
+    let mut p = FakePlatform::default();
+    p.spirit = true;
+    p.own_in_front = true;
+    p.monitors = vec![Rect::new(0, 0, 1920, 1080)];
+    let (mut a, clock) = app_with("paste", p, |_| {});
+    let v = bridge::paste_parse(&mut a, appraiser_app::SELF_TEST_ITEM.to_string()).unwrap();
+    assert_eq!(v["spirit"]["open"], true);
+    assert!(a.spirit_frame().unwrap().visible, "the bubble is on show");
+    tick_for(&mut a, &clock, 1000);
+    assert!(
+        a.spirit_frame().unwrap().visible,
+        "the paste window is an own window"
+    );
+}
+
+#[test]
+fn finding3_busy_only_with_the_open_items_own_requests() {
+    let (mut a, clock) = app_with("busy", spirit_platform(), |_| {});
+    tick_for(&mut a, &clock, 300);
+    a.hotkey_pressed();
+    let before = bridge::get_view(&a)["spirit"].clone();
+    assert_eq!(before["look"], "idle");
+    // an update check in flight (a Releases job, not polled yet) does not make the item busy
+    a.check_updates_now();
+    assert!(!a.idle(), "a job is pending");
+    let v = bridge::get_view(&a)["spirit"].clone();
+    assert_eq!(v["look"], "idle", "{v}");
+    assert_eq!(v["line"], before["line"], "the item's own sentence stays");
+    // the item's own search is
+    bridge::act(&mut a, json!({"action": "search"})).unwrap();
+    let v = bridge::get_view(&a)["spirit"].clone();
+    assert_eq!(v["look"], "busy", "{v}");
+}
+
+#[test]
+fn finding10_the_bubble_opens_on_the_monitor_of_the_last_captures_cursor() {
+    let mut p = spirit_platform();
+    p.monitors = vec![Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 2560, 1440)];
+    p.cursor = appraiser_shell::platform::Point { x: 2500, y: 300 };
+    let (mut a, clock) = app_with("monitor", p, |_| {});
+    tick_for(&mut a, &clock, 300);
+    let before = a.spirit_frame().unwrap().rect;
+    assert!(
+        before.right <= 1920,
+        "before any capture: the primary monitor {before:?}"
+    );
+    a.hotkey_pressed();
+    let after = a.spirit_frame().unwrap().rect;
+    assert!(
+        after.left >= 1920 && after.right == 1920 + 2560 - 16,
+        "{after:?}"
+    );
+    bridge::act(&mut a, json!({"action": "close"})).unwrap();
+    let closed = a.spirit_frame().unwrap().rect;
+    assert!(
+        closed.left >= 1920,
+        "the spirit stays on that monitor: {closed:?}"
+    );
 }
 
 // ---------------------------------------------------------------- SP10, SP11

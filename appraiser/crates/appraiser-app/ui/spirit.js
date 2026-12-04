@@ -1,8 +1,8 @@
 // The spirit page (S-A to S-C): applies the view's classes, mounts the bubble, and reports the
 // bubble's size and the pixel ratio so Rust can size the transparent window.
-import { renderBubble, stageClasses, spiritClasses } from "./spirit_render.js";
+import { renderBubble, stageClasses, spiritClasses, measureBubble } from "./spirit_render.js";
 import { panelKey } from "./render.js";
-import { mount, applyAppearance } from "./mount.js";
+import { mount, applyAppearance, applyBubbleWidth } from "./mount.js";
 import { setStrings, applyLabels, language } from "./strings.js";
 import { getView, act, onView, getStrings } from "./bridge.js";
 
@@ -11,6 +11,7 @@ const spirit = document.getElementById("spirit");
 const bubble = document.getElementById("bubble");
 const status = document.getElementById("status");
 let lastSize = "";
+let lastExpanded = false;
 
 async function loadStrings() {
   const s = await getStrings();
@@ -35,9 +36,11 @@ function onAction(a) {
 /** The collapsed bubble's size in CSS pixels (0 × 0 without one) and the pixel ratio. */
 function report(expanded) {
   const scale = window.devicePixelRatio || 1;
+  lastExpanded = expanded;
   const open = !bubble.hidden && !expanded;
-  const w = open ? bubble.offsetWidth : 0;
-  const h = open ? bubble.offsetHeight : 0;
+  const m = open ? measureBubble(bubble) : { w: 0, h: 0 };
+  const w = m.w;
+  const h = m.h;
   const key = `${w}x${h}@${scale}`;
   if (key === lastSize || (open && (w === 0 || h === 0))) return;
   lastSize = key;
@@ -48,6 +51,7 @@ async function show(view) {
   if (view.language && view.language !== language()) await loadStrings();
   applyAppearance(document.documentElement, view.appearance);
   const sp = view.spirit || {};
+  applyBubbleWidth(document.documentElement, sp.bubble_width);
   stage.className = stageClasses(sp);
   spirit.className = spiritClasses(sp);
   const d = renderBubble(view);
@@ -71,6 +75,22 @@ document.addEventListener("keydown", (ev) => {
     send(a);
   }
 });
+
+// mixed DPI: a move to a monitor with another scale resizes the page and changes the pixel
+// ratio; report again so Rust sizes the window for it
+window.addEventListener("resize", () => report(lastExpanded));
+function watchScale() {
+  const q = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+  q.addEventListener(
+    "change",
+    () => {
+      report(lastExpanded);
+      watchScale();
+    },
+    { once: true },
+  );
+}
+watchScale();
 
 loadStrings()
   .then(getView)

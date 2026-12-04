@@ -8,7 +8,8 @@
 //! GetClipboardSequenceNumber, OpenClipboard, GetClipboardData / SetClipboardData for
 //! CF_UNICODETEXT, EmptyClipboard, CloseClipboard (with GlobalAlloc / GlobalLock for the text),
 //! GetCursorPos, MonitorFromPoint, GetMonitorInfoW, ShellExecuteW ("open"), and
-//! GetWindowLongPtrW / SetWindowLongPtrW / SetWindowPos on the app's own window.
+//! GetWindowLongPtrW / SetWindowLongPtrW / SetWindowPos / ShowWindow (SW_SHOWNOACTIVATE, the
+//! spirit) on the app's own window.
 
 #![cfg(windows)]
 

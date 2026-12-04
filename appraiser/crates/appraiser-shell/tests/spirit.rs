@@ -105,7 +105,7 @@ fn sp5_five_anchors_inside_the_work_area_at_both_sizes_and_scales() {
 }
 
 #[test]
-fn sp5_visible_with_the_game_kept_for_own_windows_hidden_otherwise() {
+fn sp5_visible_with_the_game_or_an_own_window_hidden_otherwise() {
     let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
     assert!(!s.is_visible(), "hidden before the first check");
     assert!(!s.note_foreground(false, false, 0));
@@ -124,9 +124,15 @@ fn sp5_visible_with_the_game_kept_for_own_windows_hidden_otherwise() {
         "another program hides it"
     );
     assert!(!s.is_visible());
-    // an own window alone does not bring it back
-    s.note_foreground(false, true, 1000);
+    // an own window in front shows it (the paste window outside the game: finding 1)
+    assert!(s.note_foreground(false, true, 1000));
+    assert!(s.is_visible());
+    // a bubble opening shows it at once, whatever is in front
+    s.note_foreground(false, false, 1250);
     assert!(!s.is_visible());
+    s.open_at(FHD, 1300);
+    assert!(s.is_visible(), "a bubble opens: the spirit shows");
+    assert!(!s.paused(1300 + PAUSE_AFTER_MS - 1), "and wakes");
 }
 
 #[test]
@@ -194,7 +200,7 @@ fn sp6_size_reports_are_range_checked() {
         (420, 560),
         "Details: the panel height"
     );
-    s.open_at(QHD);
+    s.open_at(QHD, 0);
     assert!(!s.expanded, "a new capture starts collapsed");
     assert_eq!(s.work, QHD, "on the monitor of the capture");
     assert_eq!(s.bubble_size(420, 560), (420, BUBBLE_DEFAULT_H));
@@ -225,6 +231,17 @@ fn sp8_linger_closes_after_n_seconds_with_ctrl_up_and_the_cursor_away() {
     let mut s = Spirit::new(Anchor::Rm, 0, FHD, 0);
     assert!(!s.linger_tick(false, away, &l, 0));
     assert!(!s.linger_tick(false, away, &l, 10_000_000));
+    // a skipped check (locked or focused) restarts the clock (finding 8)
+    let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
+    assert!(!s.linger_tick(false, away, &l, 0));
+    assert!(!s.linger_tick(false, away, &l, 5000));
+    s.reset_linger();
+    assert!(
+        !s.linger_tick(false, away, &l, 6500),
+        "the clock started again"
+    );
+    assert!(!s.linger_tick(false, away, &l, 12_499));
+    assert!(s.linger_tick(false, away, &l, 12_500));
     // the range is capped at 60 s
     s.set_linger_s(600);
     assert_eq!(s.linger_ms, 60_000);

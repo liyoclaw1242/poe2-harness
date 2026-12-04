@@ -235,16 +235,11 @@ impl Spirit {
         self.ignore_cursor
     }
 
-    /// One foreground check (250 ms): shown with PoE2 in front, kept while one of the app's own
-    /// windows is, hidden for any other program. Returns whether it changed.
+    /// One foreground check (250 ms): shown while PoE2 or one of the app's own windows is in
+    /// front (the paste window too), hidden for any other program (S-A). Returns whether it
+    /// changed.
     pub fn note_foreground(&mut self, game: bool, own: bool, now_ms: u64) -> bool {
-        let v = if game {
-            true
-        } else if own {
-            self.visible
-        } else {
-            false
-        };
+        let v = game || own;
         let changed = v != self.visible;
         self.visible = v;
         if changed {
@@ -253,11 +248,22 @@ impl Spirit {
         changed
     }
 
-    /// A new capture: the bubble starts collapsed on the monitor of the cursor.
-    pub fn open_at(&mut self, work: Rect) {
+    /// A new capture: the bubble starts collapsed on the monitor of the cursor, and the spirit
+    /// shows at once, wherever the item came from (a capture or the paste window); the
+    /// animation wakes. A move to another monitor keeps the old scale until the page reports
+    /// the new one (it re-reports on its resolution change).
+    pub fn open_at(&mut self, work: Rect, now_ms: u64) {
         self.work = work;
         self.expanded = false;
         self.reported = None;
+        self.outside_since = None;
+        self.visible = true;
+        self.look_since = now_ms;
+    }
+
+    /// The linger check did not run (the bubble is locked or has keyboard focus): its clock
+    /// starts again when the check resumes.
+    pub fn reset_linger(&mut self) {
         self.outside_since = None;
     }
 

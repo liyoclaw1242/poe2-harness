@@ -24,13 +24,13 @@ body.spirit-page { padding: 0; margin: 0; overflow: hidden; }
 .stage.paused .spirit .m, .stage.paused .spirit .core, .stage.paused .spirit .orbit { animation-play-state: paused; }
 .stage.motion-off .spirit .m, .stage.motion-off .spirit .core, .stage.motion-off .spirit .orbit { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .spirit .m, .spirit .core, .spirit .orbit { animation: none; }
+  .stage .spirit .m, .stage .spirit .core, .stage .spirit .orbit, .stage .spirit.look-busy .orbit, .stage .spirit.look-busy .m { animation: none; }
 }
 @keyframes sp-drift { 0% { transform: translate(0, 0); opacity: 0.3; } 50% { transform: translate(2px, -6px); opacity: 1; } 100% { transform: translate(0, 0); opacity: 0.3; } }
 @keyframes sp-pulse { 0%, 100% { transform: scale(1); opacity: 0.8; } 50% { transform: scale(1.12); opacity: 1; } }
 @keyframes sp-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 /* the bubble: the panel's theme, accent, font size, opacity and background (S-E) */
-.bubble { flex: none; max-height: 100vh; overflow-y: auto; position: relative; isolation: isolate; box-sizing: border-box; width: var(--panel-width); padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); opacity: var(--panel-opacity); overflow-x: hidden; }
+.bubble { flex: none; max-height: 100vh; overflow-y: auto; position: relative; isolation: isolate; box-sizing: border-box; width: var(--bubble-width, var(--panel-width)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); opacity: var(--panel-opacity); overflow-x: hidden; }
 .bubble::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background-image: var(--bg-image); background-size: cover; background-position: center; opacity: var(--bg-brightness); }
 .bubble[hidden] { display: none; }
 .bubble.expanded { height: 560px; overflow-y: auto; }

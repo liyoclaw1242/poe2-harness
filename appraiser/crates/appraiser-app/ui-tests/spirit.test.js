@@ -1,6 +1,7 @@
 // The spirit (docs/research/2026-12-04-appraiser-spirit.md) front end: SP7 (the bubble, and
-// Details equal to the panel's own tree, both languages), SP9 (motion: 30 animated motes in
-// calm, none when off, paused or under reduced motion; animations only on spirit selectors), SP11
+// Details equal to the panel's own tree, both languages), SP9 (motion, by the CSS cascade: 30
+// moving motes in calm, none when off, paused or under reduced motion; animations only on spirit
+// selectors), the bubble's measured height (code review finding 2), SP11
 // (the three settings in the settings window and the localhost page), text nodes only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, renderSettings, SETTINGS_FIELDS } from "../ui/render.js";
-import { renderBubble, stageClasses, spiritClasses, animatedMotes, MOTES } from "../ui/spirit_render.js";
+import { renderBubble, stageClasses, spiritClasses, measureBubble, MOTES } from "../ui/spirit_render.js";
 import { mount } from "../ui/mount.js";
 import { FakeDocument } from "./fake_dom.js";
 import { setStrings } from "../ui/strings.js";
@@ -64,45 +65,105 @@ test("SP7: Details is the panel's own tree for the same view, in both languages"
   assert.equal(renderBubble({ open: true }), null, "no spirit part: the panel presents");
 });
 
-test("SP9: motion classes and the count of moving motes", () => {
+// ---- a small cascade: which rule's animation wins for an element (class selectors and the
+// descendant combinator, the forms spirit.css uses; :nth-child only sets timing, never a name)
+function parseCss(css, reducedMotion) {
+  let flat = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]*\{([^{}]*\{[^}]*\})*\s*\}/g, "");
+  flat = flat.replace(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?\})\s*\}/g, (_, body) => (reducedMotion ? body : ""));
+  assert.ok(!/@media/.test(flat), "only the reduced-motion media query");
+  const rules = [];
+  for (const [, sel, body] of flat.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    for (const one of sel.split(",")) rules.push({ sel: one.trim(), body, order: rules.length });
+  }
+  return rules;
+}
+const compound = (c) => ({ tag: (c.match(/^[a-z]+/) || [""])[0], classes: [...c.matchAll(/\.([a-z0-9-]+)/g)].map((m) => m[1]), pseudo: /:/.test(c) });
+const fits = (c, e) => !c.pseudo && (!c.tag || c.tag === e.tag) && c.classes.every((k) => e.classes.includes(k));
+function matches(sel, chain) {
+  const parts = sel.split(/\s+/).map(compound);
+  if (!fits(parts[parts.length - 1], chain[chain.length - 1])) return false;
+  let i = chain.length - 2;
+  for (let p = parts.length - 2; p >= 0; p--) {
+    while (i >= 0 && !fits(parts[p], chain[i])) i--;
+    if (i < 0) return false;
+    i--;
+  }
+  return true;
+}
+const specificity = (sel) => sel.split(/\s+/).map(compound).reduce((n, c) => n + c.classes.length * 10 + (c.pseudo ? 10 : 0) + (c.tag ? 1 : 0), 0);
+/** The winning animation-name (from `animation` or `animation-name`) and play state. */
+function computed(rules, chain) {
+  let name = null;
+  let play = null;
+  for (const r of rules.filter((r) => matches(r.sel, chain)).sort((a, b) => specificity(a.sel) - specificity(b.sel) || a.order - b.order)) {
+    const short = /(^|;)\s*animation:\s*([^;]+)/.exec(r.body);
+    if (short) name = short[2].trim().split(/\s+/)[0];
+    const long = /animation-name:\s*([^;]+)/.exec(r.body);
+    if (long) name = long[1].trim();
+    const ps = /animation-play-state:\s*([^;]+)/.exec(r.body);
+    if (ps) play = ps[1].trim();
+  }
+  return { name, play };
+}
+/** The spirit page's elements from spirit.html, under a stage with the given classes. */
+function chains(stageCls, spiritCls) {
+  const html = ui("spirit.html");
+  const root = [{ tag: "html", classes: ["spirit-root"] }, { tag: "body", classes: ["spirit-page"] }, { tag: "div", classes: stageCls.split(" ") }, { tag: "div", classes: spiritCls.split(" ") }];
+  const out = [];
+  for (const box of ["orbit", "tail"]) {
+    const inner = new RegExp(`<div class="${box}">([^]*?)</div>`).exec(html)[1];
+    const n = (inner.match(/<i class="m"><\/i>/g) || []).length;
+    for (let k = 0; k < n; k++) out.push([...root, { tag: "div", classes: [box] }, { tag: "i", classes: ["m"] }]);
+  }
+  return { motes: out, orbit: [...root, { tag: "div", classes: ["orbit"] }], core: [...root, { tag: "div", classes: ["core"] }] };
+}
+const moving = (rules, c) => c.motes.filter((m) => { const x = computed(rules, m); return x.name && x.name !== "none" && x.play !== "paused"; }).length;
+
+test("SP9: motion classes; 30 motes move in calm, none when off, paused or under reduced motion", () => {
   const sp = { anchor: "br", look: "busy", motion: "calm", paused: false };
   assert.equal(stageClasses(sp), "stage anchor-br motion-calm");
   assert.equal(spiritClasses(sp), "spirit look-busy");
-  assert.equal(animatedMotes(sp, false), MOTES);
-  assert.equal(MOTES, 30);
-  assert.equal(animatedMotes({ ...sp, motion: "off" }, false), 0);
-  assert.equal(animatedMotes(sp, true), 0, "prefers-reduced-motion");
-  assert.equal(animatedMotes({ ...sp, paused: true }, false), 0);
   assert.equal(stageClasses({ ...sp, paused: true }), "stage anchor-br motion-calm paused");
   // unknown values never reach a class name
   assert.equal(stageClasses({ anchor: "x\" onload", motion: "wild" }), "stage anchor-rm motion-calm");
   assert.equal(spiritClasses({ look: "<b>" }), "spirit look-idle");
-  // the page draws exactly 30 motes
-  const html = ui("spirit.html");
-  assert.equal((html.match(/<i class="m"><\/i>/g) || []).length, MOTES);
-});
-
-test("SP9: every animation is on a spirit selector; paused, off and reduced motion stop them", () => {
   const css = ui("spirit.css");
-  const flat = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]*\{([^{}]*\{[^}]*\})*\s*\}/g, "").replace(/@media[^{]*\{/g, "");
-  const rules = [...flat.matchAll(/([^{}]+)\{([^}]*)\}/g)];
-  let animated = 0;
-  for (const [, sel, body] of rules) {
-    if (/animation/.test(body)) {
-      animated++;
-      for (const s of sel.split(",")) assert.ok(s.includes(".spirit"), `animation on ${s.trim()}`);
+  const normal = parseCss(css, false);
+  const reduced = parseCss(css, true);
+  for (const look of ["idle", "busy", "attention"]) {
+    const spirit = spiritClasses({ look });
+    const calm = chains(stageClasses({ ...sp, motion: "calm" }), spirit);
+    assert.equal(calm.motes.length, MOTES);
+    assert.equal(MOTES, 30);
+    assert.equal(moving(normal, calm), 30, `${look}: calm`);
+    assert.equal(moving(normal, chains(stageClasses({ ...sp, motion: "off" }), spirit)), 0, `${look}: off`);
+    assert.equal(moving(normal, chains(stageClasses({ ...sp, paused: true }), spirit)), 0, `${look}: paused`);
+    assert.equal(moving(reduced, calm), 0, `${look}: reduced motion`);
+    // the orbit and the core stop too under reduced motion, a busy orbit included
+    for (const part of ["orbit", "core"]) {
+      const x = computed(reduced, calm[part]);
+      assert.ok(x.name === null || x.name === "none", `${look} ${part} under reduced motion: ${x.name}`);
     }
   }
-  assert.ok(animated >= 30, `${animated} animated rules`);
+  assert.equal(computed(normal, chains("stage anchor-rm motion-calm", "spirit look-busy").orbit).name, "sp-spin", "busy spins normally");
+});
+
+test("SP9: every animation is on a spirit selector, keyframes move transforms and opacity only", () => {
+  const css = ui("spirit.css");
+  for (const r of parseCss(css, true)) {
+    if (/animation/.test(r.body)) assert.ok(r.sel.includes(".spirit"), `animation on ${r.sel}`);
+  }
   assert.ok(!/animation/.test(ui("style.css")), "no animation in the shared stylesheet");
-  assert.ok(/\.stage\.paused \.spirit \.m[^{]*\{ animation-play-state: paused; \}/.test(css));
-  assert.ok(/\.stage\.motion-off \.spirit \.m[^{]*\{ animation: none; \}/.test(css));
-  assert.ok(/@media \(prefers-reduced-motion: reduce\) \{\s*\.spirit \.m, \.spirit \.core, \.spirit \.orbit \{ animation: none; \}/.test(css));
-  // transforms and opacity only
   for (const k of css.matchAll(/@keyframes [a-z-]+ \{([^@]*?)\}\s*\}/g)) {
     const props = [...k[1].matchAll(/([a-z-]+):/g)].map((m) => m[1]);
     for (const p of props) assert.ok(["transform", "opacity"].includes(p), `keyframe property ${p}`);
   }
+});
+
+test("code review finding 2: a tall bubble reports its whole height, borders included", () => {
+  // cut by a small window: 150 px shown, 600 px of content, 2 px of borders
+  assert.deepEqual(measureBubble({ offsetWidth: 420, offsetHeight: 150, clientHeight: 148, scrollHeight: 600 }), { w: 420, h: 602 });
+  assert.deepEqual(measureBubble({ offsetWidth: 360, offsetHeight: 100, clientHeight: 98, scrollHeight: 98 }), { w: 360, h: 100 });
 });
 
 test("SP11: the three spirit settings in the settings window and the localhost page", () => {
