@@ -161,9 +161,11 @@ jobs:
             return $code
           }
           go smoke-out/run
-          for f in tao-flag layered hang; do
+          # the green run read the pixels, with the real decoy (not an injected game) in front
+          python -c "import json,sys; r=json.load(open(sys.argv[1], encoding='utf-8')); print('pixels', r['pixels'], 'foreground', r['foreground']); sys.exit(0 if r['pixels']=='ran' and r['foreground']=='decoy' else 1)" smoke-out/run/smoke.json
+          for f in tao-flag layered hang shadow; do
             if go "smoke-out/$f" --smoke-fault "$f"; then
               echo "fault $f did not fail the run"; exit 1
             fi
-            python -c "import json,sys; r=json.load(open(sys.argv[1], encoding='utf-8')); step={'tao-flag':'fault','layered':'fault','hang':'fault'}[sys.argv[2]]; word={'tao-flag':'visible','layered':'WS_EX_LAYERED','hang':'hang'}[sys.argv[2]]; ok=r['failed_step']==step and word in (r['reason'] or ''); print('fault', sys.argv[2], 'failed at', r['failed_step'], ':', r['reason']); sys.exit(0 if ok else 1)" "smoke-out/$f/smoke.json" "$f"
+            python -c "import json,sys; r=json.load(open(sys.argv[1], encoding='utf-8')); word={'tao-flag':'visible','layered':'WS_EX_LAYERED','hang':'hang','shadow':'shadow'}[sys.argv[2]]; ok=r['failed_step']=='fault' and word in (r['reason'] or ''); print('fault', sys.argv[2], 'failed at', r['failed_step'], ':', r['reason']); sys.exit(0 if ok else 1)" "smoke-out/$f/smoke.json" "$f"
           done

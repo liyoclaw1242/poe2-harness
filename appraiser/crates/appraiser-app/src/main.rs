@@ -56,6 +56,8 @@ impl Shared {
 
 #[tauri::command]
 fn get_view(state: tauri::State<'_, Shared>) -> Value {
+    #[cfg(feature = "smoke")]
+    smoke_run::count_get_view();
     bridge::get_view(&state.lock())
 }
 

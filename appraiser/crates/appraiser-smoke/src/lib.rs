@@ -19,7 +19,9 @@
 
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WAIT_TIMEOUT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Dwm::{
+    DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC, DeleteObject,
     GetDC, GetDIBits, GetWindowRgnBox, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
@@ -29,14 +31,16 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
 };
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DefWindowProcW, DispatchMessageW,
     EnumChildWindows, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostQuitMessage, RegisterClassW,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, SwitchToThisWindow,
     SystemParametersInfoW, TranslateMessage, ASFW_ANY, GWL_EXSTYLE, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SPIF_SENDCHANGE, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE,
-    WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_POPUP, WS_VISIBLE,
+    SPIF_SENDCHANGE, SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_POPUP,
+    WS_VISIBLE,
 };
 
 /// The decoy's colour as (red, green, blue).
@@ -201,15 +205,52 @@ pub fn capture(b: Bounds) -> Option<Vec<u32>> {
     }
 }
 
-/// Lets any process take the foreground at once (the runner is a throwaway machine) and lets the
-/// decoy, started by this process, bring itself to the front.
-pub fn allow_foreground() {
-    // SAFETY: plain system calls with value parameters; failures are ignored (the smoke run then
-    // records an injected foreground instead).
+/// Lets any process take the foreground at once and lets the decoy, started by this process,
+/// bring itself to the front. Returns the previous foreground lock timeout, for
+/// `restore_foreground_lock` when the run ends.
+pub fn allow_foreground() -> Option<u32> {
+    let mut old: u32 = 0;
+    // SAFETY: SPI_GETFOREGROUNDLOCKTIMEOUT writes one u32 into `old`, which outlives the call;
+    // the other calls take value parameters. Failures are ignored (the smoke run then records an
+    // injected foreground instead).
     unsafe {
+        let got = SystemParametersInfoW(
+            SPI_GETFOREGROUNDLOCKTIMEOUT,
+            0,
+            Some(&mut old as *mut u32 as *mut core::ffi::c_void),
+            Default::default(),
+        )
+        .is_ok();
         let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, None, SPIF_SENDCHANGE);
         let _ = AllowSetForegroundWindow(ASFW_ANY);
+        got.then_some(old)
     }
+}
+
+/// Puts the foreground lock timeout back (`allow_foreground`'s answer).
+pub fn restore_foreground_lock(old: u32) {
+    // SAFETY: the timeout is passed by value in the pointer parameter, as the API documents.
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETFOREGROUNDLOCKTIMEOUT,
+            0,
+            Some(old as usize as *mut core::ffi::c_void),
+            SPIF_SENDCHANGE,
+        );
+    }
+}
+
+/// The `shadow` fault: DWM's frame extended one pixel into the window, which gives a borderless
+/// window the system shadow (what a toolkit's "shadow" option does), without the toolkit.
+pub fn fault_shadow(hwnd: isize) {
+    let m = MARGINS {
+        cxLeftWidth: 1,
+        cxRightWidth: 1,
+        cyTopHeight: 1,
+        cyBottomHeight: 1,
+    };
+    // SAFETY: `m` outlives the call; the call only changes how DWM frames this process's window.
+    let _ = unsafe { DwmExtendFrameIntoClientArea(hwnd_of(hwnd), &m) };
 }
 
 /// The `layered` fault: WS_EX_LAYERED without layer attributes (the 0.3.0 class of bug).
@@ -355,12 +396,13 @@ pub fn run_decoy(title: &str, parent_pid: u32) -> i32 {
         };
         let _ = ShowWindow(h, SW_SHOW);
         let how = take_foreground(h);
-        // what happened, for the smoke run's report (beside this copy of the binary)
+        // its handle and how it took the front, for the smoke run (beside this copy of the
+        // binary): first line the handle, second line how
         if let Some(dir) = std::env::current_exe()
             .ok()
             .and_then(|e| e.parent().map(|p| p.to_path_buf()))
         {
-            let _ = std::fs::write(dir.join("decoy.txt"), how);
+            let _ = std::fs::write(dir.join("decoy.txt"), format!("{}\n{how}", h.0 as isize));
         }
         let _ = SetTimer(Some(h), 1, 500, None);
         let mut msg = MSG::default();

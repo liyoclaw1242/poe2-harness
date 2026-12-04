@@ -98,9 +98,11 @@ fn ws1_feature_is_isolated_and_never_in_a_release_build() {
     let ci = read("../.github/workflows/appraiser.yml");
     let job = &ci[ci.find("\n  smoke:").unwrap()..];
     assert!(job.contains("--features appraiser-app/smoke") && job.contains("-D warnings"));
-    for f in ["tao-flag", "layered", "hang"] {
+    for f in ["tao-flag", "layered", "hang", "shadow"] {
         assert!(job.contains(f), "the CI job runs the {f} fault");
     }
+    // the green run must have read the pixels with the real decoy in front
+    assert!(job.contains("pixels") && job.contains("decoy"));
     assert!(!ci.contains("upload-artifact"));
 }
 
@@ -139,6 +141,7 @@ fn ws2_steps_in_order_with_the_fault_after_startup() {
         ("tao-flag", Fault::TaoFlag),
         ("layered", Fault::Layered),
         ("hang", Fault::Hang),
+        ("shadow", Fault::Shadow),
     ] {
         assert_eq!(Fault::parse(name), Some(f));
         assert_eq!(f.name(), name);
@@ -301,11 +304,52 @@ fn ws2_pixels_drawn_no_box_hidden_and_capture_unavailable() {
     assert!(passed(&c));
     let c = pixel_checks(&image(w, core), w, &region(), false, BD);
     assert!(!find(&c, "hidden not drawn").pass);
+    // a shadow just outside the window: "no shadow" fails, the capture still counts
+    let shadow = |x: i32, y: i32| {
+        let p = Point { x, y };
+        let near = Rect {
+            left: w.left - 6,
+            top: w.top - 6,
+            right: w.right + 6,
+            bottom: w.bottom + 6,
+        };
+        if near.contains(p) && !w.contains(p) {
+            Some(0x0010_3050)
+        } else {
+            core(x, y)
+        }
+    };
+    let c = pixel_checks(&image(w, shadow), w, &region(), true, BD);
+    assert!(find(&c, "capture").pass, "{}", find(&c, "capture").detail);
+    assert!(!find(&c, "no shadow").pass);
+    assert!(fault_run_ok(
+        Fault::Shadow,
+        &{
+            let mut r = Report::default();
+            r.record(StepRecord {
+                name: FAULT_STEP.into(),
+                pass: false,
+                ms: 1,
+                checks: c.clone(),
+            });
+            r.to_json()
+        }
+    )
+    .is_ok());
     // a black capture (no composition): one warning, nothing gates
     let c = pixel_checks(&image(w, |_, _| Some(0)), w, &region(), true, BD);
     assert_eq!(c.len(), 1);
     assert!(!c[0].pass && !c[0].gating && c[0].detail.contains("capture unavailable"));
     assert!(passed(&c));
+}
+
+#[test]
+fn ws2_placed_again_burst_and_game_front() {
+    assert!(placed_again(0).pass && placed_again(1).pass && !placed_again(2).pass);
+    assert!(burst(50, 50).pass && burst(57, 50).pass && !burst(49, 50).pass);
+    assert!(game_keeps_front(true, "the decoy").pass);
+    let k = game_keeps_front(false, "window 'menu'");
+    assert!(!k.pass && k.gating && k.detail.contains("menu"));
 }
 
 #[test]

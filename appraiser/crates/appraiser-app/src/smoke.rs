@@ -26,8 +26,9 @@ pub const HEARTBEAT_STALL_MS: u64 = 3_000;
 pub const STEP_GRACE_MS: u64 = 4_000;
 /// Three samples this far apart must show the same rectangle (no resize loop).
 pub const STABLE_SAMPLE_MS: u64 = 250;
-/// The decoy must be in front within this time, or the classification is injected.
-pub const DECOY_WAIT_MS: u64 = 10_000;
+/// The decoy (started before the application) must be classified as the game within this
+/// time, or the classification is injected.
+pub const DECOY_WAIT_MS: u64 = 3_000;
 
 /// Extended window styles the checks read (winuser.h values).
 pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
@@ -46,6 +47,8 @@ pub enum Fault {
     Layered,
     /// The state lock held, so the timer stops.
     Hang,
+    /// The system shadow on the borderless spirit (a toolkit's shadow option, done with DWM).
+    Shadow,
 }
 
 impl Fault {
@@ -54,6 +57,7 @@ impl Fault {
             "tao-flag" => Some(Fault::TaoFlag),
             "layered" => Some(Fault::Layered),
             "hang" => Some(Fault::Hang),
+            "shadow" => Some(Fault::Shadow),
             _ => None,
         }
     }
@@ -62,6 +66,7 @@ impl Fault {
             Fault::TaoFlag => "tao-flag",
             Fault::Layered => "layered",
             Fault::Hang => "hang",
+            Fault::Shadow => "shadow",
         }
     }
     /// The step the run must fail at, and a word its reason must contain.
@@ -70,6 +75,7 @@ impl Fault {
             Fault::TaoFlag => (FAULT_STEP, "visible"),
             Fault::Layered => (FAULT_STEP, "WS_EX_LAYERED"),
             Fault::Hang => (FAULT_STEP, "hang"),
+            Fault::Shadow => (FAULT_STEP, "shadow"),
         }
     }
 }
@@ -393,9 +399,15 @@ fn share(img: &Image, backdrop: (u8, u8, u8), pick: impl Fn(i32, i32) -> bool) -
     (n > 0).then(|| bd as f64 / n as f64)
 }
 
-/// The pixel checks (binding edit 6): they gate only when the margin around the window shows the
-/// decoy's colour (the capture works); otherwise one warning "capture unavailable".
-/// `window` is on screen, `region` in window coordinates.
+/// Pixels this far outside the window may hold a shadow; the backdrop is read beyond them.
+pub const SHADOW_RING: i32 = 8;
+/// How far around the window a capture reaches (the backdrop ring is `SHADOW_RING`..this).
+pub const CAPTURE_MARGIN: i32 = 12;
+
+/// The pixel checks (binding edit 6): they gate only when the ring 8 to 12 px around the window
+/// shows the decoy's colour (the capture works); otherwise one warning "capture unavailable". A
+/// shadow or border within 8 px of the window therefore fails "no shadow" instead of making the
+/// capture look unavailable. `window` is on screen, `region` in window coordinates.
 pub fn pixel_checks(
     img: &Image,
     window: Rect,
@@ -403,8 +415,8 @@ pub fn pixel_checks(
     visible: bool,
     backdrop: (u8, u8, u8),
 ) -> Vec<Check> {
-    let outer = grow(window, 2);
-    let margin = share(img, backdrop, |x, y| !outer.contains(Point { x, y }));
+    let near_ring = grow(window, SHADOW_RING);
+    let margin = share(img, backdrop, |x, y| !near_ring.contains(Point { x, y }));
     let Some(m) = margin.filter(|m| *m >= 0.95) else {
         return vec![Check::warn(
             "capture",
@@ -420,6 +432,19 @@ pub fn pixel_checks(
         true,
         format!("{:.0}% of the margin is the backdrop", m * 100.0),
     )];
+    // within 8 px outside the window: nothing (no system shadow or frame)
+    let ring = share(img, backdrop, |x, y| {
+        let p = Point { x, y };
+        near_ring.contains(p) && !window.contains(p)
+    });
+    v.push(Check::gate(
+        "no shadow",
+        ring.is_none_or(|r| r >= 0.98),
+        format!(
+            "{:.0}% of the 8 px around the window is the backdrop",
+            ring.unwrap_or(1.0) * 100.0
+        ),
+    ));
     let spirit = offset(region.spirit, window.left, window.top);
     let bubble = region.bubble.map(|b| offset(b, window.left, window.top));
     if visible {
@@ -464,6 +489,33 @@ pub fn pixel_checks(
         ));
     }
     v
+}
+
+/// At most one "placed again" log line per step (a resize the app did not make, placed again).
+pub fn placed_again(lines: usize) -> Check {
+    Check::gate(
+        "placed again",
+        lines <= 1,
+        format!("{lines} 'placed again' log lines in the step"),
+    )
+}
+
+/// Every command of the page's burst reached the application.
+pub fn burst(received: u64, sent: u64) -> Check {
+    Check::gate(
+        "command burst",
+        received >= sent,
+        format!("{received} of {sent} get_view calls received"),
+    )
+}
+
+/// The game (the decoy) is still the foreground window: the application took nothing from it.
+pub fn game_keeps_front(is_decoy: bool, holder: &str) -> Check {
+    Check::gate(
+        "game keeps the foreground",
+        is_decoy,
+        format!("the foreground is {holder}"),
+    )
 }
 
 /// At most this many samples are taken for `stable`.

@@ -9,6 +9,7 @@ pub mod hub;
 pub mod i18n;
 pub mod icon;
 pub mod nav;
+#[cfg(any(feature = "smoke", feature = "test-support"))]
 pub mod smoke;
 pub mod spirit;
 pub mod update;

@@ -34,6 +34,7 @@ mod other {
         b
     }
     pub fn beat() {}
+    pub fn count_get_view() {}
     pub fn start(
         _app: tauri::AppHandle,
         _state: std::sync::Arc<std::sync::Mutex<appraiser_app::AppState>>,
@@ -55,8 +56,9 @@ pub struct Dirs {
 mod win {
     use super::Dirs;
     use appraiser_app::smoke::{
-        self, checks, passed, pixel_checks, poll_until, stable, Check, Expected, Fault, Force,
-        FrontControl, Image, Observed, Report, SmokePlatform, StepRecord, Watch,
+        self, burst, checks, game_keeps_front, passed, pixel_checks, placed_again, poll_until,
+        stable, Check, Expected, Fault, Force, FrontControl, Image, Observed, Report,
+        SmokePlatform, StepRecord, Watch,
     };
     use appraiser_app::{bridge, AppState};
     use appraiser_shell::hotkeys::HotkeySlot;
@@ -74,6 +76,11 @@ mod win {
         fault: Option<Fault>,
         control: Arc<FrontControl>,
         decoy: Mutex<Option<Child>>,
+        /// The decoy's window (0: unknown) and how it took the front.
+        decoy_hwnd: isize,
+        decoy_how: String,
+        /// The foreground lock timeout before the run, put back at the end.
+        lock_timeout: Option<u32>,
     }
 
     static CTX: OnceLock<Ctx> = OnceLock::new();
@@ -82,6 +89,10 @@ mod win {
     static PAINTED: AtomicU64 = AtomicU64::new(0);
     static REPORT: Mutex<Option<Report>> = Mutex::new(None);
     static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+    /// `get_view` calls received (the command burst of the focus step).
+    static GET_VIEW: AtomicU64 = AtomicU64::new(0);
+    static BURST_FROM: AtomicU64 = AtomicU64::new(0);
+    const BURST: u64 = 50;
 
     fn now() -> u64 {
         START.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -148,16 +159,36 @@ mod win {
             };
             s.leagues.insert("intl".into(), "Smoke League".into());
             appraiser_shell::settings::save(&dirs.settings_dir, &s).map_err(|e| e.to_string())?;
-            // the decoy: this binary copied under the game's executable name, started once the
-            // application's windows exist (`start`), so it is the last window to take the front
+            // the decoy: this binary copied under the game's executable name and started before
+            // the application, as the game is already running when a player starts it; the run
+            // then checks the application took nothing from it
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let copy = out.join(appraiser_shell::game::POE_PROCESSES[1]);
             std::fs::copy(&exe, &copy).map_err(|e| e.to_string())?;
+            let lock_timeout = appraiser_smoke::allow_foreground();
+            let child = std::process::Command::new(&copy)
+                .args(["--smoke-decoy", &std::process::id().to_string()])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let report = out.join("decoy.txt");
+            let (_, said, _) = poll_until(&now, &sleep, 10_000, 100, || {
+                let t = std::fs::read_to_string(&report).unwrap_or_default();
+                (t.lines().count() >= 2, t)
+            });
+            let mut lines = said.lines();
+            let decoy_hwnd = lines
+                .next()
+                .and_then(|l| l.trim().parse().ok())
+                .unwrap_or(0);
+            let decoy_how = lines.next().unwrap_or("no answer").to_string();
             let _ = CTX.set(Ctx {
                 out: out.clone(),
                 fault,
                 control: Arc::new(FrontControl::default()),
-                decoy: Mutex::new(None),
+                decoy: Mutex::new(Some(child)),
+                decoy_hwnd,
+                decoy_how,
+                lock_timeout,
             });
             Ok(dirs)
         })();
@@ -207,6 +238,11 @@ mod win {
         HEARTBEAT.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// A `get_view` call reached the application.
+    pub fn count_get_view() {
+        GET_VIEW.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Starts the watchdog and the sequence (after the timer runs).
     pub fn start(app: AppHandle, state: Arc<Mutex<AppState>>) {
         let Some(c) = CTX.get() else {
@@ -218,21 +254,9 @@ mod win {
         *WATCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
         *REPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Report {
             fault: c.fault,
+            notes: vec![format!("decoy foreground: {}", c.decoy_how)],
             ..Report::default()
         });
-        appraiser_smoke::allow_foreground();
-        let copy = c.out.join(appraiser_shell::game::POE_PROCESSES[1]);
-        match std::process::Command::new(&copy)
-            .args(["--smoke-decoy", &std::process::id().to_string()])
-            .spawn()
-        {
-            Ok(child) => *c.decoy.lock().unwrap_or_else(|e| e.into_inner()) = Some(child),
-            Err(e) => {
-                if let Some(r) = REPORT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    r.notes.push(format!("decoy not started: {e}"));
-                }
-            }
-        }
         std::thread::spawn(watchdog);
         std::thread::spawn(move || sequence(app, state));
     }
@@ -255,6 +279,9 @@ mod win {
             println!("{text}");
             if let Some(mut d) = c.decoy.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = d.kill();
+            }
+            if let Some(t) = c.lock_timeout {
+                appraiser_smoke::restore_foreground_lock(t);
             }
         }
         std::process::exit(report.exit_code());
@@ -367,6 +394,10 @@ mod win {
                             )
                         });
                     }
+                    Some(Fault::Shadow) => {
+                        let _ = w.run_on_main_thread(move || appraiser_smoke::fault_shadow(hwnd));
+                        sleep(500);
+                    }
                     Some(Fault::Hang) => {
                         // the state lock is never released: the timer stops ticking
                         std::mem::forget(lock(state));
@@ -448,6 +479,7 @@ mod win {
                 sleep(300);
                 let _ = lock(state).hotkey_slot_pressed(HotkeySlot::Focus);
                 // the page competes for the state lock while the focus call runs
+                BURST_FROM.store(GET_VIEW.load(Ordering::Relaxed), Ordering::Relaxed);
                 let _ = w.eval(
                     "for (let i = 0; i < 50; i++) { window.__TAURI__.core.invoke('get_view').catch(() => {}); }",
                 );
@@ -504,9 +536,10 @@ mod win {
         };
         if step == "startup" {
             // the decoy in front, or the classification injected (binding edits 3 and 4)
-            let (seen, _, _) = poll_until(&now, &sleep, smoke::DECOY_WAIT_MS, 100, || {
-                (c.control.real_game_seen(), ())
-            });
+            let (seen, _, _) =
+                poll_until(&now, &sleep, smoke::DECOY_WAIT_MS, smoke::POLL_MS, || {
+                    (c.control.real_game_seen(), ())
+                });
             if !seen {
                 c.control.set(Force::Game);
                 *last_force = Force::Game;
@@ -527,6 +560,7 @@ mod win {
                 checks: Vec::new(),
             };
         }
+        let placed_before = placed_lines(c);
         let plan = act(step, app, &w, hwnd, state, c, last_force);
         if plan.painted {
             *token += 1;
@@ -552,7 +586,7 @@ mod win {
             let e = Expected::from_frame(&f, plan.focus);
             let mut cs = checks(&o, &e);
             if plan.focus {
-                cs.push(focus_check(&o, state));
+                cs.push(focus_check(&o, state, strict_focus(c)));
             }
             if let Some(v) = plan.visible {
                 cs.push(state_visible(f.visible, v));
@@ -564,9 +598,31 @@ mod win {
         };
         let mut obs = obs;
         obs.tao_visible = w.is_visible().ok();
+        let strict = strict_focus(c);
         let mut cs = checks(&obs, &exp);
         if plan.focus {
-            cs.push(focus_check(&obs, state));
+            cs.push(focus_check(&obs, state, strict));
+            // every call of the page's burst arrives
+            let from = BURST_FROM.load(Ordering::Relaxed);
+            let (_, got, _) = poll_until(&now, &sleep, 2_000, smoke::POLL_MS, || {
+                let got = GET_VIEW.load(Ordering::Relaxed).saturating_sub(from);
+                (got >= BURST, got)
+            });
+            cs.push(burst(got, BURST));
+        }
+        // the game keeps the foreground after start-up, and gets it back after Ctrl+F1's
+        // second press
+        if step == "startup" || step == "focus-restored" {
+            let fg = appraiser_smoke::foreground();
+            let is_decoy = c.decoy_hwnd != 0 && fg == c.decoy_hwnd;
+            let holder = if is_decoy {
+                "the decoy".to_string()
+            } else {
+                own_front(app, fg)
+            };
+            let mut k = game_keeps_front(is_decoy, &holder);
+            k.gating = step == "startup" || strict;
+            cs.push(k);
         }
         if let Some(v) = plan.visible {
             cs.push(state_visible(exp.visible, v));
@@ -587,6 +643,7 @@ mod win {
             // the pixels, once the window has settled
             cs.extend(pixels(hwnd, state));
         }
+        cs.push(placed_again(placed_lines(c).saturating_sub(placed_before)));
         StepRecord {
             name: step.to_string(),
             pass: passed(&cs),
@@ -595,11 +652,25 @@ mod win {
         }
     }
 
-    /// Ctrl+F1 on a runner: the spirit takes the foreground, or the refusal resets the focus state
-    /// (never a stuck state).
-    fn focus_check(o: &Observed, state: &Arc<Mutex<AppState>>) -> Check {
+    /// The decoy is the real game in front (not injected): Ctrl+F1 must then take the foreground.
+    fn strict_focus(c: &Ctx) -> bool {
+        c.decoy_hwnd != 0 && c.control.real_game_seen() && !c.control.injected()
+    }
+
+    /// "placed again" lines in the log so far.
+    fn placed_lines(c: &Ctx) -> usize {
+        std::fs::read_to_string(c.out.join("settings").join("tray.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("placed again"))
+            .count()
+    }
+
+    /// Ctrl+F1: with the real decoy in front the spirit must take the foreground; with an injected
+    /// game a refusal is allowed if it resets the focus state (never a stuck state).
+    fn focus_check(o: &Observed, state: &Arc<Mutex<AppState>>, strict: bool) -> Check {
         let focused = lock(state).focus_state() == appraiser_shell::focus::FocusState::Panel;
-        let ok = o.foreground_is_spirit || !focused;
+        let ok = o.foreground_is_spirit || (!strict && !focused);
         Check {
             name: "focus".into(),
             pass: ok,
@@ -630,7 +701,7 @@ mod win {
         let o = observe(hwnd);
         let window = o.rect.unwrap_or(f.rect);
         let visible = f.visible && o.visible;
-        let m = 12;
+        let m = smoke::CAPTURE_MARGIN;
         let area = appraiser_smoke::Bounds {
             left: window.left - m,
             top: window.top - m,
@@ -672,11 +743,6 @@ mod win {
             let mut g = REPORT.lock().unwrap_or_else(|e| e.into_inner());
             let r = g.get_or_insert_with(Report::default);
             r.record(rec);
-            if !r.notes.iter().any(|n| n.starts_with("decoy foreground")) {
-                if let Ok(d) = std::fs::read_to_string(c.out.join("decoy.txt")) {
-                    r.notes.push(format!("decoy foreground: {d}"));
-                }
-            }
             r.foreground = if c.control.injected() || !c.control.real_game_seen() {
                 "injected".into()
             } else {
