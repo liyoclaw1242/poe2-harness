@@ -1,6 +1,6 @@
 //! The spirit (docs/research/2026-12-04-appraiser-spirit.md): a small window pinned at an anchor
 //! of the work area, shown while the game is in front, with a speech bubble that grows toward
-//! the screen centre. Placement, visibility, the cursor check and the linger rule live here, as
+//! the screen centre. Placement, visibility, the window's shape and the linger rule live here, as
 //! plain data driven by the platform traits; the binary only applies the result.
 
 use crate::overlay::{clamp_into, PanelMode};
@@ -13,6 +13,8 @@ pub const SPIRIT_H: i32 = 150;
 pub const EDGE: i32 = 16;
 /// Space between the spirit and the bubble.
 pub const GAP: i32 = 8;
+/// The bubble's corner radius (spirit.css `.bubble`), for the window's shape.
+pub const BUBBLE_RADIUS: i32 = 12;
 /// A reported bubble size is accepted only inside these bounds (CSS pixels), and a scale only in
 /// this range (S-A, SP6).
 pub const BUBBLE_MIN: (f64, f64) = (120.0, 40.0);
@@ -112,14 +114,48 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Whether the cursor is over a visible part (the transparent rest lets clicks through).
+    /// Whether the cursor is over a visible part (the linger rule).
     pub fn hit(&self, p: Point) -> bool {
         self.spirit.contains(p) || self.bubble.is_some_and(|b| b.contains(p))
     }
+
+    /// The window's shape (S-A, 2026-12-04 audit): the spirit as an ellipse and the bubble as a
+    /// rounded rectangle, relative to the window's top-left. Outside it nothing is drawn and
+    /// clicks reach the game, so no cursor polling and no layered window are needed.
+    pub fn region(&self, scale: f64) -> Region {
+        let rel = |r: Rect| {
+            Rect::new(
+                r.left - self.window.left,
+                r.top - self.window.top,
+                r.width(),
+                r.height(),
+            )
+        };
+        Region {
+            spirit: rel(self.spirit),
+            bubble: self.bubble.map(rel),
+            radius: px(BUBBLE_RADIUS, scale).max(1),
+        }
+    }
+}
+
+/// The spirit window's shape in window pixels (`Layout::region`): an ellipse in `spirit`'s box and,
+/// with a bubble, a rectangle with corners of `radius`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub spirit: Rect,
+    pub bubble: Option<Rect>,
+    pub radius: i32,
 }
 
 fn px(css: i32, scale: f64) -> i32 {
     (f64::from(css) * scale).round() as i32
+}
+
+/// Rounded up: a bubble's height never comes out a fraction short of its content (a scrollbar
+/// would appear, the text re-wrap, and the size flip back and forth).
+fn px_up(css: i32, scale: f64) -> i32 {
+    (f64::from(css) * scale - 1e-9).ceil() as i32
 }
 
 /// The spirit's place at an anchor of a work area, `scale` physical pixels per CSS pixel.
@@ -153,9 +189,11 @@ pub fn layout(anchor: Anchor, work: Rect, scale: f64, bubble: Option<(i32, i32)>
     };
     let (sw, sh) = (spirit.width(), spirit.height());
     let gap = px(GAP, scale);
-    // a bubble larger than the work area is cut to it (the page scrolls inside)
-    let bw = px(bw, scale).min(work.width() - sw - gap).max(1);
-    let bh = px(bh, scale).min(work.height()).max(1);
+    // the whole width rounded once, so the bubble is not a pixel short of the page's layout; a
+    // bubble larger than the work area is cut to it (the page scrolls inside)
+    let total = px(SPIRIT_W + GAP + bw, scale).min(work.width());
+    let bw = (total - sw - gap).max(1);
+    let bh = px_up(bh, scale).min(work.height()).max(1);
     let (w, h) = (sw + gap + bw, sh.max(bh));
     let left = if anchor.right() {
         spirit.right - w
@@ -199,8 +237,13 @@ pub struct Spirit {
     /// The bubble's size as the page measured it, CSS pixels.
     reported: Option<(i32, i32)>,
     pub expanded: bool,
-    ignore_cursor: bool,
     outside_since: Option<u64>,
+    /// Bubbles opened so far: the page measures every new bubble again, even one the same size as
+    /// the last (a replaced bubble kept the default height in the 0.3.0 audit).
+    open_seq: u64,
+    /// Whether a capture placed the spirit on a monitor yet (before one, the work area is read
+    /// again when it first shows: the start-up reading can come before DPI awareness).
+    captured: bool,
     look: Look,
     look_since: u64,
     /// Foreground checks in a row with another program in front.
@@ -238,8 +281,9 @@ impl Spirit {
             visible: false,
             reported: None,
             expanded: false,
-            ignore_cursor: true,
             outside_since: None,
+            open_seq: 0,
+            captured: false,
             look: Look::Idle,
             look_since: now_ms,
             away_polls: 0,
@@ -254,9 +298,14 @@ impl Spirit {
         self.visible
     }
 
-    /// Whether the window ignores the cursor now.
-    pub fn ignores_cursor(&self) -> bool {
-        self.ignore_cursor
+    /// Bubbles opened so far (`open_seq`).
+    pub fn open_seq(&self) -> u64 {
+        self.open_seq
+    }
+
+    /// Whether a capture has placed the spirit yet.
+    pub fn captured(&self) -> bool {
+        self.captured
     }
 
     /// One foreground check (250 ms): shown while PoE2 or one of the app's own windows is in
@@ -291,15 +340,25 @@ impl Spirit {
     /// A new capture: the bubble starts collapsed on the monitor of the cursor, and the spirit
     /// shows at once, wherever the item came from (a capture or the paste window); the
     /// animation wakes. A move to another monitor keeps the old scale until the page reports
-    /// the new one (it re-reports on its resolution change).
+    /// the new one (it re-reports on its resolution change). The last measured height is kept
+    /// until the page measures the new bubble (it does for every new `open_seq`).
     pub fn open_at(&mut self, work: Rect, now_ms: u64) {
         self.work = work;
         self.expanded = false;
-        self.reported = None;
         self.outside_since = None;
+        self.open_seq = self.open_seq.wrapping_add(1);
+        self.captured = true;
         self.visible = true;
         self.away_polls = 0;
         self.look_since = now_ms;
+    }
+
+    /// Before any capture, a new reading of the start-up monitor's work area (the first reading
+    /// can come before the process is DPI aware); after a capture its monitor stays.
+    pub fn refresh_work(&mut self, work: Rect) {
+        if !self.captured {
+            self.work = work;
+        }
     }
 
     /// The linger check did not run (the bubble is locked or has keyboard focus): its clock
@@ -311,7 +370,6 @@ impl Spirit {
     /// The bubble closed: the window goes back to the spirit alone.
     pub fn closed(&mut self) {
         self.expanded = false;
-        self.reported = None;
         self.outside_since = None;
     }
 
@@ -333,7 +391,8 @@ impl Spirit {
         {
             return Err("a bubble size or scale out of range".into());
         }
-        self.reported = Some((w.round() as i32, h.round() as i32));
+        // the height rounded up: a fraction short shows a scrollbar (2026-12-04 audit)
+        self.reported = Some((w.round() as i32, (h - 1e-9).ceil() as i32));
         self.scale = scale;
         Ok(())
     }
@@ -353,19 +412,6 @@ impl Spirit {
     /// The layout with or without the bubble.
     pub fn layout(&self, bubble: Option<(i32, i32)>) -> Layout {
         layout(self.anchor, self.work, self.scale, bubble)
-    }
-
-    /// The 50 ms cursor check (S-A): the window takes the mouse only while the cursor is over the
-    /// spirit or the bubble. Returns the new ignore state when it changes.
-    pub fn cursor_tick(&mut self, cursor: Point, l: &Layout) -> Option<bool> {
-        if !self.visible {
-            return None;
-        }
-        let ignore = !l.hit(cursor);
-        (ignore != self.ignore_cursor).then(|| {
-            self.ignore_cursor = ignore;
-            ignore
-        })
     }
 
     /// The linger rule (S-C): an open, unlocked bubble closes once Ctrl is up and the cursor has

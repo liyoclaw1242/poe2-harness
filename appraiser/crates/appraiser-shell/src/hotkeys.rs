@@ -104,10 +104,16 @@ impl HotkeySet {
     /// One foreground check (every 250 ms).
     pub fn tick(&mut self, p: &mut dyn Platform) {
         let game = classify(p.foreground().as_ref()) == GameState::Poe2;
+        let own = !game && p.own_window_in_front();
+        self.tick_with(p, game, own);
+    }
+
+    /// The same check with the foreground already read (`Platform::front`, once per check).
+    pub fn tick_with(&mut self, p: &mut dyn Platform, game: bool, own: bool) {
         if game {
             self.active = true;
             self.register_all(p);
-        } else if self.active && !p.own_window_in_front() {
+        } else if self.active && !own {
             self.active = false;
             self.unregister_all(p);
         }

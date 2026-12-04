@@ -141,40 +141,111 @@ fn sp5_visible_with_the_game_or_an_own_window_hidden_otherwise() {
     assert!(!s.paused(1300 + PAUSE_AFTER_MS - 1), "and wakes");
 }
 
+/// The window's shape (2026-12-04 audit): the spirit's box and the bubble, relative to the window,
+/// at every anchor and scale; outside them nothing is drawn and clicks reach the game, so there is
+/// no cursor check at all. The linger rule still knows which points are over a part.
 #[test]
-fn sp6_clicks_pass_through_except_over_the_spirit_or_the_bubble() {
-    let mut s = Spirit::new(Anchor::Br, 6, FHD, 0);
-    s.note_foreground(Front::Game, 0);
-    assert!(s.ignores_cursor(), "clicks pass through at start");
-    let l = s.layout(Some((420, 160)));
-    let over_spirit = Point {
-        x: l.spirit.left + 10,
-        y: l.spirit.top + 10,
-    };
-    let b = l.bubble.unwrap();
-    let over_bubble = Point {
-        x: b.left + 5,
-        y: b.bottom - 5,
-    };
-    // inside the window but over neither part: the transparent corner above the spirit (the
-    // bubble is the taller part here)
-    assert!(b.height() > l.spirit.height());
+fn sp6_the_window_is_shaped_to_the_spirit_and_the_bubble() {
+    for anchor in ["tl", "tr", "bl", "br", "rm"] {
+        for scale in [1.0, 1.25, 1.5, 1.75] {
+            let a = Anchor::parse(anchor);
+            let alone = layout(a, FHD, scale, None);
+            let r = alone.region(scale);
+            assert_eq!(r.bubble, None);
+            assert_eq!(
+                (
+                    r.spirit.left,
+                    r.spirit.top,
+                    r.spirit.width(),
+                    r.spirit.height()
+                ),
+                (0, 0, alone.window.width(), alone.window.height()),
+                "{anchor} {scale}"
+            );
+            let l = layout(a, FHD, scale, Some((420, 160)));
+            let r = l.region(scale);
+            let b = r.bubble.expect("a bubble part");
+            for (part, abs) in [(r.spirit, l.spirit), (b, l.bubble.unwrap())] {
+                assert_eq!(part.left + l.window.left, abs.left, "{anchor} {scale}");
+                assert_eq!(part.top + l.window.top, abs.top, "{anchor} {scale}");
+                assert_eq!(part.width(), abs.width());
+                assert!(
+                    part.left >= 0 && part.right <= l.window.width(),
+                    "{anchor} {scale}"
+                );
+                assert!(
+                    part.top >= 0 && part.bottom <= l.window.height(),
+                    "{anchor} {scale}"
+                );
+            }
+            assert_eq!(r.radius, (12.0 * scale).round() as i32);
+        }
+    }
+    // the transparent corner above the spirit is outside the shape (and outside the hit test)
+    let l = layout(Anchor::Br, FHD, 1.0, Some((420, 160)));
     let gap = Point {
         x: l.spirit.left + 5,
         y: l.window.top + 2,
     };
     assert!(l.window.contains(gap) && !l.hit(gap), "{l:?}");
-    let away = Point { x: 10, y: 10 };
-    assert_eq!(s.cursor_tick(away, &l), None, "already ignoring");
-    assert_eq!(s.cursor_tick(over_spirit, &l), Some(false));
-    assert_eq!(s.cursor_tick(over_bubble, &l), None, "still over a part");
-    assert_eq!(s.cursor_tick(gap, &l), Some(true));
-    assert_eq!(s.cursor_tick(over_bubble, &l), Some(false));
-    assert_eq!(s.cursor_tick(away, &l), Some(true));
-    // hidden: no change at all
-    s.note_foreground(Front::Other, 100);
-    s.note_foreground(Front::Other, 350);
-    assert_eq!(s.cursor_tick(over_spirit, &l), None);
+}
+
+/// The bubble's size is rounded once for the whole width and up for the height (audit): never a
+/// pixel short of the page's layout at 125 % or 175 %.
+#[test]
+fn sp6_widths_are_rounded_once_and_heights_up() {
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        let l = layout(Anchor::Br, FHD, scale, Some((421, 157)));
+        let total = (f64::from(120 + 8 + 421) * scale).round() as i32;
+        assert_eq!(l.window.width(), total, "{scale}");
+        let need = f64::from(157) * scale;
+        assert!(
+            f64::from(l.bubble.unwrap().height()) >= need - 1e-6,
+            "{scale}"
+        );
+    }
+    let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
+    s.report_size(420.0, 150.2, 1.25).unwrap();
+    assert_eq!(
+        s.bubble_size(420, 560),
+        (420, 151),
+        "the reported height rounds up"
+    );
+}
+
+/// A replaced bubble keeps the last measured height until the page measures the new one, and
+/// every opening counts (`open_seq`), so the page reports again even at the same size (audit:
+/// a replaced bubble stayed at the default height).
+#[test]
+fn audit_a_replaced_bubble_keeps_its_measured_height() {
+    let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
+    s.open_at(FHD, 0);
+    let first = s.open_seq();
+    s.report_size(420.0, 240.0, 1.0).unwrap();
+    s.open_at(FHD, 100);
+    assert_eq!(s.open_seq(), first + 1);
+    assert_eq!(
+        s.bubble_size(420, 560),
+        (420, 240),
+        "not back to the default"
+    );
+    s.closed();
+    assert_eq!(s.bubble_size(420, 560), (420, 240));
+}
+
+/// Before any capture, the work area read when the spirit first shows replaces the start-up
+/// reading (which can come before DPI awareness); after a capture its monitor stays.
+#[test]
+fn audit_the_work_area_is_read_again_before_the_first_capture() {
+    let tiny = Rect::new(0, 0, 1280, 720);
+    let mut s = Spirit::new(Anchor::Rm, 6, tiny, 0);
+    assert!(!s.captured());
+    s.refresh_work(FHD);
+    assert_eq!(s.work, FHD);
+    s.open_at(FHD, 0);
+    assert!(s.captured());
+    s.refresh_work(tiny);
+    assert_eq!(s.work, FHD, "a capture's monitor stays");
 }
 
 #[test]
@@ -197,10 +268,10 @@ fn sp6_size_reports_are_range_checked() {
     assert_eq!(s.bubble_size(420, 560), (420, BUBBLE_DEFAULT_H));
     s.report_size(420.0, 132.4, 1.5).unwrap();
     assert_eq!(s.scale, 1.5);
-    assert_eq!(s.bubble_size(420, 560), (420, 132));
+    assert_eq!(s.bubble_size(420, 560), (420, 133), "rounded up (audit)");
     s.report_size(0.0, 0.0, 1.25).unwrap();
     assert_eq!(s.scale, 1.25, "0 × 0 reports the scale alone");
-    assert_eq!(s.bubble_size(420, 560), (420, 132));
+    assert_eq!(s.bubble_size(420, 560), (420, 133));
     s.expanded = true;
     assert_eq!(
         s.bubble_size(420, 560),
@@ -210,7 +281,8 @@ fn sp6_size_reports_are_range_checked() {
     s.open_at(QHD, 0);
     assert!(!s.expanded, "a new capture starts collapsed");
     assert_eq!(s.work, QHD, "on the monitor of the capture");
-    assert_eq!(s.bubble_size(420, 560), (420, BUBBLE_DEFAULT_H));
+    // the last measured height until the page measures the new bubble (audit), not the default
+    assert_eq!(s.bubble_size(420, 560), (420, 133));
 }
 
 #[test]
@@ -388,7 +460,11 @@ fn winfix5_own_window_titles_are_never_read() {
     )
     .unwrap();
     assert!(!win.contains("GetWindowTextW"));
-    let fg = win.split("fn foreground(&self)").nth(1).unwrap();
+    // `foreground` and `front` both describe the window through `describe`
+    let fg = win
+        .split("fn describe(hwnd: HWND, pid: u32)")
+        .nth(1)
+        .unwrap();
     assert!(fg.contains("appraiser_shell::game::reads_title(pid, me)"));
     assert!(fg.contains("InternalGetWindowText(hwnd, &mut buf)"));
     // a bubble opening clears a half-counted hide
@@ -401,4 +477,43 @@ fn winfix5_own_window_titles_are_never_read() {
         "the count started again"
     );
     assert!(s.is_visible());
+}
+
+/// Regression audit 4: a hand-edited value of the wrong type (`-1` for the linger seconds, a word
+/// for the engine's idle minutes) falls back to its default with a note; every other setting is
+/// kept and the file is not set aside.
+#[test]
+fn audit_one_bad_value_does_not_reset_every_setting() {
+    let d = tmp("lenient");
+    std::fs::write(
+        d.join(settings::SETTINGS_FILE),
+        r#"{"theme": "slate", "font_size": 18, "spirit_linger_s": -1, "engine_idle_minutes": "soon", "spirit_anchor": "tl"}"#,
+    )
+    .unwrap();
+    let l = settings::load(&d);
+    assert_eq!(l.settings.theme, "slate");
+    assert_eq!(l.settings.font_size, 18.0);
+    assert_eq!(l.settings.spirit_anchor, "tl");
+    assert_eq!(l.settings.spirit_linger_s, LINGER_DEFAULT_S);
+    assert_eq!(l.settings.engine_idle_minutes, 0);
+    assert_eq!(
+        l.messages
+            .iter()
+            .filter(|m| m.key == "warn.setting_fallback")
+            .count(),
+        2,
+        "{:?}",
+        l.warnings
+    );
+    assert!(l
+        .warnings
+        .iter()
+        .any(|w| w.contains("spirit_linger_s '-1'")));
+    assert!(d.join(settings::SETTINGS_FILE).exists(), "the file stays");
+    assert!(!d.join(format!("{}.bad", settings::SETTINGS_FILE)).exists());
+    // text that is not JSON at all is still set aside as before
+    std::fs::write(d.join(settings::SETTINGS_FILE), "{ not json").unwrap();
+    let l = settings::load(&d);
+    assert_eq!(l.settings.theme, Settings::default().theme);
+    assert!(d.join(format!("{}.bad", settings::SETTINGS_FILE)).exists());
 }

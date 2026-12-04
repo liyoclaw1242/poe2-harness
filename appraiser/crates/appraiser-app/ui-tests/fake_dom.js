@@ -57,6 +57,13 @@ class FakeElement extends FakeNode {
   dispatch(ev, extra = {}) {
     for (const f of this.listeners[ev] || []) f({ target: this, preventDefault() {}, ...extra });
   }
+  dispatchEvent(ev) {
+    this.dispatch(ev.type);
+    return true;
+  }
+  focus() {
+    this.doc.activeElement = this;
+  }
   set textContent(t) {
     this.children = [];
     this.appendChild(this.doc.createTextNode(t));
@@ -80,6 +87,7 @@ export class FakeDocument {
   constructor() {
     this.elements = [];
     this.textNodes = [];
+    this.activeElement = null;
   }
   createElement(tag) {
     const e = new FakeElement(this, tag);

@@ -1,6 +1,6 @@
 // The panel page.
 import { render, panelKey } from "./render.js";
-import { mount, applyAppearance } from "./mount.js";
+import { mount, applyAppearance, onPanelKey } from "./mount.js";
 import { setStrings, applyLabels, language } from "./strings.js";
 import { getView, act, onView, getStrings } from "./bridge.js";
 
@@ -44,14 +44,8 @@ document.addEventListener("mousemove", (ev) => {
   send({ action: "drag_to", x: (ev.screenX - drag.x) * ratio, y: (ev.screenY - drag.y) * ratio });
 });
 document.addEventListener("mouseup", () => (drag = null));
-document.addEventListener("keydown", (ev) => {
-  if (ev.target && ev.target.tagName === "INPUT" && ev.key !== "Enter" && ev.key !== "Escape") return;
-  const a = panelKey(ev.key);
-  if (a) {
-    ev.preventDefault();
-    send(a);
-  }
-});
+// Enter in a typed bound commits it before the search (audit)
+document.addEventListener("keydown", (ev) => onPanelKey(ev, panelKey, send));
 
 loadStrings()
   .then(getView)

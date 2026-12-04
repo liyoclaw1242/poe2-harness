@@ -557,7 +557,9 @@ export function mainPicker(b, opts = {}) {
 export function renderSettings(s, edited, status, opts = {}) {
   const v = edited || (s && s.values) || {};
   const restartFields = (s && s.restart_fields) || [];
-  const rows = SETTINGS_FIELDS.map((f) => {
+  // the spirit's settings only where the spirit presents (window mode and macOS say false)
+  const spiritRows = !(s && s.spirit_capable === false);
+  const rows = SETTINGS_FIELDS.filter((f) => spiritRows || !f.name.startsWith("spirit_")).map((f) => {
     const kids = [el("label", "field-label", [t(S(f.label))]), control(f, s, v, opts.web)];
     if (restartFields.includes(f.name)) kids.push(el("span", "restart", [t(S("set.restart"))]));
     const help = opts.web && f.webHelp ? f.webHelp : f.help;

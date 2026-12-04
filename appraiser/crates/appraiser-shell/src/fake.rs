@@ -71,6 +71,14 @@ pub struct FakePlatform {
     /// When set, the foreground window comes from here, shared with the test that keeps a clone
     /// and changes it while the app runs (the spirit's foreground checks).
     pub foreground_shared: Option<std::sync::Arc<Mutex<Option<ForegroundWindow>>>>,
+    /// When set, whether an own window is in front comes from here (shared like
+    /// `foreground_shared`).
+    pub own_shared: Option<std::sync::Arc<Mutex<bool>>>,
+    /// `foreground` calls, to check it is read once per foreground check (shared with the test
+    /// that keeps a clone).
+    pub foreground_reads: Arc<std::sync::atomic::AtomicUsize>,
+    /// Answers `has_real_cursor` with false (the development platform's case).
+    pub no_real_cursor: bool,
 }
 
 impl FakePlatform {
@@ -97,13 +105,21 @@ impl FakePlatform {
 
 impl Platform for FakePlatform {
     fn foreground(&self) -> Option<ForegroundWindow> {
+        self.foreground_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match &self.foreground_shared {
             Some(f) => f.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             None => self.foreground.clone(),
         }
     }
     fn own_window_in_front(&self) -> bool {
-        self.own_in_front
+        match &self.own_shared {
+            Some(o) => *o.lock().unwrap_or_else(|e| e.into_inner()),
+            None => self.own_in_front,
+        }
+    }
+    fn has_real_cursor(&self) -> bool {
+        !self.no_real_cursor
     }
     fn register_hotkey(&mut self, hotkey: &Hotkey) -> Result<(), String> {
         self.register_calls += 1;

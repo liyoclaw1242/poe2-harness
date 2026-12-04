@@ -284,6 +284,9 @@ pub struct AppState {
     spirit: Spirit,
     /// The last foreground check saw no describable window (logged once per run, verbose).
     spirit_unknown_front: bool,
+    /// What the last foreground check saw (the linger rule pauses while another of the app's
+    /// windows is in front).
+    last_front: appraiser_shell::spirit::Front,
     last_spirit_check: u64,
     /// Jobs in flight per item session (search, exchange, poe.ninja); the spirit is busy only
     /// with the open item's own requests, never with leagues, lists or releases (S-B).
@@ -385,6 +388,7 @@ impl AppState {
             presenter,
             spirit,
             spirit_unknown_front: false,
+            last_front: appraiser_shell::spirit::Front::Unknown,
             last_spirit_check: 0,
             session_jobs: HashMap::new(),
         };
@@ -521,6 +525,8 @@ impl AppState {
     pub fn settings_view(&self) -> serde_json::Value {
         let mut v = self.hub.view(&self.notes);
         v["first_launch"] = serde_json::json!(self.first_launch);
+        // the spirit's settings only where the spirit presents (window mode and macOS: no rows)
+        v["spirit_capable"] = serde_json::json!(self.presenter == Presenter::Spirit);
         v["data_line"] = serde_json::json!(self.data_line());
         // round (s) UP3, UP4, PD1: the offer, the check's state and the footer
         v["update"] = self.update_view();
@@ -653,9 +659,9 @@ impl AppState {
 
     /// The focus hotkey (FT1).
     pub fn focus_toggle(&mut self) -> FocusEffect {
-        let e = self
-            .focus
-            .toggle(self.session.is_some(), self.platform.as_mut());
+        // a placeholder bubble (B2-2, C2) is open too: it takes focus like any other
+        let open = self.panel_open();
+        let e = self.focus.toggle(open, self.platform.as_mut());
         self.log(LogCategory::Hotkey, &format!("focus toggle: {e:?}"));
         self.apply_focus_effect(e);
         e
@@ -665,7 +671,7 @@ impl AppState {
     pub fn escape(&mut self) {
         let locked = self.overlay.is_locked();
         let e = self.focus.escape(locked, self.platform.as_mut());
-        if e == FocusEffect::Nothing && self.session.is_some() {
+        if e == FocusEffect::Nothing && self.panel_open() {
             self.overlay.close();
             self.close_session();
         }
@@ -686,15 +692,15 @@ impl AppState {
         self.log(cat, text);
     }
 
-    /// One foreground check for the spirit (S-A). The log names only the process image's file
-    /// name of the program in front, never its window title (it can be private).
-    fn spirit_foreground(&mut self, now: u64) {
+    /// One foreground check for the spirit (S-A), on the foreground read once for this check. The
+    /// log names only the process image's file name of the program in front, never its window
+    /// title (it can be private).
+    fn spirit_foreground(&mut self, fr: &appraiser_shell::platform::FrontInfo, now: u64) {
         use appraiser_shell::spirit::{image_file_name, Front};
-        let fg = self.platform.foreground();
-        let front = if self.platform.own_window_in_front() {
+        let front = if fr.own {
             Front::Own
         } else {
-            match fg.as_ref() {
+            match fr.window.as_ref() {
                 None => Front::Unknown,
                 Some(w)
                     if appraiser_shell::game::classify(Some(w))
@@ -705,6 +711,7 @@ impl AppState {
                 Some(_) => Front::Other,
             }
         };
+        self.last_front = front;
         if front == Front::Unknown {
             if !self.spirit_unknown_front {
                 self.log_event_verbose(LogCategory::Hotkey, "spirit: unknown foreground");
@@ -713,18 +720,66 @@ impl AppState {
         } else {
             self.spirit_unknown_front = false;
         }
+        // the bubble had keyboard focus and something else is in front now (the player clicked
+        // back into the game): the focus state follows, without moving any window (audit)
+        if matches!(front, Front::Game | Front::Other) {
+            self.spirit_focus_lost("another window is in front");
+        }
+        let was = self.spirit.is_visible();
         if self.spirit.note_foreground(front, now) {
+            if !was && self.spirit.is_visible() && !self.spirit.captured() {
+                // the start-up reading may predate DPI awareness: read the monitor again
+                let work = self.platform.work_area_at(Point { x: 0, y: 0 });
+                self.spirit.refresh_work(work);
+            }
             let line = match (self.spirit.is_visible(), front) {
                 (true, Front::Game) => "spirit shown (the game is in front)".to_string(),
                 (true, _) => "spirit shown (an appraiser window is in front)".to_string(),
                 (false, _) => format!(
                     "spirit hidden: {} in front",
-                    fg.as_ref()
+                    fr.window
+                        .as_ref()
                         .map(|w| image_file_name(&w.process_image))
                         .unwrap_or("another program")
                 ),
             };
             self.log(LogCategory::Hotkey, &line);
+        }
+    }
+
+    /// The bubble's keyboard focus ended without the toggle (another window in front, or the
+    /// system refused to bring the spirit forward): the state is reset and the no-activate style
+    /// restored; the game is not brought forward.
+    fn spirit_focus_lost(&mut self, why: &str) {
+        if self.presenter == Presenter::Spirit && self.focus.lost() {
+            self.requests.push(WindowRequest::RestoreNoActivate);
+            self.log(
+                LogCategory::Hotkey,
+                &format!("spirit keyboard focus ended: {why}"),
+            );
+        }
+    }
+
+    /// The binary: the system refused to bring the spirit to the front for Ctrl+F1.
+    pub fn spirit_focus_failed(&mut self) {
+        self.spirit_focus_lost("the system refused to bring the spirit to the front");
+    }
+
+    /// The binary: the spirit window lost focus. Checked against the foreground at once (the web
+    /// content taking focus inside the spirit also reports it, so this alone resets nothing).
+    pub fn spirit_blurred(&mut self) {
+        let fr = self.platform.front();
+        if !fr.own {
+            self.spirit_focus_lost("the spirit lost focus");
+        }
+    }
+
+    /// The binary: the spirit window's scale factor as built (before the page reports it).
+    pub fn set_spirit_scale(&mut self, scale: f64) {
+        let (lo, hi) = appraiser_shell::spirit::SCALE_RANGE;
+        if self.presenter == Presenter::Spirit && scale.is_finite() && (lo..=hi).contains(&scale) {
+            self.spirit.scale = scale;
+            self.resize_spirit();
         }
     }
 
@@ -1295,8 +1350,9 @@ impl AppState {
         self.rate_log.push((r, sent));
     }
 
-    /// The spirit's 50 ms checks (S-A, S-C): the cursor decides whether clicks pass through; an
-    /// open, unlocked, unfocused bubble closes by the linger rule; the look's pause timer.
+    /// The spirit's 50 ms checks (S-C): an open, unlocked, unfocused bubble closes by the linger
+    /// rule, which pauses while another of the app's windows is in front (settings); the look's
+    /// pause timer. Clicks need no check: the window's shape lets them through (S-A).
     fn spirit_tick(&mut self, now: u64) {
         let look = spirit::spirit_state(self.language(), &self.spirit_facts());
         self.spirit.note_look(look, now);
@@ -1305,17 +1361,19 @@ impl AppState {
         }
         self.last_spirit_check = now;
         let open = self.overlay.is_open();
-        let l = self.spirit_layout(open);
-        let cursor = self.platform.cursor();
-        self.spirit.cursor_tick(cursor, &l);
-        if !open || self.overlay.is_locked() || self.focus.state() == FocusState::Panel {
+        if !open
+            || self.overlay.is_locked()
+            || self.focus.state() == FocusState::Panel
+            || self.last_front == appraiser_shell::spirit::Front::Own
+        {
             self.spirit.reset_linger();
         } else {
+            let l = self.spirit_layout(open);
+            let cursor = self.platform.cursor();
             let ctrl = self.platform.modifiers().ctrl;
             if self.spirit.linger_tick(ctrl, cursor, &l, now) {
                 self.overlay.close();
                 self.close_session();
-                self.spirit.closed();
                 self.log(
                     LogCategory::Hotkey,
                     "spirit bubble closed after the linger time",
@@ -1329,12 +1387,18 @@ impl AppState {
         let now = self.now();
         if now.saturating_sub(self.last_foreground_check) >= FOREGROUND_CHECK_MS {
             self.last_foreground_check = now;
-            self.hotkeys.tick(self.platform.as_mut());
-            self.focus.note_foreground(self.platform.as_ref());
+            // the foreground read once for the hotkeys, the focus toggle and the spirit (audit)
+            let fr = self.platform.front();
+            let game = appraiser_shell::game::classify(fr.window.as_ref())
+                == appraiser_shell::game::GameState::Poe2;
+            self.hotkeys.tick_with(self.platform.as_mut(), game, fr.own);
+            if game {
+                self.focus.note_game(fr.handle);
+            }
             // S-A: the spirit shows with the game, stays for the app's own windows, hides after
             // another program has been in front for two checks; an unknown foreground keeps it
             if self.presenter == Presenter::Spirit {
-                self.spirit_foreground(now);
+                self.spirit_foreground(&fr, now);
             }
         }
         if self.presenter == Presenter::Spirit {
@@ -2068,6 +2132,8 @@ impl AppState {
         }
         self.session = None;
         self.placeholder = None;
+        // every close path collapses the spirit's bubble state (audit); a new bubble opens anew
+        self.spirit.closed();
         self.ninja_request = None;
         self.exchange_request = None;
         self.exchange_body = None;
@@ -2196,7 +2262,7 @@ impl AppState {
             self.session_id += 1;
             let rect = self.open_rect();
             if !self.overlay.is_locked() {
-                self.overlay.open(rect);
+                self.open_overlay(rect);
             }
             self.placeholder = Some((model, text.to_string()));
             self.log(
@@ -2351,7 +2417,7 @@ impl AppState {
                     self.session_id += 1;
                     let rect = self.open_rect();
                     if !self.overlay.is_locked() {
-                        self.overlay.open(rect);
+                        self.open_overlay(rect);
                     }
                     self.placeholder = Some((model, text.to_string()));
                     self.log(
@@ -2460,7 +2526,7 @@ impl AppState {
             }
             _ => self.open_rect(),
         };
-        self.overlay.open(rect);
+        self.open_overlay(rect);
         self.log(
             LogCategory::Price,
             &format!(
@@ -2556,8 +2622,7 @@ impl AppState {
         let Some(s) = self.session.as_mut() else {
             // a placeholder panel (B2-2) can only be closed, or (C2) open the trade site
             if a == PanelAction::Close && self.placeholder.is_some() {
-                self.overlay.close();
-                self.close_session();
+                self.close_bubble();
             }
             if a == PanelAction::Trade {
                 if let Some(url) = self.placeholder.as_ref().map(|p| p.0.trade_link.clone()) {
@@ -2639,15 +2704,32 @@ impl AppState {
                     self.opened.push(url);
                 }
             }
-            PanelEffect::Close => {
-                self.overlay.close();
-                self.close_session();
-                let was_panel = self.focus.state() == FocusState::Panel;
-                self.focus.panel_closed(self.platform.as_mut());
-                if was_panel {
-                    self.requests.push(WindowRequest::RestoreNoActivate);
-                }
-            }
+            PanelEffect::Close => self.close_bubble(),
+        }
+    }
+
+    /// The Close control, for an item's panel or a placeholder alike: closed, and keyboard focus
+    /// (if it had it) given back with the no-activate style restored.
+    fn close_bubble(&mut self) {
+        self.overlay.close();
+        self.close_session();
+        let was_panel = self.focus.state() == FocusState::Panel;
+        self.focus.panel_closed(self.platform.as_mut());
+        if was_panel {
+            self.requests.push(WindowRequest::RestoreNoActivate);
+        }
+    }
+
+    /// Opens the overlay at `rect`. Without a real cursor (the development platform) the
+    /// cursor check would close an overlay panel before it is seen, so it opens locked there.
+    fn open_overlay(&mut self, rect: Rect) {
+        if self.presenter == Presenter::Panel
+            && self.mode_at_start == PanelMode::Overlay
+            && !self.platform.has_real_cursor()
+        {
+            self.overlay.open_locked(rect);
+        } else {
+            self.overlay.open(rect);
         }
     }
 
@@ -2805,16 +2887,16 @@ impl AppState {
         Ok(())
     }
 
-    /// The spirit window as the binary applies it: shown or hidden, where, and whether clicks
-    /// pass through (S-A); `None` when the panel presents.
+    /// The spirit window as the binary applies it: shown or hidden, where, and its shape (S-A);
+    /// `None` when the panel presents.
     pub fn spirit_frame(&self) -> Option<spirit::Frame> {
-        (self.presenter == Presenter::Spirit).then(|| spirit::Frame {
-            visible: self.spirit.is_visible(),
-            rect: self
-                .overlay
-                .rect()
-                .unwrap_or_else(|| self.spirit_window_rect(false)),
-            ignore_cursor: self.spirit.ignores_cursor(),
+        (self.presenter == Presenter::Spirit).then(|| {
+            let l = self.spirit_layout(self.overlay.is_open());
+            spirit::Frame {
+                visible: self.spirit.is_visible(),
+                rect: self.overlay.rect().unwrap_or(l.window),
+                region: l.region(self.spirit.scale),
+            }
         })
     }
 
@@ -2859,6 +2941,8 @@ impl AppState {
             }),
             "line": i18n::text(lang, &line).0,
             "open": self.overlay.is_open(),
+            // a new bubble: the page measures it again, even at the last one's size (audit)
+            "open_seq": self.spirit.open_seq(),
             "expanded": self.spirit.expanded,
             "motion": self.settings.spirit_motion,
             // the bubble's width in CSS pixels after the work-area clamp (finding 9)

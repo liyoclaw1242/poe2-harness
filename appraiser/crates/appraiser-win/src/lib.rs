@@ -2,17 +2,21 @@
 //! positions and decisions come from `appraiser-shell`. Everything here is `cfg(windows)`.
 //!
 //! APIs used (WN2), and no others from the same families: RegisterHotKey / UnregisterHotKey
-//! with a message loop on its own thread (GetMessageW, PostThreadMessageW, GetCurrentThreadId),
-//! SendInput, GetAsyncKeyState, GetForegroundWindow, InternalGetWindowText (other
-//! processes' windows only; never one of ours), GetWindowThreadProcessId,
-//! OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION only, QueryFullProcessImageNameW,
+//! with a message loop on its own thread (GetMessageW, PeekMessageW with PM_NOREMOVE to create
+//! its queue, PostThreadMessageW, GetCurrentThreadId, DispatchMessageW for its own window),
+//! CreateWindowExW for one message-only STATIC window on that thread (the clipboard's owner),
+//! SendInput, GetAsyncKeyState, GetForegroundWindow, InternalGetWindowText (other processes'
+//! windows only; never one of ours), GetWindowThreadProcessId, OpenProcess with
+//! PROCESS_QUERY_LIMITED_INFORMATION only, QueryFullProcessImageNameW,
 //! GetClipboardSequenceNumber, OpenClipboard, GetClipboardData / SetClipboardData for
 //! CF_UNICODETEXT, EmptyClipboard, CloseClipboard (with GlobalAlloc / GlobalLock for the text),
-//! GetCursorPos, MonitorFromPoint, GetMonitorInfoW, ShellExecuteW ("open"), and
-//! GetWindowLongPtrW / SetWindowLongPtrW / SetWindowPos / ShowWindow (SW_SHOWNOACTIVATE and
-//! SW_HIDE, the spirit) / SetForegroundWindow (the game, and the spirit on Ctrl+F1, with
-//! AttachThreadInput to the foreground window's thread for that call only) on the app's own
-//! windows.
+//! GetCursorPos, MonitorFromPoint, GetMonitorInfoW, ShellExecuteW ("open"),
+//! SetProcessDpiAwarenessContext (per-monitor v2, once at start), and on the app's own windows:
+//! GetWindowLongPtrW / SetWindowLongPtrW / SetWindowPos / ShowWindow (SW_HIDE, the spirit) /
+//! SetWindowRgn with CreateEllipticRgn, CreateRoundRectRgn, CombineRgn and DeleteObject (the
+//! spirit's shape) / SetForegroundWindow (the game, and the spirit on Ctrl+F1, with
+//! AttachThreadInput to the foreground window's thread for that call only, skipped when
+//! IsHungAppWindow says that window is not responding).
 
 #![cfg(windows)]
 

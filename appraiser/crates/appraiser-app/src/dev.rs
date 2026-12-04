@@ -13,6 +13,9 @@ impl Platform for DevPlatform {
     fn own_window_in_front(&self) -> bool {
         false
     }
+    fn has_real_cursor(&self) -> bool {
+        false
+    }
     fn register_hotkey(&mut self, _hotkey: &Hotkey) -> Result<(), String> {
         Err("global hotkeys are not available on this platform; use the paste window".into())
     }

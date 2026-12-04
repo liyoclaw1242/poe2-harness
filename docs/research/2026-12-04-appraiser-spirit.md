@@ -44,12 +44,18 @@ values the panel already shows.
 - Position: `spirit_anchor: "tl"|"tr"|"bl"|"br"|"rm"` (rm = right edge, vertically centred), 16 px from the edges of
   the work area. The monitor is `work_area_at(cursor at the last capture)`, or `work_area_at(primary centre)` before
   any capture (no new `Platform` method). Re-placed on every capture. Dragging is **not** in this round.
-- Mouse: Tauri's `set_ignore_cursor_events` is whole-window, so the design is: the window ignores the cursor by
-  default; the timer thread checks the cursor every 50 ms (new always-on check while the spirit is shown) against the
-  window's current visible rectangle (spirit, plus the bubble when open) and turns ignore off while the cursor is
-  inside, on again when it leaves. The page reports the bubble's size through the existing `act` command (a new
-  closed action `SpiritSize{w,h}`, numbers range-checked in Rust); no new command, no new permission.
-- On Windows, WS_EX_NOACTIVATE is re-applied after every ignore-cursor toggle (tao rewrites the extended style).
+- Mouse (changed 2026-12-04 after the four audits of the 0.3.0 draft): the window is shaped with `SetWindowRgn` to the
+  spirit's ellipse and, while open, the bubble's rounded rectangle (`Layout::region`, window pixels, recomputed on every
+  open, close, Details, resize, anchor or scale change). Outside that region nothing is drawn and clicks reach the
+  game, so the window is neither layered nor `WS_EX_TRANSPARENT` and nothing polls the cursor for clicks (the linger
+  rule still reads it). The first design (ignore-cursor toggled by a 50 ms poll, layered window) lost clicks during
+  the toggle and risked a layered window that is never drawn. The page reports the bubble's size through the existing
+  `act` command (a closed action `SpiritSize{w,h,scale}`, numbers range-checked in Rust), once per new bubble
+  (`open_seq`) even at the last one's size; no new command, no new permission.
+- On Windows every call on the spirit window is a raw Win32 call posted to the main thread (the timer never waits on
+  it): shown with `SetWindowPos(HWND_TOPMOST, SWP_SHOWWINDOW | SWP_NOACTIVATE)`, a tool window (no taskbar button),
+  no system shadow, never activated except for Ctrl+F1. The process is per-monitor DPI aware before the first
+  work-area reading.
 
 ### S-B. States and look
 - Three looks, CSS only, our own: **teal, slow drift** (idle, a result shown); **bright teal, motes orbit** (request in
@@ -124,9 +130,9 @@ values the panel already shows.
   front, hidden at the first poll after another program comes to the front; five anchors inside the work area on
   1080p and 1440p fake monitors at 100% and 150%; monitor from the last capture's cursor; growth direction per anchor
   for the bubble and for Details, clamped.
-- SP6. Mouse: ignore-cursor off only while the cursor is inside the reported rectangle (fake platform records the
-  toggles); `SpiritSize` out of range is refused; on Windows code paths, the no-activate re-apply is called after each
-  toggle (fake records it).
+- SP6. Mouse (changed 2026-12-04): the window's region is the spirit's box plus the bubble, relative to the window, at
+  every anchor and scale; the gap between them is outside it; `SpiritSize` out of range is refused; the shape is one
+  raw op posted to the main thread, and the spirit is never made layered or transparent.
 - SP7. Details and focus: the expanded bubble's DOM equals today's panel DOM for the same view (walk.js), both
   languages; Ctrl+F1, `FocusPanel` and `RestoreNoActivate` target `spirit` when it presents and `panel` otherwise.
 - SP8. Closing: linger (Ctrl up + cursor outside N s), linger 0, Close, Esc, Replaced, locked via Ctrl+F3 and Pin,

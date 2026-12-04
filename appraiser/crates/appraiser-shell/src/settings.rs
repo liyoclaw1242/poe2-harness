@@ -218,6 +218,48 @@ fn default_hotkey() -> Hotkey {
     parse_hotkey(DEFAULT_HOTKEY).expect("valid default")
 }
 
+/// A file that is valid JSON but holds a value of the wrong type (a hand-edited `-1` for a count,
+/// a word for a number): each such key falls back to its default with a note, and the rest is
+/// kept (2026-12-04 audit: one bad value used to reset every setting). `None` when the text is
+/// not a JSON object, or still unreadable without the bad keys.
+fn lenient(text: &str, warnings: &mut Vec<String>, messages: &mut Vec<Msg>) -> Option<Settings> {
+    let serde_json::Value::Object(mut map) =
+        serde_json::from_str::<serde_json::Value>(text).ok()?
+    else {
+        return None;
+    };
+    let defaults = serde_json::to_value(Settings::default()).ok()?;
+    let bad: Vec<String> = map
+        .iter()
+        .filter(|(k, v)| {
+            let mut one = serde_json::Map::new();
+            one.insert((*k).clone(), (*v).clone());
+            serde_json::from_value::<Settings>(serde_json::Value::Object(one)).is_err()
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    if bad.is_empty() {
+        return None;
+    }
+    let mut w = Vec::new();
+    let mut m = Vec::new();
+    for k in &bad {
+        let value = map.remove(k).map(|v| v.to_string()).unwrap_or_default();
+        let fallback = defaults.get(k).map(|v| v.to_string()).unwrap_or_default();
+        w.push(format!("{k} '{value}' is not usable; using {fallback}"));
+        m.push(
+            Msg::new("warn.setting_fallback")
+                .p("field", k)
+                .p("value", &value)
+                .p("fallback", &fallback),
+        );
+    }
+    let s = serde_json::from_value::<Settings>(serde_json::Value::Object(map)).ok()?;
+    warnings.extend(w);
+    messages.extend(m);
+    Some(s)
+}
+
 pub fn load(dir: &Path) -> Loaded {
     let path = dir.join(SETTINGS_FILE);
     let mut warnings = Vec::new();
@@ -231,7 +273,9 @@ pub fn load(dir: &Path) -> Loaded {
             messages.push(Msg::new("warn.settings_unreadable").p("path", path.display()));
             Settings::default()
         }
-        Ok(text) => match serde_json::from_str::<Settings>(&text) {
+        Ok(text) => match serde_json::from_str::<Settings>(&text)
+            .or_else(|e| lenient(&text, &mut warnings, &mut messages).ok_or(e))
+        {
             Ok(s) => s,
             Err(e) => {
                 let mut n = 1;

@@ -7,9 +7,19 @@ const THEMES = ["dark", "light", "slate", "sand"];
 /** C2: which collapsible blocks the user opened, kept across re-renders. */
 const openDetails = new Map();
 
+/** A typed control's identity across re-renders (a bound, a filter minimum, a settings field). */
+function keyOf(d) {
+  if (d.bound) return `bound-${d.bound.index}-${d.bound.which}`;
+  if (d.filterBound) return `fbound-${d.filterBound}`;
+  if (d.field) return `field-${d.field}`;
+  return null;
+}
+
 function build(doc, d, onAction) {
   if (typeof d.text === "string") return doc.createTextNode(d.text);
   const e = doc.createElement(d.tag);
+  const key = d.tag === "input" ? keyOf(d) : null;
+  if (key) e.mountKey = key;
   if (d.cls) e.className = d.cls;
   if (d.title) e.setAttribute("title", d.title);
   if (d.readonly) e.setAttribute("readonly", "readonly");
@@ -92,9 +102,51 @@ function build(doc, d, onAction) {
   return e;
 }
 
-/** Replaces the content of `root` with the description. */
+function within(root, n) {
+  for (let x = n; x; x = x.parentNode || x.parent) if (x === root) return true;
+  return false;
+}
+
+function findKey(n, key) {
+  if (n.mountKey === key) return n;
+  for (const c of n.children || []) {
+    const f = findKey(c, key);
+    if (f) return f;
+  }
+  return null;
+}
+
+/**
+ * Replaces the content of `root` with the description. A typed control that has keyboard focus
+ * keeps what the user typed and its focus across the re-render (a countdown or a pause flag
+ * re-renders while a bound is being typed: 2026-12-04 audit).
+ */
 export function mount(doc, root, desc, onAction) {
+  const active = doc.activeElement;
+  const keep = active && active.mountKey && within(root, active) ? { key: active.mountKey, value: active.value } : null;
   root.replaceChildren(build(doc, desc, onAction));
+  if (!keep) return;
+  const e = findKey(root, keep.key);
+  if (!e) return;
+  e.value = keep.value;
+  if (typeof e.focus === "function") e.focus();
+}
+
+/**
+ * The panel's and the bubble's keys (Enter, Escape): inside a typed control only those two act,
+ * and Enter commits the typed value (its change event) before the key's action, so a search
+ * runs with the bound just typed (the key's default is prevented, which would otherwise swallow
+ * the change). Returns whether the key acted.
+ */
+export function onPanelKey(ev, panelKey, send) {
+  const input = !!(ev.target && String(ev.target.tagName).toUpperCase() === "INPUT");
+  if (input && ev.key !== "Enter" && ev.key !== "Escape") return false;
+  const a = panelKey(ev.key);
+  if (!a) return false;
+  ev.preventDefault();
+  if (input && ev.key === "Enter" && typeof ev.target.dispatchEvent === "function") ev.target.dispatchEvent(new Event("change"));
+  send(a);
+  return true;
 }
 
 const isHex = (v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);

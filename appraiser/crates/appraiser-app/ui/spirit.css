@@ -3,6 +3,8 @@
    transforms and opacity only; 30 motes; paused, off and reduced motion stop them (S-B). The
    window is transparent: only the spirit and the bubble are drawn. */
 html.spirit-root, body.spirit-page { background: transparent; }
+/* a dark colour scheme can give the page a dark base colour; the spirit's page has none */
+html.spirit-root { color-scheme: normal; }
 body.spirit-page { padding: 0; margin: 0; overflow: hidden; }
 .stage { position: fixed; inset: 0; display: flex; gap: 8px; }
 .stage.anchor-tr, .stage.anchor-br, .stage.anchor-rm { flex-direction: row-reverse; }
@@ -33,7 +35,11 @@ body.spirit-page { padding: 0; margin: 0; overflow: hidden; }
 .bubble { flex: none; max-height: 100vh; overflow-y: auto; position: relative; isolation: isolate; box-sizing: border-box; width: var(--bubble-width, var(--panel-width)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); opacity: var(--panel-opacity); overflow-x: hidden; }
 .bubble::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background-image: var(--bg-image); background-size: cover; background-position: center; opacity: var(--bg-brightness); }
 .bubble[hidden] { display: none; }
-.bubble.expanded { height: 560px; overflow-y: auto; }
+.bubble.expanded { height: 560px; overflow-y: auto; scrollbar-gutter: stable; }
+/* the collapsed bubble is sized to its content: no scrollbar to appear, narrow the text and flip
+   its height back and forth (it still scrolls when cut to the work area) */
+.bubble:not(.expanded) { scrollbar-width: none; }
+.bubble .status { margin: 6px 0 0; }
 .bubble .state-label { margin: 0 0 4px; color: var(--accent); font-size: 0.85em; letter-spacing: .04em; }
 .bubble .line { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .bubble .buttons { margin-top: 8px; }

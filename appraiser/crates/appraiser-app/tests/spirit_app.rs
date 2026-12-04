@@ -16,9 +16,10 @@ use appraiser_core::msg::Msg;
 use appraiser_core::pack::{Meta, SCHEMA_VERSION};
 use appraiser_net::FakeClock;
 use appraiser_shell::fake::FakePlatform;
+use appraiser_shell::focus::{FocusEffect, FocusState};
 use appraiser_shell::model::{ErrorState, PanelModel, PriceBlock, PriceKind, RateState};
 use appraiser_shell::overlay::PanelMode;
-use appraiser_shell::platform::{Modifiers, Rect};
+use appraiser_shell::platform::{Modifiers, Point, Rect};
 use appraiser_shell::settings::{self, Settings};
 use appraiser_shell::spirit::Presenter;
 use serde_json::{json, Value};
@@ -879,7 +880,10 @@ fn sp5_the_app_shows_the_spirit_with_the_game_and_places_it() {
     tick_for(&mut a, &clock, 300);
     let f = a.spirit_frame().unwrap();
     assert!(f.visible, "PoE2 is in front");
-    assert!(f.ignore_cursor, "the cursor is not over the spirit");
+    // shaped to the spirit alone: no bubble part, the spirit's box is the whole window
+    assert_eq!(f.region.bubble, None);
+    assert_eq!((f.region.spirit.left, f.region.spirit.top), (0, 0), "{f:?}");
+    assert_eq!(f.region.spirit.width(), f.rect.width());
     let work = Rect::new(0, 0, 1920, 1080);
     assert_eq!(f.rect.right, work.right - 16, "right edge, middle");
     // a capture opens the bubble at the spirit, growing left
@@ -958,14 +962,27 @@ fn sp6_size_reports_through_act_and_the_click_through_order() {
         json!({"action": "spirit_size", "w": 420, "h": 100, "scale": 1})
     )
     .is_err());
-    // the order the binary applies: click-through, then no-activate again (not while focused)
+    // the window's shape (2026-12-04 audit): spirit and bubble, relative to the window, inside
+    // it, apart by the gap; the shape is one op
+    let f = a.spirit_frame().unwrap();
+    let b = f.region.bubble.expect("a bubble part while open");
+    let sp = f.region.spirit;
+    for part in [sp, b] {
+        assert!(part.left >= 0 && part.top >= 0, "{f:?}");
+        assert!(
+            part.right <= f.rect.width() && part.bottom <= f.rect.height(),
+            "{f:?}"
+        );
+    }
     assert_eq!(
-        spirit_ops(SpiritChange::ClickThrough(true), false),
-        [WindowOp::ClickThrough(true), WindowOp::NoActivate]
+        b.right + 8,
+        sp.left,
+        "the bubble left of the spirit, 8 px apart"
     );
+    assert_eq!(f.region.radius, 12);
     assert_eq!(
-        spirit_ops(SpiritChange::ClickThrough(false), true),
-        [WindowOp::ClickThrough(false)]
+        spirit_ops(SpiritChange::Shape(f.region)),
+        [WindowOp::Shape(f.region)]
     );
 }
 
@@ -1231,29 +1248,23 @@ fn sp11_settings_reach_the_spirit_at_once() {
 /// tao flag setter, whose re-applied flags hide a window shown by a raw call.
 #[test]
 fn winfix1_spirit_window_changes_are_raw_win32_only() {
-    assert_eq!(
-        spirit_ops(SpiritChange::Show, false),
-        [WindowOp::ShowNoActivate]
-    );
-    assert_eq!(spirit_ops(SpiritChange::Hide, false), [WindowOp::Hide]);
-    assert_eq!(spirit_ops(SpiritChange::Focus, false), [WindowOp::Focus]);
-    assert_eq!(
-        spirit_ops(SpiritChange::Unfocus, true),
-        [WindowOp::NoActivate]
-    );
+    assert_eq!(spirit_ops(SpiritChange::Show), [WindowOp::ShowNoActivate]);
+    assert_eq!(spirit_ops(SpiritChange::Hide), [WindowOp::Hide]);
+    assert_eq!(spirit_ops(SpiritChange::Focus), [WindowOp::Focus]);
+    assert_eq!(spirit_ops(SpiritChange::Unfocus), [WindowOp::NoActivate]);
     let main = read(&crate_dir().join("src/main.rs"));
     let code: String = main
         .lines()
         .filter(|l| !l.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    const TAO: [&str; 6] = [
+    // (`appraiser_win::window::show_spirit` is the raw SetWindowPos show, not a tao call)
+    const TAO: [&str; 5] = [
         "set_ignore_cursor_events",
         "set_focusable",
         "set_focus",
         ".show()",
         ".hide()",
-        "show_spirit",
     ];
     let between = |from: &str, to: &str| -> String {
         let t = code
@@ -1293,18 +1304,26 @@ fn winfix1_spirit_window_changes_are_raw_win32_only() {
     assert!(spirit_parts[1].contains("SpiritChange::Focus"));
     assert!(spirit_parts[2].contains("SpiritChange::Unfocus"));
     for raw in [
-        "show_no_activate(h)",
+        "show_spirit(h)",
         "hide_window(h)",
-        "spirit_click_through(h, *on)",
+        "set_spirit_region(h, region)",
         "make_panel_window(h)",
         "spirit_focus(h)",
     ] {
         assert!(spirit_parts[3].contains(raw), "the executor lacks {raw}");
     }
-    // click-through mirrors tao exactly: layered and transparent together, no layer attributes
+    // posted to the main thread, never waited for by the timer (audit)
+    assert!(spirit_parts[3].contains("w.run_on_main_thread(move ||"));
+    // the shape, not click-through: the spirit is never made layered or transparent
     let win = read(&crate_dir().join("../appraiser-win/src/window.rs"));
-    assert!(win.contains("const CLICK_THROUGH: u32 = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;"));
+    assert!(win.contains("SetWindowRgn(hwnd_of(hwnd), Some(rgn), true)"));
     assert!(!win.contains("SetLayeredWindowAttributes"));
+    let init = win.split("pub fn spirit_init").nth(1).unwrap();
+    let init = init.split("\n}").next().unwrap();
+    assert!(
+        init.contains("WS_EX_APPWINDOW.0 | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0"),
+        "layered and transparent are removed, never added: {init}"
+    );
     // Ctrl+F1 attaches input to the foreground thread for the call and detaches after it
     let focus = win.split("pub fn spirit_focus").nth(1).unwrap();
     assert!(focus.contains("AttachThreadInput(me, fg_thread, true)"));
@@ -1425,4 +1444,211 @@ fn winfix4_the_app_hides_only_after_two_checks_and_logs_the_image_name() {
     );
     let all = a.log_lines(None, "").join("\n");
     assert!(!all.contains("private notes"), "no window title in the log");
+}
+
+// ---- the 2026-12-04 audits (lifecycle, interaction, display, regressions) ----
+
+fn focused_spirit(name: &str) -> (AppState, FakeClock, Arc<std::sync::Mutex<bool>>) {
+    let own = Arc::new(std::sync::Mutex::new(false));
+    let mut p = spirit_platform();
+    p.own_shared = Some(own.clone());
+    let (mut a, clock) = app_with(name, p, |_| {});
+    tick_for(&mut a, &clock, 300);
+    a.hotkey_pressed();
+    a.focus_toggle();
+    assert_eq!(a.focus_state(), FocusState::Panel);
+    a.take_window_requests();
+    (a, clock, own)
+}
+
+/// Interaction audit 1: after Ctrl+F1 the player clicks back into the game; the next foreground
+/// check resets the focus state and restores the no-activate style, without moving any window.
+/// While the spirit itself (an own window) is in front, nothing changes.
+#[test]
+fn audit_focus_resets_when_another_window_comes_to_the_front() {
+    let (mut a, clock, own) = focused_spirit("focus-reset");
+    *own.lock().unwrap() = true;
+    tick_for(&mut a, &clock, 500);
+    assert_eq!(a.focus_state(), FocusState::Panel, "the spirit is in front");
+    assert!(a.take_window_requests().is_empty());
+    *own.lock().unwrap() = false;
+    tick_for(&mut a, &clock, 300);
+    assert_eq!(a.focus_state(), FocusState::Game);
+    assert_eq!(a.take_window_requests(), [WindowRequest::RestoreNoActivate]);
+    assert_eq!(a.log_lines(None, "spirit keyboard focus ended").len(), 1);
+    assert!(a.panel_open(), "the bubble stays open");
+    // the linger rule runs again: Ctrl up, cursor away, 6 s
+    tick_for(&mut a, &clock, 6_500);
+    assert!(!a.panel_open(), "and the bubble closes by the linger rule");
+}
+
+/// Lifecycle audit: a refused SetForegroundWindow resets the focus state; a lost focus is checked
+/// against the foreground (the web content taking focus inside the spirit keeps it).
+#[test]
+fn audit_focus_failure_and_blur_reset_the_state() {
+    let (mut a, _clock, _own) = focused_spirit("focus-failed");
+    a.spirit_focus_failed();
+    assert_eq!(a.focus_state(), FocusState::Game);
+    assert_eq!(a.take_window_requests(), [WindowRequest::RestoreNoActivate]);
+    let (mut b, _clock, own) = focused_spirit("focus-blur");
+    *own.lock().unwrap() = true;
+    b.spirit_blurred();
+    assert_eq!(b.focus_state(), FocusState::Panel, "still an own window");
+    *own.lock().unwrap() = false;
+    b.spirit_blurred();
+    assert_eq!(b.focus_state(), FocusState::Game);
+}
+
+/// Interaction audit 7: Ctrl+F1 focuses a placeholder bubble like any other (not the menu), and
+/// its Close gives focus back with the no-activate style restored.
+#[test]
+fn audit_a_placeholder_bubble_takes_focus_and_closes_normally() {
+    let (mut a, clock) = app_with("placeholder", spirit_platform(), |_| {});
+    tick_for(&mut a, &clock, 300);
+    let zh = "物品種類: 技能寶石\n稀有度: 寶石\n火球\n--------\n等級: 5\n--------\n物品等級: 1\n";
+    a.open_item(zh).unwrap();
+    assert!(a.panel_open());
+    assert_eq!(a.focus_toggle(), FocusEffect::FocusPanel, "not the menu");
+    a.take_window_requests();
+    bridge::act(&mut a, json!({"action": "close"})).unwrap();
+    assert!(!a.panel_open());
+    assert_eq!(a.focus_state(), FocusState::Game);
+    assert_eq!(a.take_window_requests(), [WindowRequest::RestoreNoActivate]);
+}
+
+/// Interaction audit 10: every close path collapses the bubble's state.
+#[test]
+fn audit_every_close_path_collapses_the_bubble() {
+    let (mut a, clock) = app_with("closed", spirit_platform(), |_| {});
+    tick_for(&mut a, &clock, 300);
+    a.hotkey_pressed();
+    bridge::act(&mut a, json!({"action": "spirit_details", "open": true})).unwrap();
+    assert!(a.spirit().expanded);
+    bridge::act(&mut a, json!({"action": "close"})).unwrap();
+    assert!(!a.spirit().expanded, "Close");
+    tick_for(&mut a, &clock, 300);
+    a.open_item(appraiser_app::SELF_TEST_ITEM).unwrap();
+    bridge::act(&mut a, json!({"action": "spirit_details", "open": true})).unwrap();
+    a.focus_toggle();
+    a.escape();
+    assert!(!a.panel_open() && !a.spirit().expanded, "Esc");
+}
+
+/// Interaction audit 9: the linger rule pauses while another of the app's windows (settings) is
+/// in front, and runs again once the game is.
+#[test]
+fn audit_linger_pauses_while_an_app_window_is_in_front() {
+    let own = Arc::new(std::sync::Mutex::new(false));
+    let mut p = spirit_platform();
+    p.own_shared = Some(own.clone());
+    let (mut a, clock) = app_with("linger-own", p, |_| {});
+    tick_for(&mut a, &clock, 300);
+    a.hotkey_pressed();
+    *own.lock().unwrap() = true;
+    tick_for(&mut a, &clock, 10_000);
+    assert!(a.panel_open(), "settings in front: the bubble stays");
+    *own.lock().unwrap() = false;
+    tick_for(&mut a, &clock, 6_500);
+    assert!(!a.panel_open(), "the game in front: it lingers out");
+}
+
+/// Regression audit 3: the foreground is read once per 250 ms check, for the hotkeys, the focus
+/// toggle and the spirit together.
+#[test]
+fn audit_the_foreground_is_read_once_per_check() {
+    let p = spirit_platform();
+    let reads = p.foreground_reads.clone();
+    let (mut a, clock) = app_with("reads", p, |_| {});
+    let before = reads.load(std::sync::atomic::Ordering::Relaxed);
+    tick_for(&mut a, &clock, 1000);
+    let n = reads.load(std::sync::atomic::Ordering::Relaxed) - before;
+    assert_eq!(n, 4, "four checks in a second, one read each");
+}
+
+/// Display audit 3, 5 and regression audit 2: a new bubble carries a new `open_seq`, the view says
+/// "Link copied." for the collapsed bubble, the window's own scale applies before the page reports
+/// it, and the settings view says whether the spirit's rows apply.
+#[test]
+fn audit_view_fields_for_the_page() {
+    let (mut a, clock) = app_with("view-fields", spirit_platform(), |_| {});
+    tick_for(&mut a, &clock, 300);
+    a.hotkey_pressed();
+    let v = bridge::get_view(&a);
+    let first = v["spirit"]["open_seq"].as_u64().unwrap();
+    assert_eq!(v["link_copied"], false);
+    a.open_item(appraiser_app::SELF_TEST_ITEM).unwrap();
+    let v = bridge::get_view(&a);
+    assert_eq!(v["spirit"]["open_seq"].as_u64().unwrap(), first + 1);
+    assert_eq!(a.settings_view()["spirit_capable"], true);
+    let (b, _) = app_with(
+        "view-fields-panel",
+        FakePlatform::with_game(appraiser_app::SELF_TEST_ITEM),
+        |_| {},
+    );
+    assert_eq!(b.settings_view()["spirit_capable"], false);
+    // the window's scale factor as built: 150 % gives a 180 px wide spirit at once
+    let (mut c, _) = app_with("scale", spirit_platform(), |_| {});
+    c.set_spirit_scale(1.5);
+    assert_eq!(c.spirit_frame().unwrap().rect.width(), 180);
+    c.set_spirit_scale(f64::NAN);
+    c.set_spirit_scale(99.0);
+    assert_eq!(c.spirit().scale, 1.5, "out-of-range scales are ignored");
+}
+
+/// Interaction audit 5: without a real cursor (the development platform) a pasted item's overlay
+/// panel opens locked, so the cursor check does not close it before it is seen.
+#[test]
+fn audit_a_paste_without_a_real_cursor_opens_locked() {
+    let mut p = FakePlatform::with_game(appraiser_app::SELF_TEST_ITEM);
+    p.no_real_cursor = true;
+    p.cursor = Point { x: 0, y: 0 };
+    let (mut a, clock) = app_with("dev-paste", p, |_| {});
+    a.open_item(appraiser_app::SELF_TEST_ITEM).unwrap();
+    assert!(a.panel_open() && a.panel_locked());
+    tick_for(&mut a, &clock, 500);
+    assert!(a.panel_open(), "still open");
+    // with a real cursor the overlay panel is transient as before
+    let (mut b, _) = app_with(
+        "real-paste",
+        FakePlatform::with_game(appraiser_app::SELF_TEST_ITEM),
+        |_| {},
+    );
+    b.open_item(appraiser_app::SELF_TEST_ITEM).unwrap();
+    assert!(b.panel_open() && !b.panel_locked());
+}
+
+/// Lifecycle and regression audits, Windows-only code (not compiled here, so read): no system
+/// shadow on the transparent spirit; DPI awareness before the start-up reading; a lost focus is
+/// noted; the hotkey thread creates its queue before handing out its id and matches replies to
+/// requests; the clipboard opens with an owner window; the spirit is a tool window.
+#[test]
+fn audit_windows_lifecycle_details() {
+    let main = read(&crate_dir().join("src/main.rs"));
+    assert!(main.contains(".shadow(!d.transparent)"));
+    let dpi = main
+        .find("appraiser_win::window::dpi_aware()")
+        .expect("dpi");
+    let start = main.find("appraiser_app::startup(").expect("startup");
+    assert!(
+        dpi < start,
+        "DPI awareness before the first monitor reading"
+    );
+    assert!(main.contains(
+        "WindowEvent::Focused(false) => {\n            SPIRIT_BLURRED.store(true, Relaxed);"
+    ));
+    let win = read(&crate_dir().join("../appraiser-win/src/platform.rs"));
+    let peek = win
+        .find("PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE)")
+        .expect("peek");
+    let id = win.find("let _ = id_tx.send(").expect("id");
+    assert!(peek < id, "the queue exists before the id is handed out");
+    assert!(win.contains("Ok((n, r)) if n == request => return r,"));
+    assert!(win.contains("OpenClipboard(owner)"));
+    assert!(win.contains("Some(HWND_MESSAGE)"));
+    let w = read(&crate_dir().join("../appraiser-win/src/window.rs"));
+    assert!(w.contains("WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0"));
+    assert!(w.contains("SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE"));
+    assert!(w.contains("IsHungAppWindow(fg)"));
+    let cargo = read(&crate_dir().join("../appraiser-win/Cargo.toml"));
+    assert!(cargo.contains("\"Win32_UI_HiDpi\""));
 }

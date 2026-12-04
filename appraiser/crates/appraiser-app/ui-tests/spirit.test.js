@@ -186,3 +186,97 @@ test("SP11: the three spirit settings in the settings window and the localhost p
     }
   }
 });
+
+// ---- the 2026-12-04 audits (display and interaction) ----
+import { makeReporter, makeViewGate } from "../ui/spirit_render.js";
+import { onPanelKey } from "../ui/mount.js";
+
+test("audit: every new bubble is measured again, even at the last one's size", () => {
+  const sent = [];
+  const report = makeReporter((a) => sent.push(a));
+  report({ open: true, w: 420, h: 160, scale: 1, openSeq: 1 });
+  report({ open: true, w: 420, h: 160, scale: 1, openSeq: 1 });
+  assert.equal(sent.length, 1, "the same bubble at the same size: once");
+  report({ open: true, w: 420, h: 160, scale: 1, openSeq: 2 });
+  assert.equal(sent.length, 2, "a replaced bubble at the same size: again");
+  report({ open: false, w: 0, h: 0, scale: 1, openSeq: 2 });
+  assert.deepEqual(sent[2], { action: "spirit_size", w: 0, h: 0, scale: 1 }, "closed: the scale alone");
+  report({ open: true, w: 0, h: 0, scale: 1, openSeq: 2 });
+  assert.equal(sent.length, 3, "an unmeasured open bubble is not reported");
+  report({ open: false, w: 0, h: 0, scale: 1.5, openSeq: 2 });
+  assert.equal(sent.length, 4, "a new pixel ratio is reported");
+});
+
+test("audit: a fetched first view never overwrites a newer event", () => {
+  const g = makeViewGate();
+  assert.equal(g.fromFetch(), true, "no event yet: the fetched view is used");
+  const g2 = makeViewGate();
+  g2.fromEvent();
+  assert.equal(g2.fromFetch(), false, "an event came first: the fetched view is dropped");
+});
+
+test("audit: the collapsed bubble carries Pin, the wider search, Link copied, the message and the page's error", () => {
+  setStrings("en", tables.en);
+  const base = { open: true, trade_link: "x", spirit: { open: true, label: "L", line: "S" } };
+  const acts = (d) => walkTree(d).filter((n) => n.action).map((n) => n.action);
+  let d = renderBubble(base);
+  assert.ok(acts(d).some((a) => a.action === "pin"), "Pin while transient");
+  d = renderBubble({ ...base, locked: true });
+  assert.ok(!acts(d).some((a) => a.action === "pin"), "no Pin once locked");
+  d = renderBubble({ ...base, offer_available: true });
+  assert.deepEqual(acts(d)[0], { action: "search_as", status: "available" });
+  d = renderBubble({ ...base, link_copied: true, message: "busy" }, "refused");
+  const tx = texts(d);
+  assert.ok(tx.includes(tables.en["note.link_copied"]));
+  assert.ok(tx.includes("busy"));
+  assert.equal(tx[tx.length - 1], "refused", "the page's error, inside the bubble, last");
+  const det = view("spirit.en.details");
+  const ex = renderBubble(det, "refused");
+  assert.equal(texts(ex).at(-1), "refused", "in Details too");
+});
+
+test("audit: Enter in a typed bound commits it before the search; other keys in an input do nothing", () => {
+  const doc = new FakeDocument();
+  const root = doc.createElement("div");
+  const order = [];
+  const d = { tag: "input", cls: "bound min", type: "number", step: 1, value: 3, bound: { index: 0, which: "min", other: null }, children: [] };
+  mount(doc, root, d, (a) => order.push(a.action));
+  const input = root.children[0];
+  input.value = "50";
+  const panelKey = (k) => (k === "Enter" ? { action: "search" } : k === "Escape" ? { action: "escape" } : null);
+  let prevented = false;
+  const acted = onPanelKey({ key: "Enter", target: input, preventDefault: () => (prevented = true) }, panelKey, (a) => order.push(a.action));
+  assert.equal(acted, true);
+  assert.ok(prevented);
+  assert.deepEqual(order, ["set_bound", "search"], "the bound first");
+  assert.equal(onPanelKey({ key: "a", target: input, preventDefault() {} }, panelKey, () => order.push("x")), false);
+  assert.deepEqual(order, ["set_bound", "search"]);
+});
+
+test("audit: a focused bound keeps what was typed and its focus across a re-render", () => {
+  const doc = new FakeDocument();
+  const root = doc.createElement("div");
+  const desc = (v) => ({ tag: "div", children: [{ tag: "input", cls: "bound min", type: "number", step: 1, value: v, bound: { index: 2, which: "min", other: null }, children: [] }] });
+  mount(doc, root, desc(3), () => {});
+  const first = root.children[0].children[0];
+  first.focus();
+  first.value = "4";
+  mount(doc, root, desc(3), () => {});
+  const again = root.children[0].children[0];
+  assert.notEqual(again, first, "a new element");
+  assert.equal(again.value, "4", "the typed value stays");
+  assert.equal(doc.activeElement, again, "and the focus");
+  // nothing focused: the rendered value
+  doc.activeElement = null;
+  mount(doc, root, desc(7), () => {});
+  assert.equal(root.children[0].children[0].value, "7");
+});
+
+test("audit: the spirit's settings rows only where the spirit presents", () => {
+  setStrings("en", tables.en);
+  const values = { spirit_anchor: "rm", spirit_motion: "calm", spirit_linger_s: 6, realm: "intl" };
+  const has = (s) => texts(renderSettings(s, null, "", {})).includes(tables.en["set.spirit_anchor"]);
+  assert.equal(has({ values, spirit_capable: true }), true);
+  assert.equal(has({ values, spirit_capable: false }), false, "window mode and macOS");
+  assert.equal(has({ values }), true, "unknown (the localhost page): shown");
+});

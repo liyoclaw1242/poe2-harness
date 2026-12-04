@@ -4,6 +4,7 @@ use crate::geom::{point_from, rect_from, to_point};
 use crate::keys::{inputs_for, modifiers_for, vk_for_key_name};
 use crate::text::{file_name, from_wide, to_wide};
 use appraiser_shell::platform::*;
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,9 +32,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-    InternalGetWindowText, IsWindow, PostThreadMessageW, SetForegroundWindow, MSG, SW_SHOWNORMAL,
-    WM_APP, WM_HOTKEY,
+    CreateWindowExW, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GetWindowThreadProcessId, InternalGetWindowText, IsWindow, PeekMessageW, PostThreadMessageW,
+    SetForegroundWindow, HWND_MESSAGE, MSG, PM_NOREMOVE, SW_SHOWNORMAL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_HOTKEY, WM_USER,
 };
 
 /// Hotkey ids per slot (1, 2, 3); also the WPARAM of the register and unregister messages.
@@ -63,24 +65,56 @@ const CLIPBOARD_RETRY_MS: u64 = 10;
 struct HotkeyThread {
     thread_id: u32,
     wanted: Arc<Mutex<[Option<Hotkey>; 3]>>,
-    replies: Receiver<Result<(), String>>,
+    /// Replies tagged with the request they answer: a reply that came after its request timed
+    /// out is never taken as the answer to the next one (audit).
+    replies: Receiver<(usize, Result<(), String>)>,
+    next_request: AtomicUsize,
 }
+
+/// A message-only window owned by the hotkey thread, as the clipboard's owner (with a null owner
+/// SetClipboardData after EmptyClipboard can fail); 0 when it could not be created.
+static CLIPBOARD_OWNER: AtomicIsize = AtomicIsize::new(0);
 
 fn spawn_hotkey_thread(events: Sender<HotkeySlot>) -> Option<HotkeyThread> {
     let wanted: Arc<Mutex<[Option<Hotkey>; 3]>> = Arc::new(Mutex::new([None, None, None]));
     let (id_tx, id_rx) = channel::<u32>();
-    let (reply_tx, replies) = channel::<Result<(), String>>();
+    let (reply_tx, replies) = channel::<(usize, Result<(), String>)>();
     let w = wanted.clone();
     std::thread::spawn(move || {
+        let mut msg = MSG::default();
+        // the thread's message queue exists before its id is handed out, so the first posted
+        // request cannot fail (PeekMessageW creates it; nothing is removed)
+        // SAFETY: `msg` is a valid MSG to fill; a null window means this thread's queue.
+        let _ = unsafe { PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE) };
+        // SAFETY: a message-only window (parent HWND_MESSAGE) of the predefined STATIC class,
+        // owned by this thread, which runs its message loop below; never shown.
+        if let Ok(h) = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        } {
+            CLIPBOARD_OWNER.store(h.0 as isize, Ordering::Relaxed);
+        }
         // SAFETY: returns the calling thread's id; no preconditions.
         let _ = id_tx.send(unsafe { GetCurrentThreadId() });
-        let mut msg = MSG::default();
         loop {
             // SAFETY: `msg` is a valid MSG to fill; a null window means this thread's queue.
             let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
             if got.0 <= 0 {
                 break;
             }
+            let request = msg.lParam.0 as usize;
             match msg.message {
                 MSG_REGISTER => {
                     let id = msg.wParam.0 as i32;
@@ -97,18 +131,23 @@ fn spawn_hotkey_thread(events: Sender<HotkeySlot>) -> Option<HotkeyThread> {
                             .map_err(|e| e.to_string()),
                         None => Err("unsupported hotkey key".into()),
                     };
-                    let _ = reply_tx.send(r);
+                    let _ = reply_tx.send((request, r));
                 }
                 MSG_UNREGISTER => {
                     let id = msg.wParam.0 as i32;
                     // SAFETY: unregisters an id this thread registered; harmless if none is.
                     let _ = unsafe { UnregisterHotKey(None, id) };
-                    let _ = reply_tx.send(Ok(()));
+                    let _ = reply_tx.send((request, Ok(())));
                 }
                 WM_HOTKEY => {
                     if let Some(slot) = slot_of(msg.wParam.0 as i32) {
                         let _ = events.send(slot);
                     }
+                }
+                // messages posted to the clipboard owner window go to its window procedure
+                _ if !msg.hwnd.0.is_null() => {
+                    // SAFETY: `msg` was filled by GetMessageW for a window of this thread.
+                    let _ = unsafe { DispatchMessageW(&msg) };
                 }
                 _ => {}
             }
@@ -119,24 +158,34 @@ fn spawn_hotkey_thread(events: Sender<HotkeySlot>) -> Option<HotkeyThread> {
         thread_id,
         wanted,
         replies,
+        next_request: AtomicUsize::new(1),
     })
 }
 
 impl HotkeyThread {
     fn post(&self, msg: u32, slot: HotkeySlot) -> Result<(), String> {
-        // SAFETY: posts a message to our own hotkey thread's queue; WPARAM is the slot's id.
+        let request = self.next_request.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: posts a message to our own hotkey thread's queue; WPARAM is the slot's id and
+        // LPARAM the request's number, echoed in the reply.
         unsafe {
             PostThreadMessageW(
                 self.thread_id,
                 msg,
                 WPARAM(slot_id(slot) as usize),
-                LPARAM(0),
+                LPARAM(request as isize),
             )
         }
         .map_err(|e| e.to_string())?;
-        self.replies
-            .recv_timeout(Duration::from_millis(500))
-            .unwrap_or_else(|_| Err("the hotkey thread did not answer".into()))
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match self.replies.recv_timeout(left) {
+                Ok((n, r)) if n == request => return r,
+                // a late reply to an earlier request that timed out: dropped
+                Ok(_) => continue,
+                Err(_) => return Err("the hotkey thread did not answer".into()),
+            }
+        }
     }
 }
 
@@ -175,9 +224,12 @@ impl WinPlatform {
     /// Opens the clipboard with the bounded retry of WN5.
     fn open_clipboard(&self) -> bool {
         for i in 0..CLIPBOARD_TRIES {
-            // SAFETY: opens the clipboard for this task (null owner); every success is paired
-            // with CloseClipboard by the caller on all paths.
-            if unsafe { OpenClipboard(None) }.is_ok() {
+            let owner = CLIPBOARD_OWNER.load(Ordering::Relaxed);
+            let owner = (owner != 0).then(|| HWND(owner as *mut core::ffi::c_void));
+            // SAFETY: opens the clipboard with our message-only window as its owner (null when
+            // that window could not be created); every success is paired with CloseClipboard by
+            // the caller on all paths.
+            if unsafe { OpenClipboard(owner) }.is_ok() {
                 return true;
             }
             if i + 1 < CLIPBOARD_TRIES {
@@ -223,6 +275,42 @@ impl WinPlatform {
     }
 }
 
+/// The title and process image of a foreground window. An own window's title is never read
+/// (`game::reads_title`); for others InternalGetWindowText reads the stored text without sending
+/// the window a message.
+fn describe(hwnd: HWND, pid: u32) -> Option<ForegroundWindow> {
+    // SAFETY: no preconditions.
+    let me = unsafe { GetCurrentProcessId() };
+    let title = if appraiser_shell::game::reads_title(pid, me) {
+        let mut buf = [0u16; 512];
+        // SAFETY: `buf` is a writable buffer whose length is passed through the slice.
+        let n = unsafe { InternalGetWindowText(hwnd, &mut buf) };
+        from_wide(&buf[..n.max(0) as usize])
+    } else {
+        String::new()
+    };
+    // SAFETY: limited-information access only, for the image name; the handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    // SAFETY: `buf` and `size` describe a writable UTF-16 buffer; `process` is open.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut size,
+        )
+    }
+    .is_ok();
+    // SAFETY: closes the handle OpenProcess returned.
+    let _ = unsafe { CloseHandle(process) };
+    ok.then(|| ForegroundWindow {
+        title,
+        process_image: file_name(&from_wide(&buf[..size as usize])),
+    })
+}
+
 impl Default for WinPlatform {
     fn default() -> Self {
         WinPlatform::new()
@@ -237,38 +325,21 @@ impl Platform for WinPlatform {
 
     fn foreground(&self) -> Option<ForegroundWindow> {
         let (hwnd, pid) = self.foreground_pid()?;
+        describe(hwnd, pid)
+    }
+
+    /// One GetForegroundWindow for the whole check (audit): described, ours or not, its handle.
+    fn front(&self) -> FrontInfo {
+        let Some((hwnd, pid)) = self.foreground_pid() else {
+            return FrontInfo::default();
+        };
         // SAFETY: no preconditions.
         let me = unsafe { GetCurrentProcessId() };
-        // an own window's title is never read (`game::reads_title`); for others
-        // InternalGetWindowText reads the stored text without sending the window a message
-        let title = if appraiser_shell::game::reads_title(pid, me) {
-            let mut buf = [0u16; 512];
-            // SAFETY: `buf` is a writable buffer whose length is passed through the slice.
-            let n = unsafe { InternalGetWindowText(hwnd, &mut buf) };
-            from_wide(&buf[..n.max(0) as usize])
-        } else {
-            String::new()
-        };
-        // SAFETY: limited-information access only, for the image name; the handle is closed below.
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-        let mut buf = [0u16; 1024];
-        let mut size = buf.len() as u32;
-        // SAFETY: `buf` and `size` describe a writable UTF-16 buffer; `process` is open.
-        let ok = unsafe {
-            QueryFullProcessImageNameW(
-                process,
-                PROCESS_NAME_WIN32,
-                PWSTR(buf.as_mut_ptr()),
-                &mut size,
-            )
+        FrontInfo {
+            window: describe(hwnd, pid),
+            own: pid == me,
+            handle: Some(hwnd.0 as usize as u64),
         }
-        .is_ok();
-        // SAFETY: closes the handle OpenProcess returned.
-        let _ = unsafe { CloseHandle(process) };
-        ok.then(|| ForegroundWindow {
-            title,
-            process_image: file_name(&from_wide(&buf[..size as usize])),
-        })
     }
 
     fn own_window_in_front(&self) -> bool {

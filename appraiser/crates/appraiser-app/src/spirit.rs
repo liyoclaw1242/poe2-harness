@@ -324,8 +324,8 @@ fn compare_line(lang: &str, c: &Compare, b: &SavedBuild) -> Option<(Look, Msg)> 
 pub enum SpiritChange {
     Show,
     Hide,
-    /// Clicks pass through (`true`) or reach the window.
-    ClickThrough(bool),
+    /// The window's shape: only the spirit and the bubble are drawn and take clicks.
+    Shape(appraiser_shell::spirit::Region),
     /// Ctrl+F1: the bubble takes keyboard focus.
     Focus,
     /// Focus goes back to the game.
@@ -333,31 +333,32 @@ pub enum SpiritChange {
 }
 
 /// The window calls that carry out a change. On Windows every one is a raw Win32 call
-/// (`appraiser-win::window`), never one of tao's flag setters: tao re-applies its own copy of
-/// the window's flags on any flag change, and that copy says "hidden" for a window shown by a
-/// raw call, so a tao setter would hide the spirit again (the 0.3.0 draft's bug).
+/// (`appraiser-win::window`) made on the main thread (the timer posts it and never waits),
+/// never one of tao's flag setters: tao re-applies its own copy of the window's flags on any
+/// flag change, and that copy says "hidden" for a window shown by a raw call, so a tao setter
+/// would hide the spirit again (the 0.3.0 draft's bug).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowOp {
-    /// ShowWindow(SW_SHOWNOACTIVATE).
+    /// SetWindowPos(HWND_TOPMOST, SWP_SHOWWINDOW | SWP_NOACTIVATE): shown, on top, not activated.
     ShowNoActivate,
     /// ShowWindow(SW_HIDE).
     Hide,
-    /// WS_EX_TRANSPARENT on or off (the window stays layered).
-    ClickThrough(bool),
+    /// SetWindowRgn with the spirit's ellipse and the bubble's rounded rectangle (no layered
+    /// window, no click-through style, no cursor polling: the 2026-12-04 audit).
+    Shape(appraiser_shell::spirit::Region),
     /// WS_EX_NOACTIVATE and WS_EX_TOPMOST on again.
     NoActivate,
-    /// WS_EX_TRANSPARENT and WS_EX_NOACTIVATE off, then SetForegroundWindow.
+    /// WS_EX_NOACTIVATE off, then SetForegroundWindow (bounded: never attached to a hung
+    /// window's thread).
     Focus,
 }
 
-/// The ops for one change; `focused` = the bubble has keyboard focus now, when the
-/// no-activate style is off on purpose.
-pub fn spirit_ops(change: SpiritChange, focused: bool) -> Vec<WindowOp> {
+/// The ops for one change.
+pub fn spirit_ops(change: SpiritChange) -> Vec<WindowOp> {
     match change {
         SpiritChange::Show => vec![WindowOp::ShowNoActivate],
         SpiritChange::Hide => vec![WindowOp::Hide],
-        SpiritChange::ClickThrough(on) if focused => vec![WindowOp::ClickThrough(on)],
-        SpiritChange::ClickThrough(on) => vec![WindowOp::ClickThrough(on), WindowOp::NoActivate],
+        SpiritChange::Shape(r) => vec![WindowOp::Shape(r)],
         SpiritChange::Focus => vec![WindowOp::Focus],
         SpiritChange::Unfocus => vec![WindowOp::NoActivate],
     }
@@ -446,5 +447,6 @@ impl ResizeGuard {
 pub struct Frame {
     pub visible: bool,
     pub rect: appraiser_shell::platform::Rect,
-    pub ignore_cursor: bool,
+    /// The window's shape for that rectangle (S-A).
+    pub region: appraiser_shell::spirit::Region,
 }

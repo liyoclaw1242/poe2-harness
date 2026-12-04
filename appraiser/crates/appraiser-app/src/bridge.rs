@@ -868,6 +868,8 @@ fn panel_json(m: &PanelModel, now_ms: u64, lang: &str) -> Value {
     }
     json!({
         "open": true,
+        // CL1: "Link copied." for the spirit's collapsed bubble too (its notes are in Details)
+        "link_copied": m.link_copied,
         "header": t(lang, &header),
         "language": m.language,
         "realm": m.realm,

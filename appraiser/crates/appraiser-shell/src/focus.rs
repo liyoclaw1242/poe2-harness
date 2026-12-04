@@ -46,10 +46,26 @@ impl Focus {
     /// Called on every foreground check.
     pub fn note_foreground(&mut self, p: &dyn Platform) {
         if classify(p.foreground().as_ref()) == GameState::Poe2 {
-            if let Some(h) = p.foreground_handle() {
-                self.game = Some(h);
-            }
+            self.note_game(p.foreground_handle());
         }
+    }
+
+    /// The same with the foreground already read: the game is in front with this handle.
+    pub fn note_game(&mut self, handle: Option<u64>) {
+        if let Some(h) = handle {
+            self.game = Some(h);
+        }
+    }
+
+    /// The focused panel or bubble lost keyboard focus without the toggle (the player clicked
+    /// back into the game, or the system refused to bring it to the front): the state follows,
+    /// without moving any window. Returns whether it was focused.
+    pub fn lost(&mut self) -> bool {
+        let was = self.state == FocusState::Panel;
+        if was {
+            self.state = FocusState::Game;
+        }
+        was
     }
 
     /// Gives focus back to the game window, if it still exists; otherwise focus is released.

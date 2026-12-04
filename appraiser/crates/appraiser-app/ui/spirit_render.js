@@ -38,20 +38,72 @@ export function measureBubble(el) {
   return { w: el.offsetWidth, h: el.scrollHeight + borders };
 }
 
-/** The bubble: the state label, one sentence, the actions; Details adds the whole panel. */
-export function renderBubble(view) {
+/**
+ * The bubble: the state label, one sentence, the actions; Details adds the whole panel. The
+ * collapsed bubble also carries Pin, the one wider search an empty result offers, "Link copied."
+ * and the app's message (copy busy or failed), so none of them needs a trip into Details; `error`
+ * is the page's own last error (an action refused), shown inside the bubble (the window's shape
+ * draws nothing outside it).
+ */
+export function renderBubble(view, error) {
   const sp = view && view.spirit;
   if (!sp || !sp.open) return null;
   const kids = [el("p", "state-label", [t(sp.label)]), el("p", "line", [t(sp.line)])];
+  const tail = error ? [el("p", "status error", [t(error)])] : [];
   if (sp.expanded) {
     kids.push(el("div", "buttons", [button("spirit.btn.less", "spirit_details", { open: false })]));
     kids.push(el("div", "details", [render(view)]));
-    return el("div", "bubble-body expanded", kids);
+    return el("div", "bubble-body expanded", [...kids, ...tail]);
   }
+  if (view.message) kids.push(el("p", "error", [t(view.message)]));
+  if (view.link_copied) kids.push(el("p", "note", [t(S("note.link_copied"))]));
   const actions = [];
+  if (view.offer_available) actions.push(button("lt.search_available", "search_as", { status: "available" }));
   if (view.press_search && !view.search_disabled && !view.need_league && !view.open_site) actions.push(button("btn.search", "search"));
   if (!view.need_league && !view.open_site && view.trade_link) actions.push(button("btn.trade", "trade"), button("cl.copy_link", "copy_link"));
+  if (!view.locked) actions.push(button("btn.pin", "pin"));
   actions.push(button("spirit.btn.details", "spirit_details", { open: true }), button("btn.report", "report"), button("btn.close", "close"));
   kids.push(el("div", "buttons", actions));
-  return el("div", "bubble-body", kids);
+  return el("div", "bubble-body", [...kids, ...tail]);
+}
+
+/**
+ * Decides when the page reports the bubble's size (`spirit_size`): on a change of size or pixel
+ * ratio, and for every new bubble (`open_seq`) even at the last one's size, so Rust never keeps
+ * a stale height for a replaced bubble (2026-12-04 audit). `send` gets the action.
+ */
+export function makeReporter(send) {
+  let lastKey = "";
+  let lastSeq = null;
+  return function report({ open, w, h, scale, openSeq }) {
+    if (openSeq !== undefined && openSeq !== lastSeq) {
+      lastSeq = openSeq;
+      lastKey = "";
+    }
+    const ow = open ? w : 0;
+    const oh = open ? h : 0;
+    if (open && (ow === 0 || oh === 0)) return false;
+    const key = `${ow}x${oh}@${scale}`;
+    if (key === lastKey) return false;
+    lastKey = key;
+    send({ action: "spirit_size", w: ow, h: oh, scale });
+    return true;
+  };
+}
+
+/**
+ * The first view is fetched while `view` events may already arrive: a fetched view is used only
+ * when no event came first, so an older view never overwrites a newer one (audit).
+ */
+export function makeViewGate() {
+  let evented = false;
+  return {
+    fromEvent() {
+      evented = true;
+      return true;
+    },
+    fromFetch() {
+      return !evented;
+    },
+  };
 }

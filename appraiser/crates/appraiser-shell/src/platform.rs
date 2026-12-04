@@ -9,6 +9,18 @@ pub struct ForegroundWindow {
     pub process_image: String,
 }
 
+/// One look at the foreground (the spirit spec's code review: read once per 250 ms check and
+/// shared by the hotkeys, the focus toggle and the spirit).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrontInfo {
+    /// The window in front, described (`None`: no window, or one the system would not describe).
+    pub window: Option<ForegroundWindow>,
+    /// Whether it is one of this application's own windows.
+    pub own: bool,
+    /// Its handle, to give focus back to it later (FT2).
+    pub handle: Option<u64>,
+}
+
 /// Modifier keys physically held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Modifiers {
@@ -155,6 +167,21 @@ pub trait Platform: Send {
     /// Whether a window handle still names a window (W4-1).
     fn window_exists(&self, _handle: u64) -> bool {
         false
+    }
+    /// The foreground, read once (`FrontInfo`). Platforms that can answer in one system call
+    /// override it; the default asks the three questions separately.
+    fn front(&self) -> FrontInfo {
+        FrontInfo {
+            window: self.foreground(),
+            own: self.own_window_in_front(),
+            handle: self.foreground_handle(),
+        }
+    }
+    /// Whether the cursor position and key state are real (false on the development platform,
+    /// whose cursor is always at the origin and Ctrl always up: a pasted item's panel would be
+    /// closed by the cursor check before it is seen).
+    fn has_real_cursor(&self) -> bool {
+        true
     }
     /// Whether this platform presents results through the spirit window (Windows only; the
     /// spirit spec S-A, S-F).
