@@ -148,20 +148,16 @@ mod win {
             };
             s.leagues.insert("intl".into(), "Smoke League".into());
             appraiser_shell::settings::save(&dirs.settings_dir, &s).map_err(|e| e.to_string())?;
-            // the decoy: this binary copied under the game's executable name
-            appraiser_smoke::allow_foreground();
+            // the decoy: this binary copied under the game's executable name, started once the
+            // application's windows exist (`start`), so it is the last window to take the front
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let copy = out.join(appraiser_shell::game::POE_PROCESSES[1]);
             std::fs::copy(&exe, &copy).map_err(|e| e.to_string())?;
-            let child = std::process::Command::new(&copy)
-                .args(["--smoke-decoy", &std::process::id().to_string()])
-                .spawn()
-                .map_err(|e| e.to_string())?;
             let _ = CTX.set(Ctx {
                 out: out.clone(),
                 fault,
                 control: Arc::new(FrontControl::default()),
-                decoy: Mutex::new(Some(child)),
+                decoy: Mutex::new(None),
             });
             Ok(dirs)
         })();
@@ -224,8 +220,31 @@ mod win {
             fault: c.fault,
             ..Report::default()
         });
+        appraiser_smoke::allow_foreground();
+        let copy = c.out.join(appraiser_shell::game::POE_PROCESSES[1]);
+        match std::process::Command::new(&copy)
+            .args(["--smoke-decoy", &std::process::id().to_string()])
+            .spawn()
+        {
+            Ok(child) => *c.decoy.lock().unwrap_or_else(|e| e.into_inner()) = Some(child),
+            Err(e) => {
+                if let Some(r) = REPORT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    r.notes.push(format!("decoy not started: {e}"));
+                }
+            }
+        }
         std::thread::spawn(watchdog);
         std::thread::spawn(move || sequence(app, state));
+    }
+
+    /// Which of the application's windows holds the foreground (a diagnostic for the report).
+    fn own_front(app: &AppHandle, fg: isize) -> String {
+        for (label, w) in app.webview_windows() {
+            if w.hwnd().is_ok_and(|h| h.0 as isize == fg) {
+                return format!("window '{label}'");
+            }
+        }
+        format!("a window of this process that is not a web view window ({fg:#x})")
     }
 
     /// Writes the report, ends the decoy and exits.
@@ -479,9 +498,10 @@ mod win {
             if !seen {
                 c.control.set(Force::Game);
                 *last_force = Force::Game;
+                let held = own_front(app, appraiser_smoke::foreground());
                 if let Some(r) = REPORT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     r.notes.push(format!(
-                        "decoy not classified as the game; the real foreground was: {}",
+                        "decoy not classified as the game; the real foreground was: {} ({held})",
                         c.control.last_real()
                     ));
                 }
