@@ -97,15 +97,15 @@ values the panel already shows.
   划算, 值得, 便宜, 太貴, 建議, 推薦, 很好, 不錯, 爛, 垃圾, 升級, 我覺得, 我想, 我認為, 也許.
 
 ### S-E. Settings
-- New: `spirit_anchor` (five values, default per D2), `spirit_motion` (calm|off), `spirit_linger_s` (0–60, default 6),
-  `presenter` ("spirit"|"panel", default "spirit"; forced "panel" on non-Windows). Validated by the one validation
+- New (three settings): `spirit_anchor` (five values, default `rm`), `spirit_motion` (calm|off), `spirit_linger_s` (0–60, default 6),
+  Validated by the one validation
   function; settings window and localhost page, both languages. Theme, accent, font size, opacity and background
   apply to the bubble; the spirit uses its three state colours only.
 
 ### S-F. What the panel becomes
-- Windows overlay mode, `presenter: "spirit"`: the cursor panel is no longer opened; its content lives under Details.
-- `presenter: "panel"` (fallback, recommended by review, owner to confirm in D1), window mode, and every non-Windows
-  platform: today's panel, unchanged. No `macOSPrivateApi`, no new Tauri feature.
+- Windows overlay mode: the cursor panel is removed (D1); its content lives under Details. No fallback setting.
+- Window mode and every non-Windows platform: today's panel window, unchanged. No `macOSPrivateApi`, no new Tauri
+  feature.
 
 ## Gates
 - SP1. `spirit_state` and `spirit_line` are total: a table test covers every `ErrorState` variant, every `PriceKind`,
@@ -117,9 +117,9 @@ values the panel already shows.
 - SP3. Numbers: for a fixed set of fake-engine and mock-HTTP views, every number token in the rendered sentence (after
   removing thousands separators) appears in the panel render of the same view; unit-rendered slots (age, seconds) are
   compared as the `age.*`/`rate.*` strings themselves.
-- SP4. `window_defs_for(Windows, overlay, presenter=spirit)` gains `spirit` (transparent, borderless, on top,
-  unfocused, skip-taskbar) and creates no panel on capture; `window_defs_for` for window mode, `presenter=panel`, and
-  non-Windows equals a frozen copy of today's output.
+- SP4. `window_defs_for(Windows, overlay)` gains `spirit` (transparent, borderless, on top, unfocused, skip-taskbar)
+  and creates no panel on capture; `window_defs_for` for window mode and non-Windows equals a frozen copy of today's
+  output.
 - SP5. Visibility and position (fake platform, fake clock): shown with PoE2 in front, still shown with an app window in
   front, hidden at the first poll after another program comes to the front; five anchors inside the work area on
   1080p and 1440p fake monitors at 100% and 150%; monitor from the last capture's cursor; growth direction per anchor
@@ -136,9 +136,9 @@ values the panel already shows.
   selectors.
 - SP10. Safety: `capabilities/spirit.json` = `get_view`, `act`, `get_strings`, `core:event` listen/unlisten, nothing
   else; `spirit` registered in `tauri.conf.json`; CSP string unchanged; text as text nodes; no image file added.
-- SP11. Settings: the four new settings validated (ranges, enums), round-trip through `settings.json`, shown in the
-  settings window and the localhost page in both languages; a broken value falls back with a note; non-Windows forces
-  `presenter: "panel"`.
+- SP11. Settings: the three new settings validated (ranges, enums), round-trip through `settings.json`, shown in the
+  settings window and the localhost page in both languages; a broken value falls back with a note; no `presenter` key exists (an
+  old file carrying one is accepted and the key ignored).
 - SP12. Layout check (`layout-check` feature): collapsed bubble and Details at 360 and 420 px with a long zh-TW item
   name and a long error line; nothing cut off.
 - SP13. Red on old (1cddc12, separate build folder, deleted after): SP1, SP4, SP5, SP6, SP7, SP8, SP10 fail (a compile
@@ -154,7 +154,6 @@ values the panel already shows.
    toward the screen centre.
 4. The anchor setting moves the spirit; it survives a restart.
 5. With motion `calm`, no visible frame-rate drop in the game; with `off`, the spirit is still.
-6. `presenter: "panel"` brings back today's cursor panel.
 
 ## Out of scope (later rounds)
 - Dragging the spirit / a free position; motion `full` (60 motes).
@@ -165,14 +164,13 @@ values the panel already shows.
 ## Review (Opus, 2026-12-04; Fable unavailable until 2026-12-05 07:00)
 Approve with edits. All binding edits applied above: foreground and cursor-poll facts corrected (1, 2); no-activate
 re-apply (3); anchor monitor from the last capture's cursor (4); full capability list and registration (5); focus
-re-targeting (6); resize/growth rule and `transparent` field (7); `price.range` replaced by values shown (8); panel
-fallback and non-Windows forcing (9, pending owner confirmation D1); SP2/SP3/SP4 wording and the red list (10); scope
+re-targeting (6); resize/growth rule and `transparent` field (7); `price.range` replaced by values shown (8); non-Windows keeps the panel (9; the Windows fallback was declined by the owner, D1); SP2/SP3/SP4 wording and the red list (10); scope
 cuts: drag, motion `full`, per-variant error keys (11); resistance tie-break (12).
 
-## Owner decisions needed before implementation
-- D1. Keep `presenter: "panel"` as a fallback for 0.3.x (recommended, and required by review for non-Windows), or
-  remove the cursor panel outright on Windows?
-- D2. Default anchor: right edge, vertically centred (`rm`, recommended: the bottom corners hold the life/mana globes
-  and skill bar, top-right the minimap, top-left the buffs), or a corner?
-- D3. Linger default 6 s (recommended), or stay until closed?
-- D4. Dragging moved to a later round (review scope cut); five fixed anchors now. OK?
+## Owner decisions (2026-12-04, after review)
+- D1. **The cursor panel is removed on Windows**: no `presenter` setting. Windows overlay mode always presents through
+  the spirit. Kept as today only where the spirit cannot exist: non-Windows (the Paste-window flow, development) and
+  window mode (`panel_mode: "window"`, an ordinary window, not the cursor panel).
+- D2. Default anchor `rm` (right edge, vertically centred).
+- D3. Linger default 6 s (Ctrl released and cursor outside the window).
+- D4. Not answered; this round ships the five fixed anchors (review scope cut), dragging stays a later round.
