@@ -293,6 +293,8 @@ mod win {
     struct Plan {
         painted: bool,
         focus: bool,
+        /// The state must have reached this visibility (the hide takes two foreground polls).
+        visible: Option<bool>,
     }
 
     fn lock(state: &Arc<Mutex<AppState>>) -> std::sync::MutexGuard<'_, AppState> {
@@ -316,11 +318,13 @@ mod win {
         let plain = Plan {
             painted: false,
             focus: false,
+            visible: None,
         };
         match step {
             "startup" => Plan {
                 painted: true,
                 focus: false,
+                visible: Some(true),
             },
             smoke::FAULT_STEP => {
                 match c.fault {
@@ -348,6 +352,7 @@ mod win {
                 Plan {
                     painted: true,
                     focus: false,
+                    visible: None,
                 }
             }
             "details-expanded" => {
@@ -358,6 +363,7 @@ mod win {
                 Plan {
                     painted: true,
                     focus: false,
+                    visible: None,
                 }
             }
             "details-collapsed" => {
@@ -382,11 +388,17 @@ mod win {
             "hidden" => {
                 *last_force = c.control.force();
                 c.control.set(Force::Other);
-                plain
+                Plan {
+                    visible: Some(false),
+                    ..plain
+                }
             }
             "shown-again" => {
                 c.control.set(*last_force);
-                plain
+                Plan {
+                    visible: Some(true),
+                    ..plain
+                }
             }
             s if s.starts_with("anchor-") => {
                 settings(state, json!({"spirit_anchor": &s["anchor-".len()..]}));
@@ -411,6 +423,7 @@ mod win {
                 Plan {
                     painted: false,
                     focus: true,
+                    visible: Some(true),
                 }
             }
             "focus-restored" => {
@@ -466,6 +479,12 @@ mod win {
             if !seen {
                 c.control.set(Force::Game);
                 *last_force = Force::Game;
+                if let Some(r) = REPORT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    r.notes.push(format!(
+                        "decoy not classified as the game; the real foreground was: {}",
+                        c.control.last_real()
+                    ));
+                }
             }
         }
         if step == "quit" {
@@ -503,6 +522,9 @@ mod win {
             if plan.focus {
                 cs.push(focus_check(&o, state));
             }
+            if let Some(v) = plan.visible {
+                cs.push(state_visible(f.visible, v));
+            }
             (passed(&cs), (o, Some(e)))
         });
         let Some(exp) = exp else {
@@ -513,6 +535,9 @@ mod win {
         let mut cs = checks(&obs, &exp);
         if plan.focus {
             cs.push(focus_check(&obs, state));
+        }
+        if let Some(v) = plan.visible {
+            cs.push(state_visible(exp.visible, v));
         }
         if ok {
             // no resize loop: the last three samples agree
@@ -528,9 +553,7 @@ mod win {
             }
             cs.push(stable(&samples));
             // the pixels, once the window has settled
-            if let Some(r) = obs.rect.or(Some(exp.rect)) {
-                cs.extend(pixels(r, state, exp.visible));
-            }
+            cs.extend(pixels(hwnd, state));
         }
         StepRecord {
             name: step.to_string(),
@@ -557,10 +580,24 @@ mod win {
         }
     }
 
-    fn pixels(window: Rect, state: &Arc<Mutex<AppState>>, visible: bool) -> Vec<Check> {
+    fn state_visible(got: bool, want: bool) -> Check {
+        Check {
+            name: "state visible".into(),
+            pass: got == want,
+            gating: true,
+            detail: format!("the state's spirit visible {got}, wanted {want}"),
+        }
+    }
+
+    /// The pixels against a fresh frame and a fresh look at the window (both after the settling
+    /// samples), so a state that changed meanwhile is not checked against an old expectation.
+    fn pixels(hwnd: isize, state: &Arc<Mutex<AppState>>) -> Vec<Check> {
         let Some(f) = lock(state).spirit_frame() else {
             return Vec::new();
         };
+        let o = observe(hwnd);
+        let window = o.rect.unwrap_or(f.rect);
+        let visible = f.visible && o.visible;
         let m = 12;
         let area = appraiser_smoke::Bounds {
             left: window.left - m,
@@ -603,7 +640,7 @@ mod win {
             let mut g = REPORT.lock().unwrap_or_else(|e| e.into_inner());
             let r = g.get_or_insert_with(Report::default);
             r.record(rec);
-            if r.notes.is_empty() {
+            if !r.notes.iter().any(|n| n.starts_with("decoy foreground")) {
                 if let Ok(d) = std::fs::read_to_string(c.out.join("decoy.txt")) {
                     r.notes.push(format!("decoy foreground: {d}"));
                 }

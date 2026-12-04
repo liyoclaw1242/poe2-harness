@@ -14,12 +14,14 @@ On Windows, a price check's result now comes from an original particle-spirit bu
 - 氣泡關閉：關閉、Esc、下一次查價，或放開 Ctrl 且游標離開氣泡後經過設定的秒數（預設 6 秒，0 表示一直留著）。鎖定的氣泡不會自動收起。
 - 新設定：精靈位置（四個角或右側中間，預設右側中間）、精靈動態（平穩或關閉；平穩時最後一次變化 20 秒後靜止，系統要求減少動態時一律靜止）、氣泡停留秒數（0–60，預設 6）。
 - 視窗模式與 macOS 維持原本的面板。這一輪不能拖曳精靈。
+- 開發：CI 新增 Windows 煙霧測試，在 Windows 主機上實際開啟精靈視窗，逐步檢查顯示、視窗樣式、位置、形狀、焦點與畫面像素，並確認三種已知錯誤都會被抓到；草稿發行要等它通過。發行的程式不含這個測試模式。
 
 - The spirit: a small spirit of glowing motes, shown only while the game is in front (it stays while one of this app's windows, such as the settings, is in front) and hidden when another program is; clicks on the transparent area around it reach the game. Three looks: teal, drifting slowly (ready, a result shown); bright teal with orbiting motes (a search in flight, a rate-limit wait, PoB calculating); amber (no listings, an error, something for you to do).
 - The bubble: each price check opens a bubble with one template sentence (the lowest and median price, the poe.ninja price, a compare summary, an error) and Search, Trade, Copy link, Report and Close. Details expands the bubble into the whole panel, where filters, Search, locking (Ctrl+F3, Pin) and Ctrl+F1 work as before. The sentences use only numbers the panel shows and never judge an item.
 - Closing: Close, Esc, the next price check, or the set number of seconds after Ctrl is released with the cursor away from the bubble (6 by default; 0 keeps it). A locked bubble never closes by itself.
 - New settings: the spirit's position (a corner or the right edge's middle, the default), its motion (calm or off; calm rests 20 s after the last change, and reduced motion in the system always stops it) and how long the bubble stays (0–60 s, 6 by default).
 - Window mode and macOS keep the panel. The spirit cannot be dragged in this round.
+- Development: CI runs a Windows smoke test that opens the real spirit window on a Windows runner and checks, step by step, its visibility, window styles, position, shape, focus and pixels, and that three known bugs are caught; a draft release waits for it. The released program does not contain this test mode.
 
 ## 0.2.1
 

@@ -416,6 +416,20 @@ fixed template of the string tables filled with values the panel already shows.
 - `--layout-check <lang> spirit`, `spirit-error` and `spirit-details` (each optionally `:360` for
   the bubble's width) measure the bubble with a long Chinese item name, a long error line, and the
   whole panel inside it.
+- **The Windows smoke test** (docs/research/2026-12-04-appraiser-windows-smoke.md; CI job
+  `smoke (windows-latest)`, and the release workflow's `smoke` job, which the draft release waits
+  for). `appraiser-tray --smoke <out> [--smoke-fault tao-flag|layered|hang]`, built only with the
+  `smoke` feature (never in a release build), starts the real tray application on the runner with
+  a decoy "game" window (a copy of the binary under the game's executable name, one solid colour),
+  no network and every file under `<out>`. It opens bubbles, expands and collapses Details,
+  replaces a bubble, shows an error bubble, closes it, hides and shows the spirit, moves it to the
+  five positions, switches the language and runs the focus toggle, and after each step checks what
+  Windows reports about the spirit window (visible, extended styles, rectangle, shape, DWM frame,
+  the web view's child window, the foreground, the page's painted signal, a stable rectangle) and,
+  when the screen can be read, its pixels against the decoy's colour (drawn, no box, nothing when
+  hidden). A watchdog thread reports a hang. Each built-in fault must fail the run at its step. The
+  report (`<out>/smoke.json`) is printed to the job log. It cannot check DPI scaling (runners are
+  at 100%), the real game's fullscreen modes or clicks reaching the game.
 
 Owner's checks on Windows for the spirit:
 

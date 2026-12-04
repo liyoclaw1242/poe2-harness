@@ -660,6 +660,9 @@ pub struct FrontControl {
     force: AtomicU8,
     real_game_seen: AtomicBool,
     injected: AtomicBool,
+    /// The real foreground as last described ("image | title", or why there was none), for the
+    /// report when the decoy is never classified as the game.
+    last_real: std::sync::Mutex<String>,
 }
 
 impl FrontControl {
@@ -686,6 +689,13 @@ impl FrontControl {
     pub fn injected(&self) -> bool {
         self.injected.load(Ordering::Relaxed)
     }
+    /// The real foreground as last described.
+    pub fn last_real(&self) -> String {
+        self.last_real
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 /// The platform under the smoke run: the real one, whose `front()` is always called; only the
@@ -706,6 +716,15 @@ impl Platform for SmokePlatform {
     fn front(&self) -> FrontInfo {
         let mut f = self.inner.front();
         let real = classify(f.window.as_ref()) == GameState::Poe2;
+        *self
+            .control
+            .last_real
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = match &f.window {
+            Some(w) => format!("{} | {}", w.process_image, w.title),
+            None if f.own => "an own window".into(),
+            None => "no window described".into(),
+        };
         if real {
             self.control.real_game_seen.store(true, Ordering::Relaxed);
         }
