@@ -203,6 +203,29 @@ pub struct Spirit {
     outside_since: Option<u64>,
     look: Look,
     look_since: u64,
+    /// Foreground checks in a row with another program in front.
+    away_polls: u32,
+}
+
+/// What a foreground check saw (S-A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Front {
+    Game,
+    /// One of the app's own windows.
+    Own,
+    /// Another program.
+    Other,
+    /// No foreground window, or one the system would not describe.
+    Unknown,
+}
+
+/// Checks in a row with another program in front before the spirit hides (2 × 250 ms).
+pub const HIDE_AFTER_POLLS: u32 = 2;
+
+/// The file name of a process image, for the log: never a folder (a path can hold the user's
+/// name) and never a window title.
+pub fn image_file_name(image: &str) -> &str {
+    image.rsplit(['\\', '/']).next().unwrap_or(image)
 }
 
 impl Spirit {
@@ -219,6 +242,7 @@ impl Spirit {
             outside_since: None,
             look: Look::Idle,
             look_since: now_ms,
+            away_polls: 0,
         }
     }
 
@@ -236,10 +260,26 @@ impl Spirit {
     }
 
     /// One foreground check (250 ms): shown while PoE2 or one of the app's own windows is in
-    /// front (the paste window too), hidden for any other program (S-A). Returns whether it
-    /// changed.
-    pub fn note_foreground(&mut self, game: bool, own: bool, now_ms: u64) -> bool {
-        let v = game || own;
+    /// front (the paste window too); hidden once another program has been in front for
+    /// `HIDE_AFTER_POLLS` checks in a row, so a passing window during an activation change does
+    /// not hide it; an unknown foreground (no window, or one the system would not describe)
+    /// changes nothing (S-A; the 0.3.0 draft hid and showed it every few seconds). Returns
+    /// whether the visibility changed.
+    pub fn note_foreground(&mut self, front: Front, now_ms: u64) -> bool {
+        let v = match front {
+            Front::Unknown => return false,
+            Front::Game | Front::Own => {
+                self.away_polls = 0;
+                true
+            }
+            Front::Other => {
+                self.away_polls = self.away_polls.saturating_add(1);
+                if self.away_polls < HIDE_AFTER_POLLS {
+                    return false;
+                }
+                false
+            }
+        };
         let changed = v != self.visible;
         self.visible = v;
         if changed {

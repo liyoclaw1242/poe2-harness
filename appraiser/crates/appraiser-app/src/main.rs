@@ -10,7 +10,7 @@
 mod layout_check;
 
 use appraiser_app::nav::navigation_allowed;
-use appraiser_app::spirit::{ignore_cursor_ops, WindowOp};
+use appraiser_app::spirit::{resize_decision, spirit_ops, ResizeAction, SpiritChange, WindowOp};
 use appraiser_app::winspec::{
     window_def, window_defs, window_defs_for, window_defs_with, WindowDef,
 };
@@ -122,7 +122,15 @@ fn build_window(app: &AppHandle, d: &WindowDef, title: &str) -> tauri::Result<We
         .skip_taskbar(d.skip_taskbar)
         .visible(d.visible)
         .focused(d.focused)
-        .focusable(d.focusable);
+        .focusable(d.focusable)
+        .resizable(d.resizable);
+    // a fixed-size window has no minimum track size: the spirit is narrower than the system's
+    // minimum for a sizable window, which fought every placement in the 0.3.0 draft
+    let b = if d.resizable {
+        b
+    } else {
+        b.min_inner_size(1.0, 1.0)
+    };
     // the spirit (S-A): a transparent window; macOS never builds it (no private API, S-F)
     #[cfg(not(target_os = "macos"))]
     let b = b.transparent(d.transparent);
@@ -245,45 +253,138 @@ fn show_window(
     }
 }
 
-/// Shows the spirit without activating it (S-A): on Windows through ShowWindow
-/// (SW_SHOWNOACTIVATE), elsewhere through Tauri.
+/// The spirit window's handle, taken once on the main thread at start-up: the timer applies raw
+/// Win32 calls with it and never waits on the main thread for it (S-A).
 #[cfg(windows)]
-fn show_spirit(w: &WebviewWindow) {
-    match w.hwnd() {
-        Ok(h) => {
-            let _ = appraiser_win::window::show_no_activate(h.0 as isize);
-        }
-        Err(_) => {
-            let _ = w.show();
+static SPIRIT_HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+/// Carries out the spirit window's ops (S-A). On Windows only raw Win32 calls, never tao's flag
+/// setters (`spirit::WindowOp` says why: a tao setter would hide the spirit again).
+#[cfg(windows)]
+fn apply_spirit_ops(w: &WebviewWindow, ops: &[WindowOp]) -> Result<(), String> {
+    let h = match SPIRIT_HWND.get() {
+        Some(h) => *h,
+        None => w.hwnd().map_err(|e| e.to_string())?.0 as isize,
+    };
+    for op in ops {
+        match op {
+            WindowOp::ShowNoActivate => appraiser_win::window::show_no_activate(h)?,
+            WindowOp::Hide => appraiser_win::window::hide_window(h),
+            WindowOp::ClickThrough(on) => appraiser_win::window::spirit_click_through(h, *on),
+            WindowOp::NoActivate => appraiser_win::window::make_panel_window(h)?,
+            WindowOp::Focus => appraiser_win::window::spirit_focus(h)?,
         }
     }
+    Ok(())
+}
+
+/// Elsewhere the spirit is never built (S-F); show and hide go through Tauri for completeness.
+#[cfg(not(windows))]
+fn apply_spirit_ops(w: &WebviewWindow, ops: &[WindowOp]) -> Result<(), String> {
+    for op in ops {
+        match op {
+            WindowOp::ShowNoActivate => w.show().map_err(|e| e.to_string())?,
+            WindowOp::Hide => w.hide().map_err(|e| e.to_string())?,
+            WindowOp::ClickThrough(_) | WindowOp::NoActivate | WindowOp::Focus => {}
+        }
+    }
+    Ok(())
+}
+
+/// Prepares the spirit window once, on the main thread after it is built (S-A): its handle,
+/// layered and click-through, never activated, top-most.
+#[cfg(windows)]
+fn spirit_init(w: &WebviewWindow) -> Result<(), String> {
+    let h = w.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let _ = SPIRIT_HWND.set(h);
+    appraiser_win::window::spirit_init(h)
 }
 
 #[cfg(not(windows))]
-fn show_spirit(w: &WebviewWindow) {
-    let _ = w.show();
+fn spirit_init(_w: &WebviewWindow) -> Result<(), String> {
+    Ok(())
 }
 
 /// Set when the spirit window's size or scale changed outside our own placement (a DPI change):
-/// the timer places it again (finding 5 of the code review).
+/// the timer places it again (finding 5 of the code review), at most `RESIZE_REPLACE_LIMIT`
+/// times in a row.
 static SPIRIT_REPLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The spirit window's size as last placed, to tell our own resize from another one.
 static SPIRIT_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+/// Resizes in a row that were not ours (`spirit::resize_decision`).
+static SPIRIT_MISMATCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Log lines from the main thread's window events, written by the timer: the event handler never
+/// takes the state lock.
+static SPIRIT_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Applies the spirit window's ignore-cursor change and re-applies its no-activate style after it
-/// (S-A), unless the bubble has keyboard focus. tao already sets WS_EX_NOACTIVATE for a
-/// non-focusable window; the re-apply is belt-and-braces in case a style rewrite drops it, and
-/// nothing relies on the order of the two calls.
-fn set_spirit_ignore(w: &WebviewWindow, ignore: bool, focused: bool) {
-    for op in ignore_cursor_ops(ignore, focused) {
-        match op {
-            WindowOp::SetIgnoreCursor(on) => {
-                let _ = w.set_ignore_cursor_events(on);
-            }
-            WindowOp::ReapplyNoActivate => {
-                let _ = panel_no_activate(w, true);
+/// The spirit window's event handler (main thread): resizes and scale changes we did not make.
+fn spirit_window_event(e: &WindowEvent) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let line = match e {
+        WindowEvent::ScaleFactorChanged { .. } => {
+            SPIRIT_MISMATCHES.store(0, Relaxed);
+            SPIRIT_REPLACE.store(true, Relaxed);
+            Some("spirit placed again after a scale change".to_string())
+        }
+        WindowEvent::Resized(s) => {
+            let placed = *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner());
+            let (action, n) =
+                resize_decision(placed, (s.width, s.height), SPIRIT_MISMATCHES.load(Relaxed));
+            SPIRIT_MISMATCHES.store(n, Relaxed);
+            match action {
+                ResizeAction::Replace => {
+                    SPIRIT_REPLACE.store(true, Relaxed);
+                    // one line per run of mismatches, not one per resize
+                    (n == 1).then(|| {
+                        format!(
+                            "spirit resized to {}x{} by the system; placed again",
+                            s.width, s.height
+                        )
+                    })
+                }
+                ResizeAction::GiveUp => Some(format!(
+                    "spirit size {}x{} kept after {} placements; not placed again",
+                    s.width,
+                    s.height,
+                    appraiser_app::spirit::RESIZE_REPLACE_LIMIT
+                )),
+                ResizeAction::Ours | ResizeAction::Ignore => None,
             }
         }
+        _ => None,
+    };
+    if let Some(l) = line {
+        SPIRIT_LOG.lock().unwrap_or_else(|e| e.into_inner()).push(l);
+    }
+}
+
+/// Applies one change to the spirit window and logs a failure (no state lock held by the
+/// caller).
+fn spirit_change(
+    w: &WebviewWindow,
+    state: &Arc<Mutex<AppState>>,
+    change: SpiritChange,
+    focused: bool,
+) {
+    let result = apply_spirit_ops(w, &spirit_ops(change, focused));
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    match result {
+        Ok(()) => {
+            if let SpiritChange::ClickThrough(on) = change {
+                s.log_event_verbose(
+                    LogCategory::Hotkey,
+                    if on {
+                        "spirit clicks pass through"
+                    } else {
+                        "spirit takes clicks"
+                    },
+                );
+            }
+        }
+        Err(e) => s.log_event(
+            LogCategory::Error,
+            &format!("spirit window {change:?}: {e}"),
+        ),
     }
 }
 
@@ -301,8 +402,9 @@ fn do_window_requests(
             WindowRequest::FocusPanel => {
                 if let Some(p) = app.get_webview_window(presenting) {
                     if presenting == "spirit" {
-                        // keyboard focus needs the mouse too: clicks no longer pass through
-                        let _ = p.set_ignore_cursor_events(false);
+                        // raw calls only (S-A): clicks reach it, activation allowed, to the front
+                        spirit_change(&p, state, SpiritChange::Focus, false);
+                        continue;
                     }
                     if mode == PanelMode::Overlay {
                         let _ = panel_no_activate(&p, false);
@@ -313,6 +415,10 @@ fn do_window_requests(
             }
             WindowRequest::RestoreNoActivate => {
                 if let Some(p) = app.get_webview_window(presenting) {
+                    if presenting == "spirit" {
+                        spirit_change(&p, state, SpiritChange::Unfocus, false);
+                        continue;
+                    }
                     if mode == PanelMode::Overlay {
                         let _ = p.set_focusable(false);
                         let _ = panel_no_activate(&p, true);
@@ -423,6 +529,13 @@ fn run_timer(
             let Some(w) = app.get_webview_window("spirit") else {
                 continue;
             };
+            let lines = std::mem::take(&mut *SPIRIT_LOG.lock().unwrap_or_else(|e| e.into_inner()));
+            if !lines.is_empty() {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                for l in lines {
+                    s.log_event(LogCategory::Hotkey, &l);
+                }
+            }
             if SPIRIT_REPLACE.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 spirit_rect = None;
             }
@@ -435,11 +548,12 @@ fn run_timer(
                 spirit_rect = Some(r);
             }
             if f.visible != spirit_shown {
-                if f.visible {
-                    show_spirit(&w);
+                let change = if f.visible {
+                    SpiritChange::Show
                 } else {
-                    let _ = w.hide();
-                }
+                    SpiritChange::Hide
+                };
+                spirit_change(&w, &state, change, focused);
                 spirit_shown = f.visible;
             }
             // the focus toggle set the mouse state itself; apply ours again once focus returns
@@ -448,7 +562,12 @@ fn run_timer(
                 was_focused = focused;
             }
             if spirit_ignore != Some(f.ignore_cursor) && !focused {
-                set_spirit_ignore(&w, f.ignore_cursor, focused);
+                spirit_change(
+                    &w,
+                    &state,
+                    SpiritChange::ClickThrough(f.ignore_cursor),
+                    focused,
+                );
                 spirit_ignore = Some(f.ignore_cursor);
             }
             if open {
@@ -676,25 +795,21 @@ fn main() {
             for d in defs.into_iter().filter(|d| !d.lazy) {
                 let w = build_window(&handle, &d, d.title)?;
                 if d.label == "spirit" {
-                    // S-A: clicks pass through until the cursor is over the spirit
-                    set_spirit_ignore(&w, true, false);
+                    // S-A: layered, click-through until the cursor is over the spirit, never
+                    // activated; driven by raw calls from here on (`apply_spirit_ops`)
+                    if let Err(e) = spirit_init(&w) {
+                        timer_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .log_event(
+                                LogCategory::Error,
+                                &format!("spirit window style not set: {e}"),
+                            );
+                    }
                     // a DPI change resizes the window behind our back: place it again
-                    w.on_window_event(|e| {
-                        let ours = |s: &tauri::PhysicalSize<u32>| {
-                            *SPIRIT_SIZE.lock().unwrap_or_else(|e| e.into_inner())
-                                == Some((s.width, s.height))
-                        };
-                        let other = match e {
-                            WindowEvent::ScaleFactorChanged { .. } => true,
-                            WindowEvent::Resized(s) => !ours(s),
-                            _ => false,
-                        };
-                        if other {
-                            SPIRIT_REPLACE.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    });
+                    w.on_window_event(spirit_window_event);
                 }
-                if (d.label == "panel" && mode == PanelMode::Overlay) || d.label == "spirit" {
+                if d.label == "panel" && mode == PanelMode::Overlay {
                     if let Err(e) = panel_no_activate(&w, true) {
                         timer_state
                             .lock()

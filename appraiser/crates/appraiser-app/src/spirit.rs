@@ -319,21 +319,90 @@ fn compare_line(lang: &str, c: &Compare, b: &SavedBuild) -> Option<(Look, Msg)> 
     })
 }
 
-/// What the binary does when the spirit window's ignore-cursor state changes (S-A): set it, then
-/// re-apply the no-activate style that tao rewrites, unless the bubble has keyboard focus
-/// (Ctrl+F1), when the style is off on purpose.
+/// A change the timer makes to the spirit window (S-A, S-C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowOp {
-    SetIgnoreCursor(bool),
-    ReapplyNoActivate,
+pub enum SpiritChange {
+    Show,
+    Hide,
+    /// Clicks pass through (`true`) or reach the window.
+    ClickThrough(bool),
+    /// Ctrl+F1: the bubble takes keyboard focus.
+    Focus,
+    /// Focus goes back to the game.
+    Unfocus,
 }
 
-pub fn ignore_cursor_ops(ignore: bool, focused: bool) -> Vec<WindowOp> {
-    let mut ops = vec![WindowOp::SetIgnoreCursor(ignore)];
-    if !focused {
-        ops.push(WindowOp::ReapplyNoActivate);
+/// The window calls that carry out a change. On Windows every one is a raw Win32 call
+/// (`appraiser-win::window`), never one of tao's flag setters: tao re-applies its own copy of
+/// the window's flags on any flag change, and that copy says "hidden" for a window shown by a
+/// raw call, so a tao setter would hide the spirit again (the 0.3.0 draft's bug).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOp {
+    /// ShowWindow(SW_SHOWNOACTIVATE).
+    ShowNoActivate,
+    /// ShowWindow(SW_HIDE).
+    Hide,
+    /// WS_EX_TRANSPARENT on or off (the window stays layered).
+    ClickThrough(bool),
+    /// WS_EX_NOACTIVATE and WS_EX_TOPMOST on again.
+    NoActivate,
+    /// WS_EX_TRANSPARENT and WS_EX_NOACTIVATE off, then SetForegroundWindow.
+    Focus,
+}
+
+/// The ops for one change; `focused` = the bubble has keyboard focus now, when the
+/// no-activate style is off on purpose.
+pub fn spirit_ops(change: SpiritChange, focused: bool) -> Vec<WindowOp> {
+    match change {
+        SpiritChange::Show => vec![WindowOp::ShowNoActivate],
+        SpiritChange::Hide => vec![WindowOp::Hide],
+        SpiritChange::ClickThrough(on) if focused => vec![WindowOp::ClickThrough(on)],
+        SpiritChange::ClickThrough(on) => vec![WindowOp::ClickThrough(on), WindowOp::NoActivate],
+        SpiritChange::Focus => vec![WindowOp::Focus],
+        SpiritChange::Unfocus => vec![WindowOp::NoActivate],
     }
-    ops
+}
+
+/// A size difference the window may show against the size placed, in physical pixels (rounding
+/// at fractional scales).
+pub const RESIZE_TOLERANCE_PX: u32 = 2;
+/// Re-placements in a row after resizes we did not make, before the timer stops trying (a
+/// size the system refuses would otherwise be fought every tick).
+pub const RESIZE_REPLACE_LIMIT: u32 = 3;
+
+/// What a window resize means for the spirit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeAction {
+    /// Our own placement (within the tolerance): the mismatch count starts again.
+    Ours,
+    /// Not ours: place the window again.
+    Replace,
+    /// Not ours, and the limit is reached: stop, and log it once.
+    GiveUp,
+    /// Before any placement, or after giving up: nothing.
+    Ignore,
+}
+
+/// Decides on a `Resized` event: `placed` is the size last set, `got` the size the window
+/// reports, `mismatches` the count so far. Returns the action and the new count.
+pub fn resize_decision(
+    placed: Option<(u32, u32)>,
+    got: (u32, u32),
+    mismatches: u32,
+) -> (ResizeAction, u32) {
+    let Some((w, h)) = placed else {
+        return (ResizeAction::Ignore, mismatches);
+    };
+    if w.abs_diff(got.0) <= RESIZE_TOLERANCE_PX && h.abs_diff(got.1) <= RESIZE_TOLERANCE_PX {
+        return (ResizeAction::Ours, 0);
+    }
+    let n = mismatches.saturating_add(1);
+    let action = match n {
+        n if n <= RESIZE_REPLACE_LIMIT => ResizeAction::Replace,
+        n if n == RESIZE_REPLACE_LIMIT + 1 => ResizeAction::GiveUp,
+        _ => ResizeAction::Ignore,
+    };
+    (action, n)
 }
 
 /// The spirit window as the binary applies it each tick.

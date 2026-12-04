@@ -22,6 +22,9 @@ pub struct WindowDef {
     pub lazy: bool,
     /// A transparent window and page background (the spirit, S-A); false for every other window.
     pub transparent: bool,
+    /// Sizable by the user. Every window but the spirit: a fixed-size window has no minimum
+    /// track size, and the spirit is narrower than the system's minimum for a sizable one.
+    pub resizable: bool,
 }
 
 /// The windows in overlay mode (the default).
@@ -47,6 +50,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
         focusable: true,
         lazy: true,
         transparent: false,
+        resizable: true,
     };
     let panel = match mode {
         PanelMode::Overlay => WindowDef {
@@ -63,6 +67,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             focusable: false,
             lazy: false,
             transparent: false,
+            resizable: true,
         },
         PanelMode::Window => WindowDef {
             lazy: false,
@@ -100,6 +105,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             focusable: true,
             lazy: false,
             transparent: false,
+            resizable: true,
         },
     ]
 }
@@ -121,6 +127,7 @@ pub fn spirit_def() -> WindowDef {
         focusable: false,
         lazy: false,
         transparent: true,
+        resizable: false,
     }
 }
 

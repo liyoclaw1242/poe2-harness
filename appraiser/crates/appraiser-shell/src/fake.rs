@@ -68,6 +68,9 @@ pub struct FakePlatform {
     pub opened_log: std::sync::Arc<Mutex<Vec<String>>>,
     /// The spirit spec: answers `spirit_capable` (false by default, as on macOS).
     pub spirit: bool,
+    /// When set, the foreground window comes from here, shared with the test that keeps a clone
+    /// and changes it while the app runs (the spirit's foreground checks).
+    pub foreground_shared: Option<std::sync::Arc<Mutex<Option<ForegroundWindow>>>>,
 }
 
 impl FakePlatform {
@@ -94,7 +97,10 @@ impl FakePlatform {
 
 impl Platform for FakePlatform {
     fn foreground(&self) -> Option<ForegroundWindow> {
-        self.foreground.clone()
+        match &self.foreground_shared {
+            Some(f) => f.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            None => self.foreground.clone(),
+        }
     }
     fn own_window_in_front(&self) -> bool {
         self.own_in_front

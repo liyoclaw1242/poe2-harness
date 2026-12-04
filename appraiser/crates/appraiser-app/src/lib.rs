@@ -282,6 +282,8 @@ pub struct AppState {
     presenter: Presenter,
     /// The spirit spec (S-A to S-C): placement, visibility, cursor and linger state.
     spirit: Spirit,
+    /// The last foreground check saw no describable window (logged once per run, verbose).
+    spirit_unknown_front: bool,
     last_spirit_check: u64,
     /// Jobs in flight per item session (search, exchange, poe.ninja); the spirit is busy only
     /// with the open item's own requests, never with leagues, lists or releases (S-B).
@@ -382,6 +384,7 @@ impl AppState {
             web_build: serde_json::Value::Null,
             presenter,
             spirit,
+            spirit_unknown_front: false,
             last_spirit_check: 0,
             session_jobs: HashMap::new(),
         };
@@ -681,6 +684,54 @@ impl AppState {
     /// A timing or window event from the binary, for the log (OW2: hotkey to panel shown).
     pub fn log_event(&mut self, cat: LogCategory, text: &str) {
         self.log(cat, text);
+    }
+
+    /// One foreground check for the spirit (S-A). The log names only the process image's file
+    /// name of the program in front, never its window title (it can be private).
+    fn spirit_foreground(&mut self, now: u64) {
+        use appraiser_shell::spirit::{image_file_name, Front};
+        let fg = self.platform.foreground();
+        let front = if self.platform.own_window_in_front() {
+            Front::Own
+        } else {
+            match fg.as_ref() {
+                None => Front::Unknown,
+                Some(w)
+                    if appraiser_shell::game::classify(Some(w))
+                        == appraiser_shell::game::GameState::Poe2 =>
+                {
+                    Front::Game
+                }
+                Some(_) => Front::Other,
+            }
+        };
+        if front == Front::Unknown {
+            if !self.spirit_unknown_front {
+                self.log_event_verbose(LogCategory::Hotkey, "spirit: unknown foreground");
+            }
+            self.spirit_unknown_front = true;
+        } else {
+            self.spirit_unknown_front = false;
+        }
+        if self.spirit.note_foreground(front, now) {
+            let line = match (self.spirit.is_visible(), front) {
+                (true, Front::Game) => "spirit shown (the game is in front)".to_string(),
+                (true, _) => "spirit shown (an appraiser window is in front)".to_string(),
+                (false, _) => format!(
+                    "spirit hidden: {} in front",
+                    fg.as_ref()
+                        .map(|w| image_file_name(&w.process_image))
+                        .unwrap_or("another program")
+                ),
+            };
+            self.log(LogCategory::Hotkey, &line);
+        }
+    }
+
+    /// The same, written only at the verbose level (the spirit's click-through toggles).
+    pub fn log_event_verbose(&mut self, cat: LogCategory, text: &str) {
+        let now = self.cfg.clock.now_ms();
+        self.log.verbose(now, cat, text);
     }
 
     /// F1: the active interface language.
@@ -1280,19 +1331,10 @@ impl AppState {
             self.last_foreground_check = now;
             self.hotkeys.tick(self.platform.as_mut());
             self.focus.note_foreground(self.platform.as_ref());
-            // S-A: the spirit shows with the game, stays for the app's own windows
+            // S-A: the spirit shows with the game, stays for the app's own windows, hides after
+            // another program has been in front for two checks; an unknown foreground keeps it
             if self.presenter == Presenter::Spirit {
-                let game = appraiser_shell::game::classify(self.platform.foreground().as_ref())
-                    == appraiser_shell::game::GameState::Poe2;
-                let own = self.platform.own_window_in_front();
-                if self.spirit.note_foreground(game, own, now) {
-                    let v = if self.spirit.is_visible() {
-                        "shown"
-                    } else {
-                        "hidden"
-                    };
-                    self.log(LogCategory::Hotkey, &format!("spirit {v}"));
-                }
+                self.spirit_foreground(now);
             }
         }
         if self.presenter == Presenter::Spirit {
@@ -2705,7 +2747,11 @@ impl AppState {
             Presenter::Panel => place(cursor, self.settings.panel_width as i32, PANEL_HEIGHT, work),
             Presenter::Spirit => {
                 let now = self.now_ms();
+                let was = self.spirit.is_visible();
                 self.spirit.open_at(work, now);
+                if !was {
+                    self.log(LogCategory::Hotkey, "spirit shown (a bubble opened)");
+                }
                 self.spirit_window_rect(true)
             }
         }
@@ -2741,6 +2787,10 @@ impl AppState {
             return Err("no spirit on this platform".into());
         }
         self.spirit.report_size(w, h, scale)?;
+        self.log_event_verbose(
+            LogCategory::Hotkey,
+            &format!("spirit size reported: {w:.0}x{h:.0} at scale {scale:.2}"),
+        );
         self.resize_spirit();
         Ok(())
     }

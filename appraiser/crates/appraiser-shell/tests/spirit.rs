@@ -108,27 +108,33 @@ fn sp5_five_anchors_inside_the_work_area_at_both_sizes_and_scales() {
 fn sp5_visible_with_the_game_or_an_own_window_hidden_otherwise() {
     let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
     assert!(!s.is_visible(), "hidden before the first check");
-    assert!(!s.note_foreground(false, false, 0));
+    assert!(!s.note_foreground(Front::Other, 0));
     assert!(
-        s.note_foreground(true, false, 250),
+        s.note_foreground(Front::Game, 250),
         "the game comes to the front"
     );
     assert!(s.is_visible());
     assert!(
-        !s.note_foreground(false, true, 500),
+        !s.note_foreground(Front::Own, 500),
         "an own window keeps it"
     );
     assert!(s.is_visible());
     assert!(
-        s.note_foreground(false, false, 750),
-        "another program hides it"
+        !s.note_foreground(Front::Other, 750),
+        "one check with another program in front is a blip"
+    );
+    assert!(s.is_visible());
+    assert!(
+        s.note_foreground(Front::Other, 1000),
+        "a second check in a row hides it"
     );
     assert!(!s.is_visible());
     // an own window in front shows it (the paste window outside the game: finding 1)
-    assert!(s.note_foreground(false, true, 1000));
+    assert!(s.note_foreground(Front::Own, 1100));
     assert!(s.is_visible());
     // a bubble opening shows it at once, whatever is in front
-    s.note_foreground(false, false, 1250);
+    s.note_foreground(Front::Other, 1250);
+    s.note_foreground(Front::Other, 1275);
     assert!(!s.is_visible());
     s.open_at(FHD, 1300);
     assert!(s.is_visible(), "a bubble opens: the spirit shows");
@@ -138,7 +144,7 @@ fn sp5_visible_with_the_game_or_an_own_window_hidden_otherwise() {
 #[test]
 fn sp6_clicks_pass_through_except_over_the_spirit_or_the_bubble() {
     let mut s = Spirit::new(Anchor::Br, 6, FHD, 0);
-    s.note_foreground(true, false, 0);
+    s.note_foreground(Front::Game, 0);
     assert!(s.ignores_cursor(), "clicks pass through at start");
     let l = s.layout(Some((420, 160)));
     let over_spirit = Point {
@@ -166,7 +172,8 @@ fn sp6_clicks_pass_through_except_over_the_spirit_or_the_bubble() {
     assert_eq!(s.cursor_tick(over_bubble, &l), Some(false));
     assert_eq!(s.cursor_tick(away, &l), Some(true));
     // hidden: no change at all
-    s.note_foreground(false, false, 100);
+    s.note_foreground(Front::Other, 100);
+    s.note_foreground(Front::Other, 350);
     assert_eq!(s.cursor_tick(over_spirit, &l), None);
 }
 
@@ -209,7 +216,7 @@ fn sp6_size_reports_are_range_checked() {
 #[test]
 fn sp8_linger_closes_after_n_seconds_with_ctrl_up_and_the_cursor_away() {
     let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
-    s.note_foreground(true, false, 0);
+    s.note_foreground(Front::Game, 0);
     let l = s.layout(Some((420, 160)));
     let away = Point { x: 10, y: 10 };
     let over = Point {
@@ -251,7 +258,7 @@ fn sp8_linger_closes_after_n_seconds_with_ctrl_up_and_the_cursor_away() {
 fn sp9_paused_after_twenty_idle_seconds_and_while_hidden() {
     let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
     assert!(s.paused(0), "hidden");
-    s.note_foreground(true, false, 1000);
+    s.note_foreground(Front::Game, 1000);
     assert!(!s.paused(1000));
     assert!(!s.paused(1000 + PAUSE_AFTER_MS - 1));
     assert!(s.paused(1000 + PAUSE_AFTER_MS));
@@ -262,7 +269,8 @@ fn sp9_paused_after_twenty_idle_seconds_and_while_hidden() {
     assert!(s.paused(110_000));
     s.note_look(Look::Attention, 120_000);
     assert!(!s.paused(200_000), "attention never pauses");
-    s.note_foreground(false, false, 200_000);
+    s.note_foreground(Front::Other, 199_750);
+    s.note_foreground(Front::Other, 200_000);
     assert!(s.paused(200_001), "hidden");
 }
 
@@ -327,4 +335,43 @@ fn sp11_the_three_settings_validate_and_round_trip() {
     assert_eq!(l.settings.spirit_linger_s, 6);
     assert_eq!(l.warnings.len(), 3, "{:?}", l.warnings);
     assert!(l.messages.iter().all(|m| m.key == "warn.setting_fallback"));
+}
+
+/// Windows fix 4 (owner's 0.3.0 log: hidden and shown every few seconds without switching
+/// windows): an unknown foreground keeps the spirit as it is, a one-check blip of another
+/// window does not hide it, two checks in a row do; the game or an own window in between
+/// starts the count again.
+#[test]
+fn winfix4_foreground_blips_and_unknown_do_not_hide() {
+    let mut s = Spirit::new(Anchor::Rm, 6, FHD, 0);
+    assert!(s.note_foreground(Front::Game, 0));
+    for t in [250, 500, 750, 1000] {
+        assert!(!s.note_foreground(Front::Unknown, t), "unknown keeps it");
+        assert!(s.is_visible());
+    }
+    assert!(!s.note_foreground(Front::Other, 1250));
+    assert!(!s.note_foreground(Front::Game, 1500));
+    assert!(
+        !s.note_foreground(Front::Other, 1750),
+        "the count started again"
+    );
+    assert!(
+        !s.note_foreground(Front::Unknown, 2000),
+        "unknown neither counts nor resets"
+    );
+    assert!(
+        s.note_foreground(Front::Other, 2250),
+        "two checks with another program"
+    );
+    assert!(!s.is_visible());
+    // hidden, an unknown foreground keeps it hidden too
+    assert!(!s.note_foreground(Front::Unknown, 2500));
+    assert!(!s.is_visible());
+    assert_eq!(HIDE_AFTER_POLLS, 2);
+    // the log names a file, never a folder
+    assert_eq!(
+        image_file_name(r"C:\Users\someone\explorer.exe"),
+        "explorer.exe"
+    );
+    assert_eq!(image_file_name("explorer.exe"), "explorer.exe");
 }

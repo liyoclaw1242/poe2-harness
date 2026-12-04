@@ -6,7 +6,10 @@
 use appraiser_app::bridge;
 use appraiser_app::compare::{BuildFacts, BuildState, Compare, CompareState, Group, SavedBuild};
 use appraiser_app::i18n;
-use appraiser_app::spirit::{self, ignore_cursor_ops, Facts, Look, WindowOp};
+use appraiser_app::spirit::{
+    self, resize_decision, spirit_ops, Facts, Look, ResizeAction, SpiritChange, WindowOp,
+    RESIZE_REPLACE_LIMIT,
+};
 use appraiser_app::winspec::{spirit_def, window_defs_for, window_defs_with, WindowDef};
 use appraiser_app::{AppConfig, AppState, WindowRequest};
 use appraiser_core::msg::Msg;
@@ -703,6 +706,7 @@ fn frozen(mode: PanelMode) -> Vec<WindowDef> {
         focusable: true,
         lazy: true,
         transparent: false,
+        resizable: true,
     };
     let panel = match mode {
         PanelMode::Overlay => WindowDef {
@@ -719,6 +723,7 @@ fn frozen(mode: PanelMode) -> Vec<WindowDef> {
             focusable: false,
             lazy: false,
             transparent: false,
+            resizable: true,
         },
         PanelMode::Window => WindowDef {
             lazy: false,
@@ -756,6 +761,7 @@ fn frozen(mode: PanelMode) -> Vec<WindowDef> {
             focusable: true,
             lazy: false,
             transparent: false,
+            resizable: true,
         },
     ]
 }
@@ -952,27 +958,15 @@ fn sp6_size_reports_through_act_and_the_click_through_order() {
         json!({"action": "spirit_size", "w": 420, "h": 100, "scale": 1})
     )
     .is_err());
-    // the order the binary applies: ignore-cursor, then no-activate again (not while focused)
+    // the order the binary applies: click-through, then no-activate again (not while focused)
     assert_eq!(
-        ignore_cursor_ops(true, false),
-        [WindowOp::SetIgnoreCursor(true), WindowOp::ReapplyNoActivate]
+        spirit_ops(SpiritChange::ClickThrough(true), false),
+        [WindowOp::ClickThrough(true), WindowOp::NoActivate]
     );
     assert_eq!(
-        ignore_cursor_ops(false, false),
-        [
-            WindowOp::SetIgnoreCursor(false),
-            WindowOp::ReapplyNoActivate
-        ]
+        spirit_ops(SpiritChange::ClickThrough(false), true),
+        [WindowOp::ClickThrough(false)]
     );
-    assert_eq!(
-        ignore_cursor_ops(false, true),
-        [WindowOp::SetIgnoreCursor(false)]
-    );
-    let main = read(&crate_dir().join("src/main.rs"));
-    assert!(main.contains("for op in ignore_cursor_ops(ignore, focused)"));
-    assert!(main.contains(
-        "WindowOp::ReapplyNoActivate => {\n                let _ = panel_no_activate(w, true);"
-    ));
 }
 
 #[test]
@@ -1230,4 +1224,170 @@ fn sp11_settings_reach_the_spirit_at_once() {
     assert_eq!(s["values"]["spirit_anchor"], "tl");
     assert_eq!(s["values"]["spirit_motion"], "calm");
     assert_eq!(s["values"]["spirit_linger_s"], 0);
+}
+
+/// Windows fix 1 (0.3.0 draft: the spirit vanished on the first hover and Ctrl+F2 showed
+/// nothing): every change to the spirit window is a raw Win32 op, and the binary never calls a
+/// tao flag setter, whose re-applied flags hide a window shown by a raw call.
+#[test]
+fn winfix1_spirit_window_changes_are_raw_win32_only() {
+    assert_eq!(
+        spirit_ops(SpiritChange::Show, false),
+        [WindowOp::ShowNoActivate]
+    );
+    assert_eq!(spirit_ops(SpiritChange::Hide, false), [WindowOp::Hide]);
+    assert_eq!(spirit_ops(SpiritChange::Focus, false), [WindowOp::Focus]);
+    assert_eq!(
+        spirit_ops(SpiritChange::Unfocus, true),
+        [WindowOp::NoActivate]
+    );
+    let main = read(&crate_dir().join("src/main.rs"));
+    let code: String = main
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for setter in ["set_ignore_cursor_events", "show_spirit"] {
+        assert!(!code.contains(setter), "main.rs still calls {setter}");
+    }
+    // the spirit's show, hide, click-through and focus all go through one executor
+    let exec = code
+        .split("fn apply_spirit_ops")
+        .nth(1)
+        .expect("the Windows executor");
+    for raw in [
+        "show_no_activate(h)",
+        "hide_window(h)",
+        "spirit_click_through(h, *on)",
+        "make_panel_window(h)",
+        "spirit_focus(h)",
+    ] {
+        assert!(exec.contains(raw), "the executor lacks {raw}");
+    }
+    let focus = code
+        .split("WindowRequest::FocusPanel =>")
+        .nth(1)
+        .and_then(|t| t.split("WindowRequest::OpenMenu").next())
+        .unwrap();
+    assert!(focus.contains("SpiritChange::Focus") && focus.contains("SpiritChange::Unfocus"));
+    let win = read(&crate_dir().join("../appraiser-win/src/window.rs"));
+    assert!(win.contains("SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)"));
+}
+
+/// Windows fix 2: the spirit is a fixed-size window (no minimum track size to fight), and every
+/// sizable window is wider than the system's minimum for one.
+#[test]
+fn winfix2_spirit_is_not_resizable_and_sizable_windows_are_wide_enough() {
+    let spirit = appraiser_app::winspec::spirit_def();
+    assert!(!spirit.resizable);
+    for mode in [PanelMode::Overlay, PanelMode::Window] {
+        for p in [Presenter::Spirit, Presenter::Panel] {
+            for d in appraiser_app::winspec::window_defs_with(mode, p) {
+                assert!(
+                    !d.resizable || d.width >= 137.0,
+                    "{} is sizable and narrower than 137 px",
+                    d.label
+                );
+            }
+        }
+    }
+    let main = read(&crate_dir().join("src/main.rs"));
+    assert!(main.contains(".resizable(d.resizable)"));
+    assert!(main.contains("b.min_inner_size(1.0, 1.0)"));
+}
+
+/// Windows fix 3: a size the system refuses is fought at most `RESIZE_REPLACE_LIMIT` times in a
+/// row, then left alone (logged once); our own resize within 2 px starts the count again.
+#[test]
+fn winfix3_the_resize_loop_stops_after_the_limit() {
+    assert_eq!(RESIZE_REPLACE_LIMIT, 3);
+    let placed = Some((120, 160));
+    // before any placement: nothing
+    assert_eq!(
+        resize_decision(None, (136, 160), 0),
+        (ResizeAction::Ignore, 0)
+    );
+    // ours, within the tolerance
+    assert_eq!(
+        resize_decision(placed, (121, 159), 2),
+        (ResizeAction::Ours, 0)
+    );
+    // the system keeps the window at 136 px: three re-placements, then one give-up, then quiet
+    let mut n = 0;
+    let mut actions = Vec::new();
+    for _ in 0..10 {
+        let (a, m) = resize_decision(placed, (136, 160), n);
+        actions.push(a);
+        n = m;
+    }
+    assert_eq!(
+        actions,
+        [
+            ResizeAction::Replace,
+            ResizeAction::Replace,
+            ResizeAction::Replace,
+            ResizeAction::GiveUp,
+            ResizeAction::Ignore,
+            ResizeAction::Ignore,
+            ResizeAction::Ignore,
+            ResizeAction::Ignore,
+            ResizeAction::Ignore,
+            ResizeAction::Ignore,
+        ]
+    );
+    // a later placement that the system accepts starts the count again
+    assert_eq!(
+        resize_decision(Some((420, 300)), (420, 300), n),
+        (ResizeAction::Ours, 0)
+    );
+    let main = read(&crate_dir().join("src/main.rs"));
+    assert!(main.contains("resize_decision(placed, (s.width, s.height)"));
+}
+
+/// Windows fix 4, app level (owner's 0.3.0 log): no foreground window keeps the spirit, a
+/// one-check blip of another program does not hide it, two checks do; the hide line names the
+/// program's image file name and never its window title.
+#[test]
+fn winfix4_the_app_hides_only_after_two_checks_and_logs_the_image_name() {
+    use appraiser_shell::platform::ForegroundWindow;
+    let game = ForegroundWindow {
+        title: "Path of Exile 2".into(),
+        process_image: "PathOfExileSteam.exe".into(),
+    };
+    let other = ForegroundWindow {
+        title: "my private notes - Notepad".into(),
+        process_image: "notepad.exe".into(),
+    };
+    let shared = Arc::new(std::sync::Mutex::new(Some(game.clone())));
+    let mut p = spirit_platform();
+    p.foreground_shared = Some(shared.clone());
+    let (mut a, clock) = app_with("blips", p, |_| {});
+    tick_for(&mut a, &clock, 300);
+    assert!(a.spirit_frame().unwrap().visible, "the game is in front");
+    // no foreground window for a second: nothing changes
+    *shared.lock().unwrap() = None;
+    tick_for(&mut a, &clock, 1000);
+    assert!(
+        a.spirit_frame().unwrap().visible,
+        "an unknown foreground keeps it"
+    );
+    // one check with another program, then the game again: a blip
+    *shared.lock().unwrap() = Some(other.clone());
+    tick_for(&mut a, &clock, 250);
+    assert!(a.spirit_frame().unwrap().visible, "one check is a blip");
+    *shared.lock().unwrap() = Some(game.clone());
+    tick_for(&mut a, &clock, 250);
+    assert!(a.spirit_frame().unwrap().visible);
+    // two checks in a row with another program: hidden, and the line names the image only
+    *shared.lock().unwrap() = Some(other);
+    tick_for(&mut a, &clock, 600);
+    assert!(!a.spirit_frame().unwrap().visible, "two checks hide it");
+    let lines = a.log_lines(None, "spirit hidden");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("spirit hidden: notepad.exe in front"),
+        "{lines:?}"
+    );
+    let all = a.log_lines(None, "").join("\n");
+    assert!(!all.contains("private notes"), "no window title in the log");
 }

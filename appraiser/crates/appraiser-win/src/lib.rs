@@ -8,8 +8,9 @@
 //! GetClipboardSequenceNumber, OpenClipboard, GetClipboardData / SetClipboardData for
 //! CF_UNICODETEXT, EmptyClipboard, CloseClipboard (with GlobalAlloc / GlobalLock for the text),
 //! GetCursorPos, MonitorFromPoint, GetMonitorInfoW, ShellExecuteW ("open"), and
-//! GetWindowLongPtrW / SetWindowLongPtrW / SetWindowPos / ShowWindow (SW_SHOWNOACTIVATE, the
-//! spirit) on the app's own window.
+//! GetWindowLongPtrW / SetWindowLongPtrW / SetWindowPos / ShowWindow (SW_SHOWNOACTIVATE and
+//! SW_HIDE, the spirit) / SetLayeredWindowAttributes (the spirit's layer, alpha 255) /
+//! SetForegroundWindow (the game, and the spirit on Ctrl+F1) on the app's own windows.
 
 #![cfg(windows)]
 
