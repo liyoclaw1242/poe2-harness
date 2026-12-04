@@ -63,6 +63,43 @@ pub fn spirit_click_through(hwnd: isize, on: bool) {
     }
 }
 
+/// Shows a window of this process without activating it (the spirit, S-A): the game keeps the
+/// foreground and keyboard focus when the spirit appears on every return to the game.
+pub fn show_no_activate(hwnd: isize) -> Result<(), String> {
+    // SAFETY: `hwnd` is a window of this process (from Tauri's window handle); ShowWindow with
+    // SW_SHOWNOACTIVATE only shows it, and its return value (the previous visibility) is not an
+    // error.
+    let _ = unsafe { ShowWindow(hwnd_of(hwnd), SW_SHOWNOACTIVATE) };
+    Ok(())
+}
+
+/// Sets WS_EX_NOACTIVATE and WS_EX_TOPMOST on a window this process created (the panel, and the
+/// spirit after its focus is given back).
+pub fn make_panel_window(hwnd: isize) -> Result<(), String> {
+    let h = hwnd_of(hwnd);
+    update_ex_style(h, WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0, 0);
+    // SAFETY: as in `update_ex_style`; SetWindowPos only re-applies the top-most order without
+    // moving, resizing or activating the window.
+    unsafe {
+        SetWindowPos(
+            h,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Removes WS_EX_NOACTIVATE so the panel can take keyboard focus (FT2).
+pub fn allow_activation(hwnd: isize) -> Result<(), String> {
+    update_ex_style(hwnd_of(hwnd), 0, WS_EX_NOACTIVATE.0);
+    Ok(())
+}
+
 /// Hides a window of this process (the spirit, S-A).
 pub fn hide_window(hwnd: isize) {
     // SAFETY: `hwnd` is a window of this process; the return value is the previous visibility,
