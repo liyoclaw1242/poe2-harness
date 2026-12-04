@@ -1,0 +1,320 @@
+//! Windows smoke test helpers (docs/research/2026-12-04-appraiser-windows-smoke.md). Used only by
+//! `appraiser-tray --smoke` in CI, behind appraiser-app's `smoke` feature, which no release build
+//! enables. Nothing here is part of the product: the product never reads the screen outside one
+//! capture per manual key press, and this crate is not linked into it.
+//!
+//! - `decoy`: a full-screen solid-colour window with the game's title, run from a copy of the
+//!   binary named like the game's executable, so the real foreground classification is exercised
+//!   and pixel checks have one known backdrop colour.
+//! - `probe`: what Windows says about the spirit window, read only through calls that send the
+//!   window no message (IsWindowVisible, GetWindowLongPtrW, GetWindowRect, GetWindowRgnBox,
+//!   DwmGetWindowAttribute, EnumChildWindows, GetForegroundWindow), so the watchdog thread can
+//!   read them while the application's main thread is stuck.
+//! - `capture`: one BitBlt of the screen around the spirit, from the screen DC.
+//! - the faults (`fault_layered`), the foreground lock timeout and AllowSetForegroundWindow.
+//!
+//! On other platforms the crate is empty.
+
+#![cfg(windows)]
+
+use windows::core::w;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WAIT_TIMEOUT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC, DeleteObject,
+    GetDC, GetDIBits, GetWindowRgnBox, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, RGN_ERROR, SRCCOPY,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    IsWindowVisible, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, ShowWindow, SystemParametersInfoW, TranslateMessage, ASFW_ANY, GWL_EXSTYLE,
+    MSG, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_SHOW,
+    WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_POPUP, WS_VISIBLE,
+};
+
+/// The decoy's colour as (red, green, blue).
+pub const DECOY_RGB: (u8, u8, u8) = (0x20, 0x60, 0xA0);
+
+fn hwnd_of(h: isize) -> HWND {
+    HWND(h as *mut core::ffi::c_void)
+}
+
+/// A rectangle in screen pixels; `right` and `bottom` exclusive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bounds {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl From<RECT> for Bounds {
+    fn from(r: RECT) -> Bounds {
+        Bounds {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        }
+    }
+}
+
+/// What Windows says about a window, read without sending it a message.
+#[derive(Clone, Debug, Default)]
+pub struct Probe {
+    pub visible: bool,
+    pub ex_style: u32,
+    pub rect: Option<Bounds>,
+    /// The window region's bounding box in window coordinates (`None`: no region).
+    pub region_box: Option<Bounds>,
+    /// DWM's extended frame bounds (screen coordinates).
+    pub frame_bounds: Option<Bounds>,
+    /// The foreground window is this window.
+    pub foreground_is_window: bool,
+    /// The foreground window's handle.
+    pub foreground: isize,
+    /// A visible child window exists (the web view's host window).
+    pub child_visible: bool,
+}
+
+unsafe extern "system" fn any_visible_child(child: HWND, found: LPARAM) -> windows::core::BOOL {
+    // SAFETY: `found` is the address of the `bool` that `probe` passes and keeps alive for the
+    // enumeration; IsWindowVisible only reads the child's style.
+    unsafe {
+        if IsWindowVisible(child).as_bool() {
+            *(found.0 as *mut bool) = true;
+            return false.into();
+        }
+    }
+    true.into()
+}
+
+/// Reads the window's state (see the crate documentation for the calls).
+pub fn probe(hwnd: isize) -> Probe {
+    let h = hwnd_of(hwnd);
+    let mut p = Probe::default();
+    // SAFETY: every call below only reads the window's state; none sends it a message. The
+    // out-parameters are locals that outlive the calls.
+    unsafe {
+        p.visible = IsWindowVisible(h).as_bool();
+        p.ex_style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_ok() {
+            p.rect = Some(r.into());
+        }
+        let mut b = RECT::default();
+        if GetWindowRgnBox(h, &mut b) != RGN_ERROR {
+            p.region_box = Some(b.into());
+        }
+        let mut f = RECT::default();
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut f as *mut RECT as *mut core::ffi::c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+        {
+            p.frame_bounds = Some(f.into());
+        }
+        let fg = GetForegroundWindow();
+        p.foreground = fg.0 as isize;
+        p.foreground_is_window = fg == h;
+        let mut found = false;
+        let _ = EnumChildWindows(
+            Some(h),
+            Some(any_visible_child),
+            LPARAM(&mut found as *mut bool as isize),
+        );
+        p.child_visible = found;
+    }
+    p
+}
+
+/// The screen's pixels in `b`, row by row from the top, each `0x00RRGGBB`; `None` when the
+/// capture failed.
+pub fn capture(b: Bounds) -> Option<Vec<u32>> {
+    let (w, h) = (b.right - b.left, b.bottom - b.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    // SAFETY: GDI calls on the screen DC and on a memory DC and bitmap created here, all released
+    // on every path; GetDIBits writes `w * h` 32-bit pixels into `px`, which has that length.
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp.into());
+        let ok = BitBlt(
+            mem,
+            0,
+            0,
+            w,
+            h,
+            Some(screen),
+            b.left,
+            b.top,
+            SRCCOPY | CAPTUREBLT,
+        )
+        .is_ok();
+        let mut px = vec![0u32; (w * h) as usize];
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let lines = if ok {
+            GetDIBits(
+                mem,
+                bmp,
+                0,
+                h as u32,
+                Some(px.as_mut_ptr() as *mut core::ffi::c_void),
+                &mut info,
+                DIB_RGB_COLORS,
+            )
+        } else {
+            0
+        };
+        let _ = SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        let _ = ReleaseDC(None, screen);
+        (lines == h).then(|| px.into_iter().map(|p| p & 0x00FF_FFFF).collect())
+    }
+}
+
+/// Lets any process take the foreground at once (the runner is a throwaway machine) and lets the
+/// decoy, started by this process, bring itself to the front.
+pub fn allow_foreground() {
+    // SAFETY: plain system calls with value parameters; failures are ignored (the smoke run then
+    // records an injected foreground instead).
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, None, SPIF_SENDCHANGE);
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+/// The `layered` fault: WS_EX_LAYERED without layer attributes (the 0.3.0 class of bug).
+pub fn fault_layered(hwnd: isize) {
+    let h = hwnd_of(hwnd);
+    // SAFETY: `h` is a window of this process; its extended style is read and written.
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+    }
+}
+
+/// The decoy's handle, for the smoke run to give the foreground back to it.
+pub fn foreground() -> isize {
+    // SAFETY: no preconditions.
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// Brings a window to the front (the decoy, before a step that needs the game in front).
+pub fn bring_to_front(hwnd: isize) -> bool {
+    // SAFETY: SetForegroundWindow only asks the system to bring the window to the front.
+    unsafe { SetForegroundWindow(hwnd_of(hwnd)) }.as_bool()
+}
+
+static PARENT_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+unsafe extern "system" fn decoy_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_TIMER => {
+            let pid = PARENT_PID.load(std::sync::atomic::Ordering::Relaxed);
+            // SAFETY: OpenProcess with SYNCHRONIZE only, waited on for 0 ms, and the handle closed
+            // right after.
+            let gone = unsafe {
+                match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                    Ok(p) => {
+                        let r = WaitForSingleObject(p, 0);
+                        let _ = windows::Win32::Foundation::CloseHandle(p);
+                        r != WAIT_TIMEOUT
+                    }
+                    Err(_) => true,
+                }
+            };
+            if gone {
+                // SAFETY: ends this thread's message loop.
+                unsafe { PostQuitMessage(0) };
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE | WM_DESTROY => {
+            // SAFETY: ends this thread's message loop.
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        // SAFETY: the default handling of every other message of this window.
+        _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
+    }
+}
+
+/// Runs the decoy: a full-screen window of one colour titled `title`, in front, until the parent
+/// process `parent_pid` ends or the window is closed. Returns the exit code.
+pub fn run_decoy(title: &str, parent_pid: u32) -> i32 {
+    PARENT_PID.store(parent_pid, std::sync::atomic::Ordering::Relaxed);
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let (r, g, b) = DECOY_RGB;
+    // SAFETY: a window class and one window of this process, created and run on this thread;
+    // `wide` outlives CreateWindowExW; the message loop ends with PostQuitMessage.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return 3;
+        };
+        let brush = CreateSolidBrush(COLORREF(
+            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
+        ));
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(decoy_proc),
+            hInstance: module.into(),
+            hbrBackground: brush,
+            lpszClassName: w!("appraiser-smoke-decoy"),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return 3;
+        }
+        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let Ok(h) = CreateWindowExW(
+            Default::default(),
+            w!("appraiser-smoke-decoy"),
+            windows::core::PCWSTR(wide.as_ptr()),
+            WS_POPUP | WS_VISIBLE,
+            0,
+            0,
+            sw,
+            sh,
+            None,
+            None,
+            Some(module.into()),
+            None,
+        ) else {
+            return 3;
+        };
+        let _ = ShowWindow(h, SW_SHOW);
+        let _ = SetForegroundWindow(h);
+        let _ = SetTimer(Some(h), 1, 500, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            let _ = DispatchMessageW(&msg);
+        }
+    }
+    0
+}

@@ -108,6 +108,7 @@ dependencies = [
  "appraiser-engine",
  "appraiser-net",
  "appraiser-shell",
+ "appraiser-smoke",
  "appraiser-win",
  "png",
  "serde",
@@ -193,6 +194,13 @@ dependencies = [
  "getrandom 0.3.4",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "appraiser-smoke"
+version = "0.3.0"
+dependencies = [
+ "windows",
 ]
 
 [[package]]

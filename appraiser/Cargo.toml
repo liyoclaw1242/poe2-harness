@@ -9,6 +9,7 @@ members = [
     "crates/appraiser-engine",
     "crates/appraiser-shell",
     "crates/appraiser-win",
+    "crates/appraiser-smoke",
     "crates/appraiser-app",
 ]
 

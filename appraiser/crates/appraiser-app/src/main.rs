@@ -8,6 +8,8 @@
 
 #[cfg(feature = "layout-check")]
 mod layout_check;
+#[cfg(feature = "smoke")]
+mod smoke_run;
 
 use appraiser_app::nav::navigation_allowed;
 use appraiser_app::spirit::{spirit_ops, ResizeAction, ResizeGuard, SpiritChange, WindowOp};
@@ -127,6 +129,9 @@ fn build_window(app: &AppHandle, d: &WindowDef, title: &str) -> tauri::Result<We
         // the transparent spirit has no system shadow: a shadow draws a frame and a thin border
         // around the whole window and offsets its content from the placed rectangle (audit)
         .shadow(!d.transparent);
+    // the Windows smoke test (CI only): web view data under its folder, the painted signal
+    #[cfg(feature = "smoke")]
+    let b = smoke_run::builder_hook(b, d.label);
     // the spirit is narrower than the system's minimum width for a window (it fought every
     // placement in the 0.3.0 draft): its own minimum of 1×1 lifts it; it is also fixed-size
     let b = if d.resizable {
@@ -556,6 +561,8 @@ fn run_timer(
                 let _ = s.hotkey_slot_pressed(slot);
             }
             s.tick();
+            #[cfg(feature = "smoke")]
+            smoke_run::beat();
             (
                 bridge::get_view(&s),
                 s.panel_open(),
@@ -745,6 +752,11 @@ fn main() {
     if let Some(code) = appraiser_engine::dispatch(&args) {
         std::process::exit(code);
     }
+    // the Windows smoke test's decoy window (feature `smoke`, CI only)
+    #[cfg(feature = "smoke")]
+    if let Some(code) = smoke_run::decoy(&args) {
+        std::process::exit(code);
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("{}", version_line());
         return;
@@ -781,42 +793,83 @@ fn main() {
         }
         std::process::exit(code);
     }
+    // the Windows smoke test (feature `smoke`, CI only): every file under its own folder, no
+    // network, no engine, no update check
+    #[cfg(feature = "smoke")]
+    let smoke = smoke_run::prepare(&args);
+    #[cfg(feature = "smoke")]
+    let quiet = smoke.is_some();
+    #[cfg(not(feature = "smoke"))]
+    let quiet = false;
+    #[cfg(feature = "smoke")]
+    if let Some(d) = smoke {
+        run(
+            &args,
+            Some(d.settings_dir),
+            Some(d.cache_dir),
+            Some(d.data_dir),
+            quiet,
+            context,
+        );
+        return;
+    }
+    run(&args, None, None, None, quiet, context);
+}
+
+/// The application, with the smoke test's folders when given.
+fn run(
+    args: &[String],
+    smoke_settings: Option<PathBuf>,
+    smoke_cache: Option<PathBuf>,
+    smoke_data: Option<PathBuf>,
+    quiet: bool,
+    context: tauri::Context<tauri::Wry>,
+) {
     let vars: HashMap<String, String> = std::env::vars().collect();
-    let Some(settings_dir) = appraiser_shell::settings::config_dir(&vars) else {
+    let Some(settings_dir) =
+        smoke_settings.or_else(|| appraiser_shell::settings::config_dir(&vars))
+    else {
         eprintln!("no settings folder (set APPDATA or HOME)");
         std::process::exit(2);
     };
     let _ = std::fs::create_dir_all(&settings_dir);
-    let cache_dir = vars
-        .get("APPRAISER_CACHE_DIR")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            let base = if cfg!(windows) {
-                vars.get("LOCALAPPDATA").map(PathBuf::from)
-            } else {
-                vars.get("HOME")
-                    .map(|h| PathBuf::from(h).join("Library").join("Caches"))
-            };
-            base.map(|b| b.join(appraiser_shell::settings::APP_DIR))
-        });
+    let cache_dir = smoke_cache.or_else(|| {
+        vars.get("APPRAISER_CACHE_DIR")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                let base = if cfg!(windows) {
+                    vars.get("LOCALAPPDATA").map(PathBuf::from)
+                } else {
+                    vars.get("HOME")
+                        .map(|h| PathBuf::from(h).join("Library").join("Caches"))
+                };
+                base.map(|b| b.join(appraiser_shell::settings::APP_DIR))
+            })
+    });
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf));
     let checkout = checkout_pack();
-    let cli_dir = arg_value(&args, "--data-dir").map(PathBuf::from);
-    let data_dir = appraiser_shell::datadir::resolve(
-        cli_dir.as_deref(),
-        exe_dir.as_deref(),
-        std::env::var_os("APPRAISER_DATA_DIR").as_deref(),
-        checkout.as_deref(),
-        &|p: &Path| p.is_dir(),
-    );
-    let transport: TransportFactory = Arc::new(|| {
-        ReqwestTransport::new(Duration::from_secs(10), Duration::from_secs(20))
-            .map(|t| Box::new(t) as Box<dyn Transport>)
-            .map_err(|e| e.to_string())
+    let cli_dir = arg_value(args, "--data-dir").map(PathBuf::from);
+    let data_dir = smoke_data.or_else(|| {
+        appraiser_shell::datadir::resolve(
+            cli_dir.as_deref(),
+            exe_dir.as_deref(),
+            std::env::var_os("APPRAISER_DATA_DIR").as_deref(),
+            checkout.as_deref(),
+            &|p: &Path| p.is_dir(),
+        )
     });
+    let transport: TransportFactory = if quiet {
+        Arc::new(|| Err("the smoke test makes no request".into()))
+    } else {
+        Arc::new(|| {
+            ReqwestTransport::new(Duration::from_secs(10), Duration::from_secs(20))
+                .map(|t| Box::new(t) as Box<dyn Transport>)
+                .map_err(|e| e.to_string())
+        })
+    };
     // item compare (edit 7): the engine payload beside the exe; `APPRAISER_ENGINE_PAYLOAD` only
     // in a non-release build. Without one, compare is unavailable and pricing is unaffected.
     let engine = appraiser_app::compare::payload_dir(
@@ -824,6 +877,7 @@ fn main() {
         std::env::var_os("APPRAISER_ENGINE_PAYLOAD").as_deref(),
         !cfg!(debug_assertions),
     )
+    .filter(|_| !quiet)
     .and_then(|payload| {
         let exe = std::env::current_exe().ok()?;
         Some(appraiser_app::compare::client_factory(exe, payload))
@@ -839,17 +893,23 @@ fn main() {
             clock: Arc::new(SystemClock),
             trade_base: None,
             ninja_base: None,
-            release: appraiser_app::update::ReleaseConfig {
-                github_base: None,
-                platform: appraiser_core::version::release_platform().map(str::to_string),
-                unattended: true,
-                release_folder: appraiser_data::release_folder(exe_dir.as_deref()),
+            release: if quiet {
+                Default::default()
+            } else {
+                appraiser_app::update::ReleaseConfig {
+                    github_base: None,
+                    platform: appraiser_core::version::release_platform().map(str::to_string),
+                    unattended: true,
+                    release_folder: appraiser_data::release_folder(exe_dir.as_deref()),
+                }
             },
             engine,
         },
         || {
             let (p, h) = make_platform();
             hotkeys = h;
+            #[cfg(feature = "smoke")]
+            let p = smoke_run::wrap(p);
             p
         },
     );
@@ -1057,7 +1117,11 @@ fn main() {
                 .unwrap_or_else(|e| e.into_inner())
                 .request_window(WindowRequest::Show("paste"));
             let st = timer_state.clone();
+            #[cfg(feature = "smoke")]
+            let smoke_handle = handle.clone();
             std::thread::spawn(move || run_timer(handle, st, hotkeys, mode, tray_items));
+            #[cfg(feature = "smoke")]
+            smoke_run::start(smoke_handle, timer_state.clone());
             Ok(())
         })
         .build(context);

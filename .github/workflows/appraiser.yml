@@ -111,3 +111,59 @@ jobs:
           --skip d10_luajit_pack_equals_the_lua54_hashes
       - name: Self-test
         run: cargo run -p appraiser-app --bin appraiser-tray -- --self-test
+
+  # the Windows smoke test (docs/research/2026-12-04-appraiser-windows-smoke.md): the real tray
+  # application with a decoy game window, no network, every file under smoke-out/; then each
+  # built-in fault must fail at its step. The report is printed to the log (no artifacts).
+  smoke:
+    name: smoke (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: appraiser
+        shell: bash
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain 1.95.0
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.95.0
+      - name: lua-utf8 at the pin
+        working-directory: .
+        run: |
+          git init -q vendor/native/luautf8
+          git -C vendor/native/luautf8 remote add origin "$LUAUTF8_REPO"
+          git -C vendor/native/luautf8 fetch -q --depth 1 origin "$LUAUTF8_COMMIT"
+          git -C vendor/native/luautf8 checkout -q --detach FETCH_HEAD
+          head="$(git -C vendor/native/luautf8 rev-parse HEAD)"
+          test "$head" = "$LUAUTF8_COMMIT" || { echo "lua-utf8 is at $head, not $LUAUTF8_COMMIT"; exit 1; }
+      - name: Clippy (smoke feature)
+        run: cargo clippy --locked -p appraiser-app -p appraiser-smoke --features appraiser-app/smoke --all-targets --target-dir target/smoke -- -D warnings
+      - name: Build (smoke feature)
+        run: cargo build --locked -p appraiser-app --features smoke --bin appraiser-tray --target-dir target/smoke
+      - name: Smoke run and faults
+        run: |
+          exe=target/smoke/debug/appraiser-tray.exe
+          go() {
+            out="$1"; shift
+            set +e
+            timeout 300 "$exe" --smoke "$out" "$@"
+            code=$?
+            set -e
+            echo "exit $code"
+            cat "$out/smoke.json" 2>/dev/null || echo "no smoke.json in $out"
+            return $code
+          }
+          go smoke-out/run
+          for f in tao-flag layered hang; do
+            if go "smoke-out/$f" --smoke-fault "$f"; then
+              echo "fault $f did not fail the run"; exit 1
+            fi
+            python -c "import json,sys; r=json.load(open(sys.argv[1], encoding='utf-8')); step={'tao-flag':'fault','layered':'fault','hang':'fault'}[sys.argv[2]]; word={'tao-flag':'visible','layered':'WS_EX_LAYERED','hang':'hang'}[sys.argv[2]]; ok=r['failed_step']==step and word in (r['reason'] or ''); print('fault', sys.argv[2], 'failed at', r['failed_step'], ':', r['reason']); sys.exit(0 if ok else 1)" "smoke-out/$f/smoke.json" "$f"
+          done

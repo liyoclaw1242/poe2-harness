@@ -20,6 +20,9 @@ layout-check = []
 custom-protocol = ["tauri/custom-protocol"]
 # exposes test hooks (a capture marked busy) to this crate's own integration tests
 test-support = ["appraiser-shell/test-support"]
+# the Windows smoke test (docs/research/2026-12-04-appraiser-windows-smoke.md): CI only, never in
+# a release build; adds `appraiser-tray --smoke <out>`
+smoke = ["dep:appraiser-smoke"]
 
 [dependencies]
 appraiser-core = { path = "../appraiser-core" }
@@ -37,6 +40,7 @@ png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 appraiser-win = { path = "../appraiser-win" }
+appraiser-smoke = { path = "../appraiser-smoke", optional = true }
 
 [dev-dependencies]
 appraiser-app = { path = ".", features = ["test-support"] }

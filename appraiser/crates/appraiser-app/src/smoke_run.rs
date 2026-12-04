@@ -1,0 +1,615 @@
+//! `appraiser-tray --smoke <out> [--smoke-fault tao-flag|layered|hang]` (feature `smoke`, CI only;
+//! docs/research/2026-12-04-appraiser-windows-smoke.md). Starts the real application with the
+//! real Windows platform and windows, a decoy "game" window from a copy of this binary, no
+//! network and every file under `<out>`; a sequence thread drives the steps and checks what
+//! Windows reports about the spirit window against the state's frame; a watchdog thread reports a
+//! hang. The report goes to `<out>/smoke.json`; the exit code is 0 only when every gating check
+//! passed. The logic lives in `appraiser_app::smoke`; this file only feeds it.
+
+#[cfg(windows)]
+pub use win::*;
+
+#[cfg(not(windows))]
+mod other {
+    /// The smoke test runs on Windows only.
+    pub fn decoy(_args: &[String]) -> Option<i32> {
+        None
+    }
+    pub fn prepare(args: &[String]) -> Option<super::Dirs> {
+        if args.iter().any(|a| a == "--smoke") {
+            eprintln!("appraiser-tray --smoke: not supported on this platform");
+            std::process::exit(2);
+        }
+        None
+    }
+    pub fn wrap(
+        p: Box<dyn appraiser_shell::platform::Platform>,
+    ) -> Box<dyn appraiser_shell::platform::Platform> {
+        p
+    }
+    pub fn builder_hook<'a>(
+        b: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
+        _label: &str,
+    ) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+        b
+    }
+    pub fn beat() {}
+    pub fn start(
+        _app: tauri::AppHandle,
+        _state: std::sync::Arc<std::sync::Mutex<appraiser_app::AppState>>,
+    ) {
+    }
+}
+
+#[cfg(not(windows))]
+pub use other::*;
+
+/// The folders of a smoke run.
+pub struct Dirs {
+    pub settings_dir: std::path::PathBuf,
+    pub cache_dir: std::path::PathBuf,
+    pub data_dir: std::path::PathBuf,
+}
+
+#[cfg(windows)]
+mod win {
+    use super::Dirs;
+    use appraiser_app::smoke::{
+        self, checks, passed, pixel_checks, poll_until, stable, Check, Expected, Fault, Force,
+        FrontControl, Image, Observed, Report, SmokePlatform, StepRecord, Watch,
+    };
+    use appraiser_app::{bridge, AppState};
+    use appraiser_shell::hotkeys::HotkeySlot;
+    use appraiser_shell::platform::{Platform, Point, Rect};
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::process::Child;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Manager, WebviewWindow};
+
+    struct Ctx {
+        out: PathBuf,
+        fault: Option<Fault>,
+        control: Arc<FrontControl>,
+        decoy: Mutex<Option<Child>>,
+    }
+
+    static CTX: OnceLock<Ctx> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+    static HEARTBEAT: AtomicU64 = AtomicU64::new(0);
+    static PAINTED: AtomicU64 = AtomicU64::new(0);
+    static REPORT: Mutex<Option<Report>> = Mutex::new(None);
+    static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+
+    fn now() -> u64 {
+        START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
+
+    fn sleep(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn arg(args: &[String], name: &str) -> Option<String> {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    }
+
+    /// `--smoke-decoy <parent pid>`: the decoy window (from the copy named like the game).
+    pub fn decoy(args: &[String]) -> Option<i32> {
+        let pid = arg(args, "--smoke-decoy")?;
+        let pid: u32 = pid.parse().unwrap_or(0);
+        Some(appraiser_smoke::run_decoy(
+            appraiser_shell::game::POE2_TITLE,
+            pid,
+        ))
+    }
+
+    /// Sets up a smoke run when `--smoke <out>` is given: the folders, a data pack, the
+    /// settings, the decoy. Exits with 2 on a setup error.
+    pub fn prepare(args: &[String]) -> Option<Dirs> {
+        let out = PathBuf::from(arg(args, "--smoke")?);
+        let fault = arg(args, "--smoke-fault").map(|f| {
+            Fault::parse(&f).unwrap_or_else(|| {
+                eprintln!("unknown fault {f}");
+                std::process::exit(2);
+            })
+        });
+        START.get_or_init(Instant::now);
+        let r = (|| -> Result<Dirs, String> {
+            let _ = std::fs::remove_dir_all(&out);
+            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            let out = out.canonicalize().map_err(|e| e.to_string())?;
+            let dirs = Dirs {
+                settings_dir: out.join("settings"),
+                cache_dir: out.join("cache"),
+                data_dir: out.join("data"),
+            };
+            appraiser_data::write_pack_full(
+                &dirs.data_dir,
+                &appraiser_data::testpack::stats(),
+                &appraiser_data::testpack::mods(),
+                &appraiser_data::testpack::bases(),
+                &[],
+                &appraiser_core::pack::Meta {
+                    schema_version: appraiser_core::pack::SCHEMA_VERSION,
+                    pob_commit: "smoke".into(),
+                    generated_at: "smoke".into(),
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            let mut s = appraiser_shell::settings::Settings {
+                ui_language: "en".into(),
+                update_check: false,
+                ..Default::default()
+            };
+            s.leagues.insert("intl".into(), "Smoke League".into());
+            appraiser_shell::settings::save(&dirs.settings_dir, &s).map_err(|e| e.to_string())?;
+            // the decoy: this binary copied under the game's executable name
+            appraiser_smoke::allow_foreground();
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let copy = out.join(appraiser_shell::game::POE_PROCESSES[1]);
+            std::fs::copy(&exe, &copy).map_err(|e| e.to_string())?;
+            let child = std::process::Command::new(&copy)
+                .args(["--smoke-decoy", &std::process::id().to_string()])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let _ = CTX.set(Ctx {
+                out: out.clone(),
+                fault,
+                control: Arc::new(FrontControl::default()),
+                decoy: Mutex::new(Some(child)),
+            });
+            Ok(dirs)
+        })();
+        match r {
+            Ok(d) => Some(d),
+            Err(e) => {
+                eprintln!("smoke setup failed: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    /// The real platform behind the foreground wrapper (binding edit 3).
+    pub fn wrap(p: Box<dyn Platform>) -> Box<dyn Platform> {
+        match CTX.get() {
+            Some(c) => Box::new(SmokePlatform {
+                inner: p,
+                control: c.control.clone(),
+            }),
+            None => p,
+        }
+    }
+
+    /// Every web view's data under `<out>`, and the spirit page's painted signal.
+    pub fn builder_hook<'a>(
+        b: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
+        label: &str,
+    ) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+        let Some(c) = CTX.get() else {
+            return b;
+        };
+        let b = b.data_directory(c.out.join("webview"));
+        if label != "spirit" {
+            return b;
+        }
+        b.on_document_title_changed(|_, title| {
+            if let Some(n) = title.strip_prefix("SMOKE-PAINTED ") {
+                if let Ok(n) = n.trim().parse::<u64>() {
+                    PAINTED.store(n, Ordering::Relaxed);
+                }
+            }
+        })
+    }
+
+    /// The timer ticked (the watchdog's heartbeat).
+    pub fn beat() {
+        HEARTBEAT.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Starts the watchdog and the sequence (after the timer runs).
+    pub fn start(app: AppHandle, state: Arc<Mutex<AppState>>) {
+        let Some(c) = CTX.get() else {
+            return;
+        };
+        let mut w = Watch::default();
+        w.start_step("startup", now());
+        w.last_beat_change_ms = now();
+        *WATCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
+        *REPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Report {
+            fault: c.fault,
+            ..Report::default()
+        });
+        std::thread::spawn(watchdog);
+        std::thread::spawn(move || sequence(app, state));
+    }
+
+    /// Writes the report, ends the decoy and exits.
+    fn finish(report: &Report) -> ! {
+        if let Some(c) = CTX.get() {
+            let text = serde_json::to_string_pretty(&report.to_json()).unwrap_or_default();
+            let _ = std::fs::write(c.out.join("smoke.json"), &text);
+            println!("{text}");
+            if let Some(mut d) = c.decoy.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = d.kill();
+            }
+        }
+        std::process::exit(report.exit_code());
+    }
+
+    /// The watchdog (binding edit 2): reads only atomics and its own data; on a hang it writes
+    /// the report so far and exits 1.
+    fn watchdog() {
+        loop {
+            sleep(100);
+            let verdict = {
+                let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+                w.as_mut()
+                    .and_then(|w| {
+                        smoke::watchdog_verdict(w, now(), HEARTBEAT.load(Ordering::Relaxed))
+                    })
+                    .map(|why| (w.as_ref().map(|w| w.step.clone()).unwrap_or_default(), why))
+            };
+            if let Some((step, why)) = verdict {
+                let mut r = match REPORT.try_lock() {
+                    Ok(g) => g.clone().unwrap_or_default(),
+                    Err(_) => Report::default(),
+                };
+                r.fail(&step, &why);
+                finish(&r);
+            }
+        }
+    }
+
+    fn rect_of(b: appraiser_smoke::Bounds) -> Rect {
+        Rect {
+            left: b.left,
+            top: b.top,
+            right: b.right,
+            bottom: b.bottom,
+        }
+    }
+
+    fn observe(hwnd: isize) -> Observed {
+        let p = appraiser_smoke::probe(hwnd);
+        Observed {
+            visible: p.visible,
+            ex_style: p.ex_style,
+            rect: p.rect.map(rect_of),
+            region_box: p.region_box.map(rect_of),
+            frame_bounds: p.frame_bounds.map(rect_of),
+            foreground_is_spirit: p.foreground_is_window,
+            child_visible: p.child_visible,
+            painted: None,
+            tao_visible: None,
+        }
+    }
+
+    /// What one step does to the application, and what it asks of the checks.
+    struct Plan {
+        painted: bool,
+        focus: bool,
+    }
+
+    fn lock(state: &Arc<Mutex<AppState>>) -> std::sync::MutexGuard<'_, AppState> {
+        state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn settings(state: &Arc<Mutex<AppState>>, patch: serde_json::Value) {
+        let _ = bridge::set_settings(&mut lock(state), patch);
+    }
+
+    /// Carries out a step's action.
+    fn act(
+        step: &str,
+        app: &AppHandle,
+        w: &WebviewWindow,
+        hwnd: isize,
+        state: &Arc<Mutex<AppState>>,
+        c: &Ctx,
+        last_force: &mut Force,
+    ) -> Plan {
+        let plain = Plan {
+            painted: false,
+            focus: false,
+        };
+        match step {
+            "startup" => Plan {
+                painted: true,
+                focus: false,
+            },
+            smoke::FAULT_STEP => {
+                match c.fault {
+                    Some(Fault::TaoFlag) => {
+                        // a tao flag setter after a raw show: tao re-applies its copy of the flags
+                        let _ = w.set_focusable(true);
+                        let _ = w.set_focusable(false);
+                    }
+                    Some(Fault::Layered) => {
+                        let _ = w.run_on_main_thread(move || appraiser_smoke::fault_layered(hwnd));
+                    }
+                    Some(Fault::Hang) => {
+                        // the state lock is never released: the timer stops ticking
+                        std::mem::forget(lock(state));
+                        loop {
+                            sleep(1000);
+                        }
+                    }
+                    None => {}
+                }
+                plain
+            }
+            "bubble-open" => {
+                let _ = lock(state).open_item(smoke::ITEM_RARE);
+                Plan {
+                    painted: true,
+                    focus: false,
+                }
+            }
+            "details-expanded" => {
+                let _ = bridge::act(
+                    &mut lock(state),
+                    json!({"action": "spirit_details", "open": true}),
+                );
+                Plan {
+                    painted: true,
+                    focus: false,
+                }
+            }
+            "details-collapsed" => {
+                let _ = bridge::act(
+                    &mut lock(state),
+                    json!({"action": "spirit_details", "open": false}),
+                );
+                plain
+            }
+            "bubble-replaced" => {
+                let _ = lock(state).open_item(smoke::ITEM_RARE_B);
+                plain
+            }
+            "error-bubble" => {
+                let _ = lock(state).open_item(smoke::ITEM_ERROR);
+                plain
+            }
+            "close" => {
+                let _ = bridge::act(&mut lock(state), json!({"action": "close"}));
+                plain
+            }
+            "hidden" => {
+                *last_force = c.control.force();
+                c.control.set(Force::Other);
+                plain
+            }
+            "shown-again" => {
+                c.control.set(*last_force);
+                plain
+            }
+            s if s.starts_with("anchor-") => {
+                settings(state, json!({"spirit_anchor": &s["anchor-".len()..]}));
+                plain
+            }
+            "language-zh" => {
+                settings(state, json!({"ui_language": "zh-TW"}));
+                plain
+            }
+            "language-en" => {
+                settings(state, json!({"ui_language": "en"}));
+                plain
+            }
+            "focus" => {
+                let _ = lock(state).open_item(smoke::ITEM_RARE);
+                sleep(300);
+                let _ = lock(state).hotkey_slot_pressed(HotkeySlot::Focus);
+                // the page competes for the state lock while the focus call runs
+                let _ = w.eval(
+                    "for (let i = 0; i < 50; i++) { window.__TAURI__.core.invoke('get_view').catch(() => {}); }",
+                );
+                Plan {
+                    painted: false,
+                    focus: true,
+                }
+            }
+            "focus-restored" => {
+                let focused =
+                    lock(state).focus_state() == appraiser_shell::focus::FocusState::Panel;
+                if focused {
+                    let _ = lock(state).hotkey_slot_pressed(HotkeySlot::Focus);
+                }
+                let _ = app;
+                plain
+            }
+            _ => plain,
+        }
+    }
+
+    fn ask_painted(w: &WebviewWindow, token: u64) {
+        let _ = w.eval(format!(
+            "requestAnimationFrame(() => requestAnimationFrame(() => {{ document.title = 'SMOKE-PAINTED {token}'; }}))"
+        ));
+    }
+
+    fn run_step(
+        step: &str,
+        app: &AppHandle,
+        state: &Arc<Mutex<AppState>>,
+        c: &Ctx,
+        token: &mut u64,
+        last_force: &mut Force,
+    ) -> StepRecord {
+        let started = now();
+        let fail = |why: String| StepRecord {
+            name: step.to_string(),
+            pass: false,
+            ms: now() - started,
+            checks: vec![Check {
+                name: "setup".into(),
+                pass: false,
+                gating: true,
+                detail: why,
+            }],
+        };
+        let Some(w) = app.get_webview_window("spirit") else {
+            return fail("no spirit window".into());
+        };
+        let Some(&hwnd) = super::super::SPIRIT_HWND.get() else {
+            return fail("no spirit window handle".into());
+        };
+        if step == "startup" {
+            // the decoy in front, or the classification injected (binding edits 3 and 4)
+            let (seen, _, _) = poll_until(&now, &sleep, smoke::DECOY_WAIT_MS, 100, || {
+                (c.control.real_game_seen(), ())
+            });
+            if !seen {
+                c.control.set(Force::Game);
+                *last_force = Force::Game;
+            }
+        }
+        if step == "quit" {
+            return StepRecord {
+                name: step.into(),
+                pass: true,
+                ms: 0,
+                checks: Vec::new(),
+            };
+        }
+        let plan = act(step, app, &w, hwnd, state, c, last_force);
+        if plan.painted {
+            *token += 1;
+            ask_painted(&w, *token);
+        }
+        let want = *token;
+        let mut last_ask = now();
+        let deadline = smoke::deadline_ms(step);
+        let (ok, (obs, exp), _) = poll_until(&now, &sleep, deadline, smoke::POLL_MS, || {
+            let frame = lock(state).spirit_frame();
+            let Some(f) = frame else {
+                return (false, (Observed::default(), None));
+            };
+            let mut o = observe(hwnd);
+            if plan.painted {
+                let got = PAINTED.load(Ordering::Relaxed) >= want;
+                o.painted = Some(got);
+                if !got && now() - last_ask > 1000 {
+                    ask_painted(&w, want);
+                    last_ask = now();
+                }
+            }
+            let e = Expected::from_frame(&f, plan.focus);
+            let mut cs = checks(&o, &e);
+            if plan.focus {
+                cs.push(focus_check(&o, state));
+            }
+            (passed(&cs), (o, Some(e)))
+        });
+        let Some(exp) = exp else {
+            return fail("the spirit does not present".into());
+        };
+        let mut obs = obs;
+        obs.tao_visible = w.is_visible().ok();
+        let mut cs = checks(&obs, &exp);
+        if plan.focus {
+            cs.push(focus_check(&obs, state));
+        }
+        if ok {
+            // no resize loop: the same rectangle in three samples
+            let mut samples = Vec::new();
+            for i in 0..3 {
+                if i > 0 {
+                    sleep(smoke::STABLE_SAMPLE_MS);
+                }
+                samples.push(observe(hwnd).rect);
+            }
+            cs.push(stable(&samples));
+            // the pixels, once the window has settled
+            if let Some(r) = obs.rect.or(Some(exp.rect)) {
+                cs.extend(pixels(r, state, exp.visible));
+            }
+        }
+        StepRecord {
+            name: step.to_string(),
+            pass: passed(&cs),
+            ms: now() - started,
+            checks: cs,
+        }
+    }
+
+    /// Ctrl+F1 on a runner: the spirit takes the foreground, or the refusal resets the focus state
+    /// (never a stuck state).
+    fn focus_check(o: &Observed, state: &Arc<Mutex<AppState>>) -> Check {
+        let focused = lock(state).focus_state() == appraiser_shell::focus::FocusState::Panel;
+        let ok = o.foreground_is_spirit || !focused;
+        Check {
+            name: "focus".into(),
+            pass: ok,
+            gating: true,
+            detail: format!(
+                "spirit in front {}, focus state {}",
+                o.foreground_is_spirit,
+                if focused { "panel" } else { "game" }
+            ),
+        }
+    }
+
+    fn pixels(window: Rect, state: &Arc<Mutex<AppState>>, visible: bool) -> Vec<Check> {
+        let Some(f) = lock(state).spirit_frame() else {
+            return Vec::new();
+        };
+        let m = 12;
+        let area = appraiser_smoke::Bounds {
+            left: window.left - m,
+            top: window.top - m,
+            right: window.right + m,
+            bottom: window.bottom + m,
+        };
+        let Some(px) = appraiser_smoke::capture(area) else {
+            return vec![Check {
+                name: "capture".into(),
+                pass: false,
+                gating: false,
+                detail: "capture unavailable: the screen could not be read".into(),
+            }];
+        };
+        let img = Image {
+            origin: Point {
+                x: area.left,
+                y: area.top,
+            },
+            width: area.right - area.left,
+            height: area.bottom - area.top,
+            px,
+        };
+        pixel_checks(&img, window, &f.region, visible, appraiser_smoke::DECOY_RGB)
+    }
+
+    fn sequence(app: AppHandle, state: Arc<Mutex<AppState>>) {
+        let Some(c) = CTX.get() else {
+            return;
+        };
+        let mut token = 0u64;
+        let mut last_force = Force::Real;
+        for step in smoke::steps(c.fault) {
+            if let Some(w) = WATCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                w.start_step(step, now());
+            }
+            let rec = run_step(step, &app, &state, c, &mut token, &mut last_force);
+            let failed = !rec.pass;
+            let mut g = REPORT.lock().unwrap_or_else(|e| e.into_inner());
+            let r = g.get_or_insert_with(Report::default);
+            r.record(rec);
+            r.foreground = if c.control.injected() || !c.control.real_game_seen() {
+                "injected".into()
+            } else {
+                "decoy".into()
+            };
+            if failed || step == "quit" {
+                let r = r.clone();
+                drop(g);
+                finish(&r);
+            }
+        }
+    }
+}
