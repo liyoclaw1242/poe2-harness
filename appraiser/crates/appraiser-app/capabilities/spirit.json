@@ -1,0 +1,15 @@
+{
+  "identifier": "spirit",
+  "description": "The spirit window: the panel's commands only (the spirit spec, SP10).",
+  "local": true,
+  "windows": [
+    "spirit"
+  ],
+  "permissions": [
+    "allow-get-view",
+    "allow-act",
+    "allow-get-strings",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

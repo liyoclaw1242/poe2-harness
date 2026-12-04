@@ -1,6 +1,7 @@
 //! Window definitions as data (UI9, LK5). The binary builds every window from this list.
 
 use appraiser_shell::overlay::PanelMode;
+use appraiser_shell::spirit::{Presenter, SPIRIT_H, SPIRIT_W};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowDef {
@@ -19,6 +20,8 @@ pub struct WindowDef {
     /// Built when first shown and destroyed when closed (round (r) LW1); eager windows are built at
     /// start-up and hidden when closed.
     pub lazy: bool,
+    /// A transparent window and page background (the spirit, S-A); false for every other window.
+    pub transparent: bool,
 }
 
 /// The windows in overlay mode (the default).
@@ -43,6 +46,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
         focused: true,
         focusable: true,
         lazy: true,
+        transparent: false,
     };
     let panel = match mode {
         PanelMode::Overlay => WindowDef {
@@ -58,6 +62,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             focused: false,
             focusable: false,
             lazy: false,
+            transparent: false,
         },
         PanelMode::Window => WindowDef {
             lazy: false,
@@ -94,8 +99,41 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             focused: true,
             focusable: true,
             lazy: false,
+            transparent: false,
         },
     ]
+}
+
+/// The spirit window (S-A): borderless, transparent, on top, never focused, out of the taskbar,
+/// built hidden at the spirit's own size; shown with the game.
+pub fn spirit_def() -> WindowDef {
+    WindowDef {
+        label: "spirit",
+        url: "spirit.html",
+        title: "appraiser",
+        width: f64::from(SPIRIT_W),
+        height: f64::from(SPIRIT_H),
+        decorations: false,
+        always_on_top: true,
+        skip_taskbar: true,
+        visible: false,
+        focused: false,
+        focusable: false,
+        lazy: false,
+        transparent: true,
+    }
+}
+
+/// The windows for a presenter (S-F): where the spirit presents, it takes the panel's place;
+/// otherwise the list is `window_defs_for(mode)` unchanged.
+pub fn window_defs_with(mode: PanelMode, presenter: Presenter) -> Vec<WindowDef> {
+    let mut defs = window_defs_for(mode);
+    if presenter == Presenter::Spirit {
+        if let Some(d) = defs.iter_mut().find(|d| d.label == "panel") {
+            *d = spirit_def();
+        }
+    }
+    defs
 }
 
 /// The definition of one window by label, for building a lazy window when it is first shown.

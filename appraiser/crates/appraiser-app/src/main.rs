@@ -10,13 +10,17 @@
 mod layout_check;
 
 use appraiser_app::nav::navigation_allowed;
-use appraiser_app::winspec::{window_def, window_defs, window_defs_for, WindowDef};
+use appraiser_app::spirit::{ignore_cursor_ops, WindowOp};
+use appraiser_app::winspec::{
+    window_def, window_defs, window_defs_for, window_defs_with, WindowDef,
+};
 use appraiser_app::{bridge, AppConfig, AppState, Startup, TransportFactory, WindowRequest};
 use appraiser_net::{ReqwestTransport, SystemClock, Transport};
 use appraiser_shell::hotkeys::HotkeySlot;
 use appraiser_shell::log::LogCategory;
 use appraiser_shell::overlay::PanelMode;
 use appraiser_shell::platform::Platform;
+use appraiser_shell::spirit::Presenter;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -110,7 +114,7 @@ fn localhost(state: tauri::State<'_, Shared>, action: Value) -> Result<Value, St
 }
 
 fn build_window(app: &AppHandle, d: &WindowDef, title: &str) -> tauri::Result<WebviewWindow> {
-    let w = WebviewWindowBuilder::new(app, d.label, WebviewUrl::App(d.url.into()))
+    let b = WebviewWindowBuilder::new(app, d.label, WebviewUrl::App(d.url.into()))
         .title(title)
         .inner_size(d.width, d.height)
         .decorations(d.decorations)
@@ -118,7 +122,11 @@ fn build_window(app: &AppHandle, d: &WindowDef, title: &str) -> tauri::Result<We
         .skip_taskbar(d.skip_taskbar)
         .visible(d.visible)
         .focused(d.focused)
-        .focusable(d.focusable)
+        .focusable(d.focusable);
+    // the spirit (S-A): a transparent window; macOS never builds it (no private API, S-F)
+    #[cfg(not(target_os = "macos"))]
+    let b = b.transparent(d.transparent);
+    let w = b
         .on_navigation(|url| navigation_allowed(url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
@@ -237,17 +245,38 @@ fn show_window(
     }
 }
 
-/// Carries out the state's window requests (FT2, FM1, menu entries).
+/// Applies the spirit window's ignore-cursor change and re-applies its no-activate style after it
+/// (S-A: tao rewrites the extended style), unless the bubble has keyboard focus.
+fn set_spirit_ignore(w: &WebviewWindow, ignore: bool, focused: bool) {
+    for op in ignore_cursor_ops(ignore, focused) {
+        match op {
+            WindowOp::SetIgnoreCursor(on) => {
+                let _ = w.set_ignore_cursor_events(on);
+            }
+            WindowOp::ReapplyNoActivate => {
+                let _ = panel_no_activate(w, true);
+            }
+        }
+    }
+}
+
+/// Carries out the state's window requests (FT2, FM1, menu entries). `presenting` is the window
+/// that shows results: `spirit` where the spirit presents, `panel` otherwise (S-C).
 fn do_window_requests(
     app: &AppHandle,
     state: &Arc<Mutex<AppState>>,
     reqs: Vec<WindowRequest>,
     mode: PanelMode,
+    presenting: &'static str,
 ) {
     for r in reqs {
         match r {
             WindowRequest::FocusPanel => {
-                if let Some(p) = app.get_webview_window("panel") {
+                if let Some(p) = app.get_webview_window(presenting) {
+                    if presenting == "spirit" {
+                        // keyboard focus needs the mouse too: clicks no longer pass through
+                        let _ = p.set_ignore_cursor_events(false);
+                    }
                     if mode == PanelMode::Overlay {
                         let _ = panel_no_activate(&p, false);
                         let _ = p.set_focusable(true);
@@ -256,7 +285,7 @@ fn do_window_requests(
                 }
             }
             WindowRequest::RestoreNoActivate => {
-                if let Some(p) = app.get_webview_window("panel") {
+                if let Some(p) = app.get_webview_window(presenting) {
                     if mode == PanelMode::Overlay {
                         let _ = p.set_focusable(false);
                         let _ = panel_no_activate(&p, true);
@@ -289,9 +318,18 @@ fn run_timer(
     let mut shown = false;
     let mut placed: Option<appraiser_shell::platform::Rect> = None;
     let mut hotkey_at: Option<Instant> = None;
+    let presenting = state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .presenting_label();
+    // the spirit window as last applied: shown, where, clicks passing through (S-A)
+    let mut spirit_shown = false;
+    let mut spirit_rect: Option<appraiser_shell::platform::Rect> = None;
+    let mut spirit_ignore: Option<bool> = None;
+    let mut was_focused = false;
     loop {
         std::thread::sleep(Duration::from_millis(TICK_MS));
-        let (view, open, rect, reqs) = {
+        let (view, open, rect, reqs, frame, focused) = {
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
             for slot in hotkeys
                 .iter()
@@ -310,9 +348,11 @@ fn run_timer(
                 s.panel_open(),
                 s.panel_rect(),
                 s.take_window_requests(),
+                s.spirit_frame(),
+                s.focus_state() == appraiser_shell::focus::FocusState::Panel,
             )
         };
-        do_window_requests(&app, &state, reqs, mode);
+        do_window_requests(&app, &state, reqs, mode, presenting);
         // F1-2: a language switch relabels the tray menu at once
         // round (s) UP3: also when the update entry's label changes
         let lang = view["language"].as_str().unwrap_or("en").to_string();
@@ -332,6 +372,7 @@ fn run_timer(
             // the windows' own titles follow too
             for (label, key) in [
                 ("panel", "window.panel"),
+                ("spirit", "window.spirit"),
                 ("paste", "window.paste"),
                 ("settings", "window.settings"),
                 ("log", "window.log"),
@@ -349,6 +390,44 @@ fn run_timer(
                 shown = false;
             }
             last_view = view;
+        }
+        // the spirit presents (S-A, S-C): place, show or hide, and the click-through state
+        if let Some(f) = frame {
+            let Some(w) = app.get_webview_window("spirit") else {
+                continue;
+            };
+            if spirit_rect != Some(f.rect) {
+                let r = f.rect;
+                let _ = w.set_position(tauri::PhysicalPosition::new(r.left, r.top));
+                let _ = w.set_size(tauri::PhysicalSize::new(
+                    r.width() as u32,
+                    r.height() as u32,
+                ));
+                spirit_rect = Some(r);
+            }
+            if f.visible != spirit_shown {
+                let _ = if f.visible { w.show() } else { w.hide() };
+                spirit_shown = f.visible;
+            }
+            // the focus toggle set the mouse state itself; apply ours again once focus returns
+            if focused != was_focused {
+                spirit_ignore = None;
+                was_focused = focused;
+            }
+            if spirit_ignore != Some(f.ignore_cursor) && !focused {
+                set_spirit_ignore(&w, f.ignore_cursor, focused);
+                spirit_ignore = Some(f.ignore_cursor);
+            }
+            if open {
+                if let Some(t) = hotkey_at.take() {
+                    let ms = t.elapsed().as_millis();
+                    state.lock().unwrap_or_else(|e| e.into_inner()).log_event(
+                        LogCategory::Hotkey,
+                        &format!("hotkey to bubble shown: {ms} ms"),
+                    );
+                }
+            }
+            continue;
         }
         let Some(panel) = app.get_webview_window("panel") else {
             continue;
@@ -532,6 +611,7 @@ fn main() {
         }
     };
     let mode = state.lock().unwrap_or_else(|e| e.into_inner()).panel_mode();
+    let presenter = state.lock().unwrap_or_else(|e| e.into_inner()).presenter();
     let timer_state = state.clone();
     let tray_state = state.clone();
     let built = tauri::Builder::default()
@@ -553,14 +633,20 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
-            let defs = match mode {
-                PanelMode::Overlay => window_defs(),
-                PanelMode::Window => window_defs_for(mode),
+            let defs = match (mode, presenter) {
+                // the spirit takes the panel's place (S-F, owner decision D1)
+                (_, Presenter::Spirit) => window_defs_with(mode, presenter),
+                (PanelMode::Overlay, Presenter::Panel) => window_defs(),
+                (PanelMode::Window, Presenter::Panel) => window_defs_for(mode),
             };
-            // round (r) LW1: only the eager windows (panel, menu) exist from the start
+            // round (r) LW1: only the eager windows (panel or spirit, menu) exist from the start
             for d in defs.into_iter().filter(|d| !d.lazy) {
                 let w = build_window(&handle, &d, d.title)?;
-                if d.label == "panel" && mode == PanelMode::Overlay {
+                if d.label == "spirit" {
+                    // S-A: clicks pass through until the cursor is over the spirit
+                    set_spirit_ignore(&w, true, false);
+                }
+                if (d.label == "panel" && mode == PanelMode::Overlay) || d.label == "spirit" {
                     if let Err(e) = panel_no_activate(&w, true) {
                         timer_state
                             .lock()

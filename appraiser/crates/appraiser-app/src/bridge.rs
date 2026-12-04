@@ -14,6 +14,7 @@ use appraiser_shell::model::{
     SearchOptionsView,
 };
 use appraiser_shell::overlay::PanelMode;
+use appraiser_shell::spirit::Presenter;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -134,6 +135,17 @@ pub enum UiAction {
     UpdateOpen,
     UpdateSkip,
     UpdateLater,
+    /// The spirit spec (S-A): the collapsed bubble's size in CSS pixels and the page's pixel
+    /// ratio, range-checked in Rust.
+    SpiritSize {
+        w: f64,
+        h: f64,
+        scale: f64,
+    },
+    /// The spirit spec (S-C): Details open or closed.
+    SpiritDetails {
+        open: bool,
+    },
 }
 
 /// Checks that an object has an allowed tag and only that tag's fields.
@@ -950,6 +962,10 @@ pub fn get_view(app: &AppState) -> Value {
         v["need_zh_data"] = json!(true);
     }
     v["focused"] = json!(app.focus_state() == FocusState::Panel);
+    // the spirit spec (S-B, S-C): only where the spirit presents
+    if let Some(sp) = app.spirit_view() {
+        v["spirit"] = sp;
+    }
     v["mode"] = json!(match app.panel_mode() {
         PanelMode::Overlay => "overlay",
         PanelMode::Window => "window",
@@ -1059,6 +1075,8 @@ pub fn parse_action(app: &AppState, action: Value) -> Result<UiAction, String> {
             ("update_open", &[]),
             ("update_skip", &[]),
             ("update_later", &[]),
+            ("spirit_size", &["w", "h", "scale"]),
+            ("spirit_details", &["open"]),
         ],
     )?;
     let a: UiAction = serde_json::from_value(action).map_err(|e| format!("bad action: {e}"))?;
@@ -1179,6 +1197,11 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::UpdateOpen => return update_choice(app, "open"),
         UiAction::UpdateSkip => return update_choice(app, "skip"),
         UiAction::UpdateLater => return update_choice(app, "later"),
+        // the spirit's size and pixel ratio arrive with or without an item (S-A)
+        UiAction::SpiritSize { w, h, scale } => {
+            app.spirit_size(w, h, scale)?;
+            return Ok(get_view(app));
+        }
         _ => {}
     }
     if app.panel().is_none() {
@@ -1195,9 +1218,15 @@ pub fn act(app: &mut AppState, action: Value) -> Result<Value, String> {
         UiAction::Close => app.act(PanelAction::Close),
         UiAction::Pin => app.pin(),
         UiAction::FocusGame => app.focus_game(),
+        // the spirit stays at its anchor in this round (owner decision D4)
+        UiAction::DragTo { .. } if app.presenter() == Presenter::Spirit => {
+            return Err("the spirit is not dragged; choose its position in the settings".into());
+        }
         UiAction::DragTo { x, y } => {
             app.drag_to(x, y);
         }
+        UiAction::SpiritDetails { open } => app.spirit_details(open)?,
+        UiAction::SpiritSize { .. } => {}
         UiAction::SetLeague { league } => app.choose_league(&league)?,
         UiAction::RefreshLeagues => app.refresh_leagues(),
         UiAction::RefreshData { realm } => app.refresh_data(&realm)?,

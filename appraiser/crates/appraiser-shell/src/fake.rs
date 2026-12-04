@@ -66,6 +66,8 @@ pub struct FakePlatform {
     pub send_error: Option<String>,
     /// Every URL opened, shared with the test that keeps a clone (N3).
     pub opened_log: std::sync::Arc<Mutex<Vec<String>>>,
+    /// The spirit spec: answers `spirit_capable` (false by default, as on macOS).
+    pub spirit: bool,
 }
 
 impl FakePlatform {
@@ -194,5 +196,8 @@ impl Platform for FakePlatform {
     fn open_folder(&mut self, path: &std::path::Path) -> Result<(), String> {
         self.folders.push(path.to_path_buf());
         Ok(())
+    }
+    fn spirit_capable(&self) -> bool {
+        self.spirit
     }
 }

@@ -459,6 +459,15 @@ export const SETTINGS_FIELDS = [
   { name: "locked_hotkey", label: "set.locked_hotkey", help: "help.locked_hotkey", kind: "hotkey" },
   { name: "focus_hotkey", label: "set.focus_hotkey", help: "help.focus_hotkey", kind: "hotkey" },
   { name: "panel_mode", label: "set.panel_mode", help: "help.panel_mode", options: { overlay: "opt.panel_mode.overlay", window: "opt.panel_mode.window" } },
+  // the spirit (docs/research/2026-12-04-appraiser-spirit.md, S-E)
+  {
+    name: "spirit_anchor",
+    label: "set.spirit_anchor",
+    help: "help.spirit_anchor",
+    options: { tl: "opt.spirit_anchor.tl", tr: "opt.spirit_anchor.tr", bl: "opt.spirit_anchor.bl", br: "opt.spirit_anchor.br", rm: "opt.spirit_anchor.rm" },
+  },
+  { name: "spirit_motion", label: "set.spirit_motion", help: "help.spirit_motion", options: { calm: "opt.spirit_motion.calm", off: "opt.spirit_motion.off" } },
+  { name: "spirit_linger_s", label: "set.spirit_linger_s", help: "help.spirit_linger_s", kind: "number", min: 0, max: 60 },
   { name: "theme", label: "set.theme", help: "help.theme", options: { dark: "opt.theme.dark", light: "opt.theme.light", slate: "opt.theme.slate", sand: "opt.theme.sand" } },
   { name: "accent", label: "set.accent", help: "help.accent", kind: "text" },
   { name: "font_size", label: "set.font_size", help: "help.font_size", kind: "number", min: 10, max: 24 },

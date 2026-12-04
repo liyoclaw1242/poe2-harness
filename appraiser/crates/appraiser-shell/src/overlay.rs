@@ -49,6 +49,12 @@ impl Overlay {
     pub fn open(&mut self, rect: Rect) -> Option<CloseReason> {
         self.rect.replace(rect).map(|_| CloseReason::Replaced)
     }
+    /// A new size or place for an open panel (the spirit's bubble, S-C); nothing when closed.
+    pub fn resize(&mut self, rect: Rect) {
+        if self.rect.is_some() {
+            self.rect = Some(rect);
+        }
+    }
     /// The close button.
     pub fn close(&mut self) -> Option<CloseReason> {
         self.locked = false;

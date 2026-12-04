@@ -40,7 +40,7 @@ pub const ENGINE_IDLE_MINUTES: [u32; 4] = [0, 10, 30, 60];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 29] = [
+pub const FIELDS: [&str; 32] = [
     "realm",
     "leagues",
     "status",
@@ -70,6 +70,9 @@ pub const FIELDS: [&str; 29] = [
     "update_check",
     "update_skip",
     "engine_idle_minutes",
+    "spirit_anchor",
+    "spirit_motion",
+    "spirit_linger_s",
 ];
 
 /// The English sentence of a field error (the localhost API and the log); the tray renders
@@ -293,6 +296,11 @@ pub fn apply_patch_typed(
                 "update_skip" => s.update_skip = version_or_empty(v)?,
                 "engine_idle_minutes" => {
                     s.engine_idle_minutes = int_one_of(v, &ENGINE_IDLE_MINUTES)?
+                }
+                "spirit_anchor" => s.spirit_anchor = one_of(v, &crate::spirit::ANCHORS)?,
+                "spirit_motion" => s.spirit_motion = one_of(v, &crate::spirit::MOTIONS)?,
+                "spirit_linger_s" => {
+                    s.spirit_linger_s = int_in(v, 0, i64::from(crate::spirit::LINGER_MAX_S))? as u32
                 }
                 "price_currency" => {
                     s.price_currency = one_of(v, &appraiser_core::query::PRICE_CURRENCIES)?

@@ -206,7 +206,7 @@ const NINE: [&str; 11] = [
 
 #[test]
 fn c4_3_each_window_has_exactly_its_commands() {
-    let want: [(&str, &[&str]); 5] = [
+    let want: [(&str, &[&str]); 6] = [
         // F1-3 (deliberate update): every window gets get_strings; the settings window alone
         // gets the owner's set_background
         ("panel", &["get_view", "act", "get_strings"]),
@@ -226,6 +226,8 @@ fn c4_3_each_window_has_exactly_its_commands() {
         ),
         ("log", &["get_log", "get_strings"]),
         ("menu", &["get_view", "menu_action", "get_strings"]),
+        // the spirit spec SP10 (deliberate update): the spirit window has the panel's commands
+        ("spirit", &["get_view", "act", "get_strings"]),
     ];
     let dir = crate_dir().join("capabilities");
     let mut seen = BTreeSet::new();
@@ -256,7 +258,7 @@ fn c4_3_each_window_has_exactly_its_commands() {
         exp.sort();
         assert_eq!(got, exp, "{w}");
     }
-    assert_eq!(seen.len(), 5);
+    assert_eq!(seen.len(), 6);
 }
 
 #[test]

@@ -381,6 +381,54 @@ English client items only for now (Traditional Chinese items come later).
   `--layout-check <lang> settings` measures the settings window with the main-skill picker;
   `--layout-check <lang> jewel` measures the panel with a five-row jewel result.
 
+## The spirit: a particle-spirit butler in place of the cursor panel (Windows)
+
+docs/research/2026-12-04-appraiser-spirit.md. In overlay mode on Windows the cursor panel is
+gone: a capture's result comes from the spirit, an original character of glowing motes drawn by
+the app's own CSS (no image file, no game art). There is no AI behind it: every sentence is a
+fixed template of the string tables filled with values the panel already shows.
+
+- **The spirit window** is borderless, transparent, always on top, never focused and not in the
+  taskbar. It is shown while PoE2 is in front (checked every 250 ms with the hotkeys), kept while
+  one of the app's own windows is in front, and hidden for any other program. It sits at
+  `spirit_anchor` — `tl`, `tr`, `bl`, `br` or `rm` (the right edge's middle, the default) — 16 px
+  from the edges of the work area of the monitor of the last capture. It cannot be dragged in
+  this round. Clicks pass through: the window ignores the cursor except while the cursor is over
+  the spirit or the bubble (checked every 50 ms), and the no-activate style is set again after
+  every change, so the game keeps keyboard focus.
+- **Looks**: teal and slowly drifting (ready, a result shown); bright teal with orbiting motes (a
+  search in flight, a rate-limit wait, PoB calculating); amber (no listings, an error, a stop,
+  something to do). `spirit_motion` is `calm` (30 motes, transforms and opacity only, resting
+  20 s after the last change and whenever the window is hidden) or `off`; the system's reduced
+  motion always stops it.
+- **The bubble** opens with each capture toward the screen centre: a state label, one sentence
+  (the lowest and median price of the first listings line, the poe.ninja or exchange price, the
+  compare's first row in one line with the largest resistance change — a tie goes to fire, cold,
+  lightning, chaos — an error as today's message, a busy or wait line), and Search (when the item
+  waits for it), Trade, Copy link, Details, Report and Close. **Details** grows the bubble into the
+  whole panel (the same tree as the panel), where filters, Search, the focus hotkey and locking
+  work as before. It closes on Close, on Esc, on the next capture, or `spirit_linger_s` seconds
+  (0–60, 6 by default; 0 keeps it) after Ctrl is released with the cursor outside it; a locked
+  bubble (Ctrl+F3 or Pin) stays. The sentences say nothing about which item to take.
+- **Window mode and macOS** keep the panel window unchanged. The spirit window has the panel's
+  commands only (`get_view`, `act`, `get_strings`, the `view` event); the Content-Security-Policy
+  is unchanged.
+- `--layout-check <lang> spirit`, `spirit-error` and `spirit-details` (each optionally `:360` for
+  the bubble's width) measure the bubble with a long Chinese item name, a long error line, and the
+  whole panel inside it.
+
+Owner's checks on Windows for the spirit:
+
+1. The spirit appears at the chosen position when the game is in front, stays when the settings
+   window is in front, and hides when another program is.
+2. Clicks on the game around the spirit reach the game; after clicking the spirit or the bubble,
+   the game still has keyboard focus.
+3. Ctrl+F2 over an item: a bubble with one sentence within about 150 ms (`hotkey to bubble
+   shown: N ms` in `tray.log`); Details shows the whole panel and grows toward the screen centre.
+4. Changing the spirit's position in the settings moves it at once; it survives a restart.
+5. With motion `calm`, no visible frame-rate drop in the game; with `off`, the spirit is still.
+6. The bubble closes 6 s after Ctrl is released with the cursor away, and stays when locked.
+
 ## After a game patch
 
 The tool has no automatic update; it keeps working, degraded and honest about it, with what can be

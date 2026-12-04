@@ -1,0 +1,71 @@
+/* The spirit (docs/research/2026-12-04-appraiser-spirit.md, S-A to S-C): our own particle
+   spirit drawn with CSS only, no image file. Every animation is on a `.spirit` element and uses
+   transforms and opacity only; 30 motes; paused, off and reduced motion stop them (S-B). The
+   window is transparent: only the spirit and the bubble are drawn. */
+html.spirit-root, body.spirit-page { background: transparent; }
+body.spirit-page { padding: 0; margin: 0; overflow: hidden; }
+.stage { position: fixed; inset: 0; display: flex; gap: 8px; }
+.stage.anchor-tr, .stage.anchor-br, .stage.anchor-rm { flex-direction: row-reverse; }
+.stage.anchor-tl, .stage.anchor-bl { flex-direction: row; }
+.stage.anchor-tl, .stage.anchor-tr { align-items: flex-start; }
+.stage.anchor-bl, .stage.anchor-br { align-items: flex-end; }
+.stage.anchor-rm { align-items: center; }
+.spirit { position: relative; flex: none; width: 120px; height: 150px; --sp: #6fe3d2; }
+.spirit.look-busy { --sp: #9fefff; }
+.spirit.look-attention { --sp: #f2b45a; }
+.spirit .core { position: absolute; left: 32px; top: 30px; width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(circle, var(--sp) 0%, transparent 70%); opacity: 0.8; animation: sp-pulse 3.2s ease-in-out infinite; }
+.spirit .eye { position: absolute; top: 58px; width: 8px; height: 3px; border-radius: 2px; background: #f4fffd; }
+.spirit .eye.left { left: 49px; }
+.spirit .eye.right { left: 64px; }
+.spirit .orbit, .spirit .tail { position: absolute; inset: 0; transform-origin: 60px 62px; }
+.spirit .m { position: absolute; display: block; border-radius: 50%; background: var(--sp); box-shadow: 0 0 6px var(--sp); animation-name: sp-drift; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+.spirit.look-busy .orbit { animation: sp-spin 2.4s linear infinite; }
+.spirit.look-busy .m { animation-duration: 1.1s; }
+.stage.paused .spirit .m, .stage.paused .spirit .core, .stage.paused .spirit .orbit { animation-play-state: paused; }
+.stage.motion-off .spirit .m, .stage.motion-off .spirit .core, .stage.motion-off .spirit .orbit { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .spirit .m, .spirit .core, .spirit .orbit { animation: none; }
+}
+@keyframes sp-drift { 0% { transform: translate(0, 0); opacity: 0.3; } 50% { transform: translate(2px, -6px); opacity: 1; } 100% { transform: translate(0, 0); opacity: 0.3; } }
+@keyframes sp-pulse { 0%, 100% { transform: scale(1); opacity: 0.8; } 50% { transform: scale(1.12); opacity: 1; } }
+@keyframes sp-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+/* the bubble: the panel's theme, accent, font size, opacity and background (S-E) */
+.bubble { flex: none; max-height: 100vh; overflow-y: auto; position: relative; isolation: isolate; box-sizing: border-box; width: var(--panel-width); padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); opacity: var(--panel-opacity); overflow-x: hidden; }
+.bubble::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background-image: var(--bg-image); background-size: cover; background-position: center; opacity: var(--bg-brightness); }
+.bubble[hidden] { display: none; }
+.bubble.expanded { height: 560px; overflow-y: auto; }
+.bubble .state-label { margin: 0 0 4px; color: var(--accent); font-size: 0.85em; letter-spacing: .04em; }
+.bubble .line { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.bubble .buttons { margin-top: 8px; }
+.bubble .details { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+/* each mote's place, size, and timing (generated once; positions only, no per-node style) */
+.spirit .orbit .m:nth-child(1) { left: 65.2px; top: 61.0px; width: 2px; height: 2px; animation-duration: 2.2s; animation-delay: -0.0s; }
+.spirit .orbit .m:nth-child(2) { left: 50.5px; top: 67.0px; width: 3px; height: 3px; animation-duration: 2.65s; animation-delay: -0.37s; }
+.spirit .orbit .m:nth-child(3) { left: 59.2px; top: 47.6px; width: 4px; height: 4px; animation-duration: 3.1s; animation-delay: -0.74s; }
+.spirit .orbit .m:nth-child(4) { left: 69.0px; top: 72.6px; width: 2px; height: 2px; animation-duration: 3.55s; animation-delay: -1.11s; }
+.spirit .orbit .m:nth-child(5) { left: 40.1px; top: 57.6px; width: 3px; height: 3px; animation-duration: 4.0s; animation-delay: -1.48s; }
+.spirit .orbit .m:nth-child(6) { left: 75.5px; top: 50.1px; width: 4px; height: 4px; animation-duration: 2.2s; animation-delay: -1.85s; }
+.spirit .orbit .m:nth-child(7) { left: 53.2px; top: 80.3px; width: 2px; height: 2px; animation-duration: 2.65s; animation-delay: -2.22s; }
+.spirit .orbit .m:nth-child(8) { left: 47.4px; top: 41.4px; width: 3px; height: 3px; animation-duration: 3.1s; animation-delay: -2.59s; }
+.spirit .orbit .m:nth-child(9) { left: 82.2px; top: 67.8px; width: 4px; height: 4px; animation-duration: 3.55s; animation-delay: -2.96s; }
+.spirit .orbit .m:nth-child(10) { left: 33.9px; top: 70.2px; width: 2px; height: 2px; animation-duration: 4.0s; animation-delay: -0.33s; }
+.spirit .orbit .m:nth-child(11) { left: 70.6px; top: 37.5px; width: 3px; height: 3px; animation-duration: 2.2s; animation-delay: -0.7s; }
+.spirit .orbit .m:nth-child(12) { left: 67.0px; top: 85.4px; width: 4px; height: 4px; animation-duration: 2.65s; animation-delay: -1.07s; }
+.spirit .orbit .m:nth-child(13) { left: 32.0px; top: 47.1px; width: 2px; height: 2px; animation-duration: 3.1s; animation-delay: -1.44s; }
+.spirit .orbit .m:nth-child(14) { left: 90.2px; top: 54.3px; width: 3px; height: 3px; animation-duration: 3.55s; animation-delay: -1.81s; }
+.spirit .orbit .m:nth-child(15) { left: 38.7px; top: 84.4px; width: 4px; height: 4px; animation-duration: 4.0s; animation-delay: -2.18s; }
+.spirit .orbit .m:nth-child(16) { left: 54.5px; top: 30.4px; width: 2px; height: 2px; animation-duration: 2.2s; animation-delay: -2.55s; }
+.spirit .orbit .m:nth-child(17) { left: 85.9px; top: 81.0px; width: 3px; height: 3px; animation-duration: 2.65s; animation-delay: -2.92s; }
+.spirit .orbit .m:nth-child(18) { left: 21.1px; top: 61.4px; width: 4px; height: 4px; animation-duration: 3.1s; animation-delay: -0.29s; }
+.spirit .orbit .m:nth-child(19) { left: 85.9px; top: 37.2px; width: 2px; height: 2px; animation-duration: 3.55s; animation-delay: -0.66s; }
+.spirit .orbit .m:nth-child(20) { left: 56.7px; top: 95.1px; width: 3px; height: 3px; animation-duration: 4.0s; animation-delay: -1.03s; }
+.spirit .orbit .m:nth-child(21) { left: 32.4px; top: 32.7px; width: 4px; height: 4px; animation-duration: 2.2s; animation-delay: -1.4s; }
+.spirit .orbit .m:nth-child(22) { left: 99.6px; top: 65.8px; width: 2px; height: 2px; animation-duration: 2.65s; animation-delay: -1.77s; }
+.spirit .tail .m:nth-child(1) { left: 58.5px; top: 108.0px; width: 3px; height: 3px; animation-duration: 2.4s; animation-delay: -0.0s; }
+.spirit .tail .m:nth-child(2) { left: 72.2px; top: 113.1px; width: 2px; height: 2px; animation-duration: 2.8s; animation-delay: -0.53s; }
+.spirit .tail .m:nth-child(3) { left: 64.4px; top: 118.3px; width: 3px; height: 3px; animation-duration: 3.2s; animation-delay: -1.06s; }
+.spirit .tail .m:nth-child(4) { left: 52.7px; top: 123.4px; width: 2px; height: 2px; animation-duration: 3.6s; animation-delay: -1.59s; }
+.spirit .tail .m:nth-child(5) { left: 52.4px; top: 128.6px; width: 3px; height: 3px; animation-duration: 2.4s; animation-delay: -2.12s; }
+.spirit .tail .m:nth-child(6) { left: 60.0px; top: 133.7px; width: 2px; height: 2px; animation-duration: 2.8s; animation-delay: -2.65s; }
+.spirit .tail .m:nth-child(7) { left: 60.8px; top: 138.9px; width: 3px; height: 3px; animation-duration: 3.2s; animation-delay: -0.18s; }
+.spirit .tail .m:nth-child(8) { left: 59.0px; top: 144.0px; width: 2px; height: 2px; animation-duration: 3.6s; animation-delay: -0.71s; }

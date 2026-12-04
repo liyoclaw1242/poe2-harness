@@ -34,6 +34,20 @@ const MEASURE: &str = r#"(() => {
   });
 })()"#;
 
+/// The spirit spec (SP12): the bubble, collapsed or as Details, must not scroll sideways and no
+/// element may reach past its right edge.
+const MEASURE_SPIRIT: &str = r#"(() => {
+  const b = document.getElementById("bubble");
+  const r = b.getBoundingClientRect();
+  const out = [...b.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > r.right + 0.5).length;
+  document.title = "LAYOUT " + JSON.stringify({
+    lang: document.documentElement.lang, hidden: b.hidden,
+    scrollWidth: b.scrollWidth, clientWidth: b.clientWidth, overlaps: 0, picker_overflow: out,
+    line: (b.querySelector(".line") || {}).textContent || "",
+    rows: b.querySelectorAll(".row").length, width: Math.round(r.width), height: Math.round(r.height)
+  });
+})()"#;
+
 struct Shared(Arc<Mutex<AppState>>);
 
 #[tauri::command]
@@ -62,6 +76,7 @@ pub fn run(lang: &str, variant: Option<&str>, context: tauri::Context<tauri::Wry
         }
     };
     let settings_page = variant == Some("settings");
+    let spirit_page = variant.is_some_and(|v| v.starts_with("spirit"));
     let result = tauri::Builder::default()
         .manage(Shared(state))
         .invoke_handler(tauri::generate_handler![
@@ -73,11 +88,25 @@ pub fn run(lang: &str, variant: Option<&str>, context: tauri::Context<tauri::Wry
             // phase 3a: `settings` opens the settings window (its own label and capability)
             let (label, page) = if settings_page {
                 ("settings", "settings.html")
+            } else if spirit_page {
+                ("spirit", "spirit.html")
             } else {
                 ("panel", "panel.html")
             };
+            // the spirit: the bubble's width plus the spirit and the gap, Details' height
+            let size = if spirit_page {
+                let s = app.state::<Shared>();
+                let width =
+                    s.0.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .settings()
+                        .panel_width;
+                (f64::from(width) + 128.0, 600.0)
+            } else {
+                (420.0, 600.0)
+            };
             let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-                .inner_size(420.0, 600.0)
+                .inner_size(size.0, size.1)
                 .on_document_title_changed(|w, title| {
                     eprintln!(
                         "layout-check: title {}",
@@ -96,7 +125,7 @@ pub fn run(lang: &str, variant: Option<&str>, context: tauri::Context<tauri::Wry
             let w2 = w.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
-                let r = w2.eval(MEASURE);
+                let r = w2.eval(if spirit_page { MEASURE_SPIRIT } else { MEASURE });
                 eprintln!(
                     "layout-check: measuring script injected ({})",
                     if r.is_ok() { "ok" } else { "failed" }

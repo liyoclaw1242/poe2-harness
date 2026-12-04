@@ -9,6 +9,7 @@ pub mod hub;
 pub mod i18n;
 pub mod icon;
 pub mod nav;
+pub mod spirit;
 pub mod update;
 pub mod winspec;
 pub mod worker;
@@ -32,8 +33,9 @@ use appraiser_shell::model::{
     PriceBlock, PriceKind, RateState,
 };
 use appraiser_shell::overlay::{place, Overlay, PanelMode, OPEN_CHECK_MS};
-use appraiser_shell::platform::Platform;
+use appraiser_shell::platform::{Platform, Point, Rect};
 use appraiser_shell::settings::{self, parse_hotkey, Settings};
+use appraiser_shell::spirit::{Anchor, Presenter, Spirit};
 use catalog::Catalog;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -276,6 +278,11 @@ pub struct AppState {
     engine_idle_stopped: bool,
     /// Phase 3a, edit 10: the build view last given to the localhost page (no picker).
     web_build: serde_json::Value,
+    /// The spirit spec (S-F): who presents results, fixed at start.
+    presenter: Presenter,
+    /// The spirit spec (S-A to S-C): placement, visibility, cursor and linger state.
+    spirit: Spirit,
+    last_spirit_check: u64,
 }
 
 impl AppState {
@@ -291,6 +298,14 @@ impl AppState {
         let mut overlay = Overlay::default();
         overlay.set_mode(mode);
         let now = cfg.clock.now_ms();
+        let presenter = Presenter::choose(platform.spirit_capable(), mode);
+        // S-A: before any capture, the primary monitor (the one holding the origin)
+        let spirit = Spirit::new(
+            Anchor::parse(&loaded.settings.spirit_anchor),
+            loaded.settings.spirit_linger_s,
+            platform.work_area_at(Point { x: 0, y: 0 }),
+            now,
+        );
         let log = Log::open(
             &cfg.settings_dir.join("tray.log"),
             LogLevel::parse(&loaded.settings.log_level),
@@ -362,6 +377,9 @@ impl AppState {
             last_engine_activity: now,
             engine_idle_stopped: false,
             web_build: serde_json::Value::Null,
+            presenter,
+            spirit,
+            last_spirit_check: 0,
         };
         app.leagues = app
             .hub
@@ -458,6 +476,10 @@ impl AppState {
         }
         self.log
             .set_level(LogLevel::parse(&self.settings.log_level));
+        // S-E: the anchor and linger apply at once; an open bubble moves with its spirit
+        self.spirit.anchor = Anchor::parse(&self.settings.spirit_anchor);
+        self.spirit.set_linger_s(self.settings.spirit_linger_s);
+        self.resize_spirit();
         if old.background != self.settings.background
             || changed.iter().any(|c| c.starts_with("background"))
         {
@@ -1214,6 +1236,33 @@ impl AppState {
         self.rate_log.push((r, sent));
     }
 
+    /// The spirit's 50 ms checks (S-A, S-C): the cursor decides whether clicks pass through; an
+    /// open, unlocked, unfocused bubble closes by the linger rule; the look's pause timer.
+    fn spirit_tick(&mut self, now: u64) {
+        let look = spirit::spirit_state(self.language(), &self.spirit_facts());
+        self.spirit.note_look(look, now);
+        if !self.spirit.is_visible() || now.saturating_sub(self.last_spirit_check) < OPEN_CHECK_MS {
+            return;
+        }
+        self.last_spirit_check = now;
+        let open = self.overlay.is_open();
+        let l = self.spirit_layout(open);
+        let cursor = self.platform.cursor();
+        self.spirit.cursor_tick(cursor, &l);
+        if open && !self.overlay.is_locked() && self.focus.state() != FocusState::Panel {
+            let ctrl = self.platform.modifiers().ctrl;
+            if self.spirit.linger_tick(ctrl, cursor, &l, now) {
+                self.overlay.close();
+                self.close_session();
+                self.spirit.closed();
+                self.log(
+                    LogCategory::Hotkey,
+                    "spirit bubble closed after the linger time",
+                );
+            }
+        }
+    }
+
     /// Timers and worker results; never blocks.
     pub fn tick(&mut self) {
         let now = self.now();
@@ -1221,9 +1270,28 @@ impl AppState {
             self.last_foreground_check = now;
             self.hotkeys.tick(self.platform.as_mut());
             self.focus.note_foreground(self.platform.as_ref());
+            // S-A: the spirit shows with the game, stays for the app's own windows
+            if self.presenter == Presenter::Spirit {
+                let game = appraiser_shell::game::classify(self.platform.foreground().as_ref())
+                    == appraiser_shell::game::GameState::Poe2;
+                let own = self.platform.own_window_in_front();
+                if self.spirit.note_foreground(game, own, now) {
+                    let v = if self.spirit.is_visible() {
+                        "shown"
+                    } else {
+                        "hidden"
+                    };
+                    self.log(LogCategory::Hotkey, &format!("spirit {v}"));
+                }
+            }
         }
-        // OV3; LK3 and LK5: no key-state read for a locked panel or in window mode
-        if self.overlay.needs_checks()
+        if self.presenter == Presenter::Spirit {
+            self.spirit_tick(now);
+        }
+        // OV3; LK3 and LK5: no key-state read for a locked panel or in window mode; the spirit's
+        // bubble has its own linger rule instead (S-C)
+        if self.presenter == Presenter::Panel
+            && self.overlay.needs_checks()
             && self.focus.state() != FocusState::Panel
             && now.saturating_sub(self.last_overlay_check) >= OPEN_CHECK_MS
         {
@@ -1992,6 +2060,13 @@ impl AppState {
                 let was_locked = self.overlay.is_locked();
                 let rect = self.overlay.rect();
                 match self.open_item(&text) {
+                    Ok(()) if self.presenter == Presenter::Spirit => {
+                        if slot == HotkeySlot::Locked || was_locked {
+                            // the spirit's bubble locks where the spirit is (S-C)
+                            let r = self.spirit_window_rect(true);
+                            self.overlay.open_locked(r);
+                        }
+                    }
                     Ok(()) => {
                         if slot == HotkeySlot::Locked || was_locked {
                             // a locked panel stays where it is; its content changes (LK1); a new
@@ -2059,11 +2134,9 @@ impl AppState {
             };
             self.close_session();
             self.session_id += 1;
-            let cursor = self.platform.cursor();
-            let work = self.platform.work_area_at(cursor);
-            let width = self.settings.panel_width as i32;
+            let rect = self.open_rect();
             if !self.overlay.is_locked() {
-                self.overlay.open(place(cursor, width, PANEL_HEIGHT, work));
+                self.overlay.open(rect);
             }
             self.placeholder = Some((model, text.to_string()));
             self.log(
@@ -2216,11 +2289,9 @@ impl AppState {
                     };
                     self.close_session();
                     self.session_id += 1;
-                    let cursor = self.platform.cursor();
-                    let work = self.platform.work_area_at(cursor);
-                    let width = self.settings.panel_width as i32;
+                    let rect = self.open_rect();
                     if !self.overlay.is_locked() {
-                        self.overlay.open(place(cursor, width, PANEL_HEIGHT, work));
+                        self.overlay.open(rect);
                     }
                     self.placeholder = Some((model, text.to_string()));
                     self.log(
@@ -2314,6 +2385,8 @@ impl AppState {
         self.session_id += 1;
         let width = self.settings.panel_width as i32;
         let rect = match (self.mode_at_start, self.overlay.rect()) {
+            // the spirit stays at its anchor; its bubble starts collapsed again
+            _ if self.presenter == Presenter::Spirit => self.open_rect(),
             // window mode and a locked panel keep their place (LK1, LK5)
             (_, Some(r)) if self.overlay.is_locked() => r,
             (PanelMode::Window, None) => {
@@ -2325,11 +2398,7 @@ impl AppState {
                     .unwrap_or((100, 100));
                 Overlay::restore(pos, width, PANEL_HEIGHT, self.platform.as_ref())
             }
-            _ => {
-                let cursor = self.platform.cursor();
-                let work = self.platform.work_area_at(cursor);
-                place(cursor, width, PANEL_HEIGHT, work)
-            }
+            _ => self.open_rect(),
         };
         self.overlay.open(rect);
         self.log(
@@ -2588,6 +2657,139 @@ impl AppState {
     /// Where the panel goes on screen.
     pub fn panel_rect(&self) -> Option<appraiser_shell::platform::Rect> {
         self.overlay.rect()
+    }
+
+    /// Who presents results (the spirit spec, S-F).
+    pub fn presenter(&self) -> Presenter {
+        self.presenter
+    }
+
+    /// The window a capture's result is shown in, for the focus toggle and the no-activate
+    /// style (S-C): `spirit` when it presents, `panel` otherwise.
+    pub fn presenting_label(&self) -> &'static str {
+        match self.presenter {
+            Presenter::Spirit => "spirit",
+            Presenter::Panel => "panel",
+        }
+    }
+
+    /// The spirit's state, for tests and the view.
+    pub fn spirit(&self) -> &Spirit {
+        &self.spirit
+    }
+
+    /// Where a new result opens: at the cursor for the panel (OV1), at the spirit's anchor on
+    /// the cursor's monitor for the spirit (S-A).
+    fn open_rect(&mut self) -> Rect {
+        let cursor = self.platform.cursor();
+        let work = self.platform.work_area_at(cursor);
+        match self.presenter {
+            Presenter::Panel => place(cursor, self.settings.panel_width as i32, PANEL_HEIGHT, work),
+            Presenter::Spirit => {
+                self.spirit.open_at(work);
+                self.spirit_window_rect(true)
+            }
+        }
+    }
+
+    /// The spirit window with or without its bubble (S-C).
+    fn spirit_window_rect(&self, open: bool) -> Rect {
+        self.spirit_layout(open).window
+    }
+
+    fn spirit_layout(&self, open: bool) -> appraiser_shell::spirit::Layout {
+        let b = open.then(|| {
+            self.spirit
+                .bubble_size(self.settings.panel_width as i32, PANEL_HEIGHT)
+        });
+        self.spirit.layout(b)
+    }
+
+    /// The open bubble's window follows a new size, Details, or a new anchor.
+    fn resize_spirit(&mut self) {
+        if self.presenter != Presenter::Spirit || !self.overlay.is_open() {
+            return;
+        }
+        let r = self.spirit_window_rect(true);
+        if self.overlay.rect() != Some(r) {
+            self.overlay.resize(r);
+        }
+    }
+
+    /// The page measured the collapsed bubble (S-A `SpiritSize`); refused out of range.
+    pub fn spirit_size(&mut self, w: f64, h: f64, scale: f64) -> Result<(), String> {
+        if self.presenter != Presenter::Spirit {
+            return Err("no spirit on this platform".into());
+        }
+        self.spirit.report_size(w, h, scale)?;
+        self.resize_spirit();
+        Ok(())
+    }
+
+    /// The bubble's Details button (S-C): the full panel content, or back to one sentence.
+    pub fn spirit_details(&mut self, open: bool) -> Result<(), String> {
+        if self.presenter != Presenter::Spirit || !self.overlay.is_open() {
+            return Err("no bubble is open".into());
+        }
+        self.spirit.expanded = open;
+        self.resize_spirit();
+        Ok(())
+    }
+
+    /// The spirit window as the binary applies it: shown or hidden, where, and whether clicks
+    /// pass through (S-A); `None` when the panel presents.
+    pub fn spirit_frame(&self) -> Option<spirit::Frame> {
+        (self.presenter == Presenter::Spirit).then(|| spirit::Frame {
+            visible: self.spirit.is_visible(),
+            rect: self
+                .overlay
+                .rect()
+                .unwrap_or_else(|| self.spirit_window_rect(false)),
+            ignore_cursor: self.spirit.ignores_cursor(),
+        })
+    }
+
+    /// The compare of the open item, as `compare_view` shows it.
+    fn spirit_compare(&self) -> Option<(&compare::Compare, &compare::SavedBuild)> {
+        let b = self.build.as_ref()?;
+        let c = self.compare.as_ref()?;
+        (self.panel_item_text() == Some(c.text.as_str())).then_some((c, b))
+    }
+
+    /// What the spirit's words read (S-D).
+    pub fn spirit_facts(&self) -> spirit::Facts<'_> {
+        spirit::Facts {
+            panel: self.panel(),
+            compare: self.spirit_compare(),
+            busy: !self.idle(),
+            now_ms: self.now_ms(),
+            hotkey: self.settings.hotkey.clone(),
+        }
+    }
+
+    /// The spirit part of the view (S-B, S-C): look, label, sentence, motion, pause, anchor.
+    pub fn spirit_view(&self) -> Option<serde_json::Value> {
+        if self.presenter != Presenter::Spirit {
+            return None;
+        }
+        let lang = self.language();
+        let (look, line) = spirit::decide(lang, &self.spirit_facts());
+        // paused only once the timer has seen this look (the next tick restarts it otherwise)
+        let paused = self.spirit.paused(self.now_ms()) && self.spirit.look() == look;
+        Some(serde_json::json!({
+            "anchor": self.spirit.anchor.name(),
+            "look": look.name(),
+            "label": i18n::key(lang, match look {
+                spirit::Look::Idle => "spirit.state.idle",
+                spirit::Look::Busy => "spirit.state.busy",
+                spirit::Look::Attention => "spirit.state.attention",
+            }),
+            "line": i18n::text(lang, &line).0,
+            "open": self.overlay.is_open(),
+            "expanded": self.spirit.expanded,
+            "motion": self.settings.spirit_motion,
+            "paused": paused,
+        }))
     }
 
     /// Notes for the user (settings warnings, font note, …).
@@ -3395,13 +3597,29 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
     let body = serde_json::json!({"result": [{"id": "all", "entries": entries}]}).to_string();
     appraiser_data::refresh::save(&cache, "tw", "stats", &body, 0).map_err(|e| e.to_string())?;
     let settings_dir = dir.join("settings");
+    // the spirit spec (SP12): `spirit`, `spirit-error` and `spirit-details`, each optionally
+    // `:360` for the bubble's width
+    let spirit = variant.and_then(|v| v.strip_prefix("spirit"));
+    let (spirit_kind, spirit_width) = match spirit.map(|r| r.split_once(':').unwrap_or((r, "420")))
+    {
+        Some((k, w)) => (Some(k), w.parse::<f32>().unwrap_or(420.0)),
+        None => (None, 420.0),
+    };
     let mut s = Settings {
         ui_language: lang.into(),
+        panel_width: spirit_width,
         ..Settings::default()
     };
     s.leagues.insert("intl".into(), "Layout League".into());
     settings::save(&settings_dir, &s).map_err(|e| e.to_string())?;
     let no_network: TransportFactory = Arc::new(|| Err("the layout check makes no request".into()));
+    let platform: Box<dyn Platform> = if spirit_kind.is_some() {
+        let mut p = appraiser_shell::fake::FakePlatform::with_game("");
+        p.spirit = true;
+        Box::new(p)
+    } else {
+        Box::new(dev::DevPlatform)
+    };
     let mut app = AppState::new(
         AppConfig {
             settings_dir,
@@ -3414,7 +3632,7 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
             release: Default::default(),
             engine: None,
         },
-        Box::new(dev::DevPlatform),
+        platform,
     );
     // round 5 C2: a waystone with every row: the tier, all eight property rows ticked, and an
     // unbound line, in the interface language under test
@@ -3435,6 +3653,23 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
     }
     let text = "物品種類: 戒指\n稀有度: 稀有\n幽暗之環幽暗之環幽暗之環幽暗之環\n藍玉戒指\n--------\n品質: +20%\n護甲值: 120\n閃避值: 80\n能量護盾: 40\n--------\n插槽: S S\n--------\n物品等級: 79\n--------\n+24% 冰冷抗性 (implicit)\n--------\n+35 命中值\n+52 最大生命\n+31% 火焰抗性\n這是一行很長很長的無法對應文字用來測試換行行為與寬度限制是否正確\n";
     app.open_text(text).map_err(|e| e.text())?;
+    if let Some(kind) = spirit_kind {
+        // a long Chinese item name (the fixture's), a long error line, or the whole panel
+        match kind {
+            "-error" => {
+                if let Some(sess) = app.session.as_mut() {
+                    sess.set_error(Some(ErrorState::TooComplex {
+                        message: "too complex".into(),
+                        repeat: false,
+                        link: "https://www.pathofexile.com/trade2".into(),
+                    }));
+                }
+            }
+            "-details" => app.spirit_details(true)?,
+            _ => {}
+        }
+        return Ok(app);
+    }
     if let Some(sess) = app.session.as_mut() {
         let long = "a".repeat(60);
         sess.add_note(Msg::new("note.not_in_static"));

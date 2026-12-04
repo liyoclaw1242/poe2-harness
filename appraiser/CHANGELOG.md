@@ -3,6 +3,24 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## Unreleased
+
+在 Windows 上，查價結果改由一隻原創的粒子精靈管家告訴你，取代原本跟著游標出現的面板。精靈停在你選的畫面位置，用一句固定的句子說出面板上已有的數字；背後沒有 AI，只是模板。
+
+On Windows, a price check's result now comes from an original particle-spirit butler instead of the panel that opened at the cursor. The spirit waits where you choose on the screen and says, in one fixed sentence, the numbers the panel already shows; there is no AI behind it, only templates.
+
+- 精靈：由光點組成的小精靈，只在遊戲在最前面時出現（打開本程式的設定等視窗時也保留），換到其他程式就隱藏；精靈周圍的透明區域點擊會穿到遊戲。外觀三種：青色慢慢飄（待命、已有結果）、亮青色光點旋轉（查詢中、等待速率限制、PoB 計算中）、琥珀色（查無掛單、出錯、需要你處理）。
+- 對話氣泡：每次按查價熱鍵，氣泡說一句模板句（例如最低價與中位數、poe.ninja 行情、比較結果摘要、錯誤說明），下方是搜尋、交易、複製連結、回報、關閉。按「詳細」在氣泡裡展開原本面板的全部內容，篩選、搜尋、鎖定（Ctrl+F3、釘選）與 Ctrl+F1 都照舊。句子只用面板已有的數字，不做「值得、划算」之類的評語。
+- 氣泡關閉：關閉、Esc、下一次查價，或放開 Ctrl 且游標離開氣泡後經過設定的秒數（預設 6 秒，0 表示一直留著）。鎖定的氣泡不會自動收起。
+- 新設定：精靈位置（四個角或右側中間，預設右側中間）、精靈動態（平穩或關閉；平穩時最後一次變化 20 秒後靜止，系統要求減少動態時一律靜止）、氣泡停留秒數（0–60，預設 6）。
+- 視窗模式與 macOS 維持原本的面板。這一輪不能拖曳精靈。
+
+- The spirit: a small spirit of glowing motes, shown only while the game is in front (it stays while one of this app's windows, such as the settings, is in front) and hidden when another program is; clicks on the transparent area around it reach the game. Three looks: teal, drifting slowly (ready, a result shown); bright teal with orbiting motes (a search in flight, a rate-limit wait, PoB calculating); amber (no listings, an error, something for you to do).
+- The bubble: each price check opens a bubble with one template sentence (the lowest and median price, the poe.ninja price, a compare summary, an error) and Search, Trade, Copy link, Report and Close. Details expands the bubble into the whole panel, where filters, Search, locking (Ctrl+F3, Pin) and Ctrl+F1 work as before. The sentences use only numbers the panel shows and never judge an item.
+- Closing: Close, Esc, the next price check, or the set number of seconds after Ctrl is released with the cursor away from the bubble (6 by default; 0 keeps it). A locked bubble never closes by itself.
+- New settings: the spirit's position (a corner or the right edge's middle, the default), its motion (calm or off; calm rests 20 s after the last change, and reduced motion in the system always stops it) and how long the bubble stays (0–60 s, 6 by default).
+- Window mode and macOS keep the panel. The spirit cannot be dragged in this round.
+
 ## 0.2.1
 
 新增物品比較：貼上一次 Path of Building 匯出代碼，查價時就能看到物品換上後對組建的影響，藥劑、護符與珠寶也能比較，並可選擇主要技能。Path of Building 在你的電腦上執行（`engine` 資料夾），不連網。

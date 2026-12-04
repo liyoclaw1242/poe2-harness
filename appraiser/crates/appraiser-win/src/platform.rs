@@ -229,6 +229,11 @@ impl Default for WinPlatform {
 }
 
 impl Platform for WinPlatform {
+    /// The spirit spec (S-A, S-F): Windows presents results through the spirit window.
+    fn spirit_capable(&self) -> bool {
+        true
+    }
+
     fn foreground(&self) -> Option<ForegroundWindow> {
         let (hwnd, pid) = self.foreground_pid()?;
         let mut title = [0u16; 512];

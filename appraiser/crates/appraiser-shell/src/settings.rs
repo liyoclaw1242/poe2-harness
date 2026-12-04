@@ -96,6 +96,13 @@ pub struct Settings {
     /// Item compare phase 3a (edit 8): stop the PoB engine after this many minutes without a
     /// load or compare; 0 (the default) never stops it while a build is saved.
     pub engine_idle_minutes: u32,
+    /// The spirit (S-E): its anchor, `tl` `tr` `bl` `br` or `rm` (the default, owner D2).
+    pub spirit_anchor: String,
+    /// The spirit's motion: `calm` (the default) or `off`.
+    pub spirit_motion: String,
+    /// Seconds an unlocked bubble stays after Ctrl is released with the cursor outside; 0 keeps
+    /// it until closed (default 6, owner D3).
+    pub spirit_linger_s: u32,
     /// Keys this version does not know, kept on rewrite.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -133,6 +140,9 @@ impl Default for Settings {
             update_check: true,
             update_skip: String::new(),
             engine_idle_minutes: 0,
+            spirit_anchor: crate::spirit::DEFAULT_ANCHOR.into(),
+            spirit_motion: crate::spirit::DEFAULT_MOTION.into(),
+            spirit_linger_s: crate::spirit::LINGER_DEFAULT_S,
             extra: Map::new(),
         }
     }
@@ -256,6 +266,19 @@ pub fn load(dir: &Path) -> Loaded {
             &appraiser_core::query::STATUS_OPTIONS[..],
             "securable",
         ),
+        // the spirit spec (SP11): a hand-edited anchor or motion falls back with a note
+        (
+            "spirit_anchor",
+            &mut settings.spirit_anchor,
+            &crate::spirit::ANCHORS[..],
+            crate::spirit::DEFAULT_ANCHOR,
+        ),
+        (
+            "spirit_motion",
+            &mut settings.spirit_motion,
+            &crate::spirit::MOTIONS[..],
+            crate::spirit::DEFAULT_MOTION,
+        ),
     ] {
         if !allowed.contains(&value.as_str()) {
             warnings.push(format!("{field} '{value}' is unknown; using {fallback}"));
@@ -279,6 +302,20 @@ pub fn load(dir: &Path) -> Loaded {
                 .p("fallback", 0),
         );
         settings.engine_idle_minutes = 0;
+    }
+    if settings.spirit_linger_s > crate::spirit::LINGER_MAX_S {
+        let value = settings.spirit_linger_s;
+        let fallback = crate::spirit::LINGER_DEFAULT_S;
+        warnings.push(format!(
+            "spirit_linger_s '{value}' is out of range; using {fallback}"
+        ));
+        messages.push(
+            Msg::new("warn.setting_fallback")
+                .p("field", "spirit_linger_s")
+                .p("value", value)
+                .p("fallback", fallback),
+        );
+        settings.spirit_linger_s = fallback;
     }
     let hotkey = match parse_hotkey(&settings.hotkey) {
         Ok(h) => h,

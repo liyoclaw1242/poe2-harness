@@ -20,3 +20,4 @@ pub mod patch;
 pub mod platform;
 pub mod report;
 pub mod settings;
+pub mod spirit;

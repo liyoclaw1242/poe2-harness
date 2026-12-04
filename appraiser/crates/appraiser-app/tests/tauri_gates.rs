@@ -171,6 +171,26 @@ fn export_views(dir: &Path) -> usize {
     let mut a = app("view-self");
     a.open_text(appraiser_app::SELF_TEST_ITEM).unwrap();
     write("self_test", bridge::get_view(&a));
+    // the spirit spec (SP7, SP9): the spirit's view collapsed and as Details, both languages
+    for lang in ["en", "zh-TW"] {
+        for expanded in [false, true] {
+            let name = format!(
+                "spirit.{lang}.{}",
+                if expanded { "details" } else { "bubble" }
+            );
+            let cache = tmp(&format!("{name}-cache"));
+            let mut p = FakePlatform::with_game(appraiser_app::SELF_TEST_ITEM);
+            p.spirit = true;
+            let mut a = app_in(&name, &cache, None, p);
+            bridge::set_settings(&mut a, json!({ "ui_language": lang })).unwrap();
+            a.tick();
+            a.hotkey_pressed();
+            if expanded {
+                bridge::act(&mut a, json!({"action": "spirit_details", "open": true})).unwrap();
+            }
+            write(&name, bridge::get_view(&a));
+        }
+    }
     for (i, h) in HOSTILE.iter().enumerate() {
         let mut a = app(&format!("view-hostile{i}"));
         a.open_text(&hostile_item(h)).unwrap();

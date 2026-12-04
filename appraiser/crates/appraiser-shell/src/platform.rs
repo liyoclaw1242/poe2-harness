@@ -156,6 +156,11 @@ pub trait Platform: Send {
     fn window_exists(&self, _handle: u64) -> bool {
         false
     }
+    /// Whether this platform presents results through the spirit window (Windows only; the
+    /// spirit spec S-A, S-F).
+    fn spirit_capable(&self) -> bool {
+        false
+    }
     /// Opens a folder that passed `opener::folder_openable` (W4-2).
     fn open_folder(&mut self, _path: &std::path::Path) -> Result<(), String> {
         Err("not available on this platform".into())

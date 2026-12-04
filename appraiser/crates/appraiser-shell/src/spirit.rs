@@ -1,0 +1,353 @@
+//! The spirit (docs/research/2026-12-04-appraiser-spirit.md): a small window pinned at an anchor
+//! of the work area, shown while the game is in front, with a speech bubble that grows toward
+//! the screen centre. Placement, visibility, the cursor check and the linger rule live here, as
+//! plain data driven by the platform traits; the binary only applies the result.
+
+use crate::overlay::{clamp_into, PanelMode};
+use crate::platform::{Point, Rect};
+
+/// The spirit's own size in CSS pixels (S-A).
+pub const SPIRIT_W: i32 = 120;
+pub const SPIRIT_H: i32 = 150;
+/// Distance from the work area's edges.
+pub const EDGE: i32 = 16;
+/// Space between the spirit and the bubble.
+pub const GAP: i32 = 8;
+/// A reported bubble size is accepted only inside these bounds (CSS pixels), and a scale only in
+/// this range (S-A, SP6).
+pub const BUBBLE_MIN: (f64, f64) = (120.0, 40.0);
+pub const BUBBLE_MAX: (f64, f64) = (800.0, 1200.0);
+pub const SCALE_RANGE: (f64, f64) = (0.5, 4.0);
+/// The collapsed bubble's height before the page has measured it.
+pub const BUBBLE_DEFAULT_H: i32 = 160;
+/// Animation pauses this long after the last change of look while idle (S-B).
+pub const PAUSE_AFTER_MS: u64 = 20_000;
+/// The linger default and its range in seconds (S-C, S-E).
+pub const LINGER_DEFAULT_S: u32 = 6;
+pub const LINGER_MAX_S: u32 = 60;
+
+/// Who presents a capture's result (S-F, owner decision D1): the spirit in Windows overlay
+/// mode, the panel window everywhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presenter {
+    Panel,
+    Spirit,
+}
+
+impl Presenter {
+    /// `spirit_capable` is the platform's answer (Windows only); window mode keeps the panel.
+    pub fn choose(spirit_capable: bool, mode: PanelMode) -> Presenter {
+        if spirit_capable && mode == PanelMode::Overlay {
+            Presenter::Spirit
+        } else {
+            Presenter::Panel
+        }
+    }
+}
+
+/// Where the spirit sits (S-A): four corners and the right edge's middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    Tl,
+    Tr,
+    Bl,
+    Br,
+    Rm,
+}
+
+pub const ANCHORS: [&str; 5] = ["tl", "tr", "bl", "br", "rm"];
+pub const DEFAULT_ANCHOR: &str = "rm";
+pub const MOTIONS: [&str; 2] = ["calm", "off"];
+pub const DEFAULT_MOTION: &str = "calm";
+
+impl Anchor {
+    pub fn parse(s: &str) -> Anchor {
+        match s {
+            "tl" => Anchor::Tl,
+            "tr" => Anchor::Tr,
+            "bl" => Anchor::Bl,
+            "br" => Anchor::Br,
+            _ => Anchor::Rm,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Anchor::Tl => "tl",
+            Anchor::Tr => "tr",
+            Anchor::Bl => "bl",
+            Anchor::Br => "br",
+            Anchor::Rm => "rm",
+        }
+    }
+    /// The spirit is at the right edge, so the bubble grows to the left.
+    pub fn right(self) -> bool {
+        matches!(self, Anchor::Tr | Anchor::Br | Anchor::Rm)
+    }
+}
+
+/// The three looks (S-B).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Idle,
+    Busy,
+    Attention,
+}
+
+impl Look {
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Idle => "idle",
+            Look::Busy => "busy",
+            Look::Attention => "attention",
+        }
+    }
+}
+
+/// The window and the two visible parts in it, in screen pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub window: Rect,
+    pub spirit: Rect,
+    pub bubble: Option<Rect>,
+}
+
+impl Layout {
+    /// Whether the cursor is over a visible part (the transparent rest lets clicks through).
+    pub fn hit(&self, p: Point) -> bool {
+        self.spirit.contains(p) || self.bubble.is_some_and(|b| b.contains(p))
+    }
+}
+
+fn px(css: i32, scale: f64) -> i32 {
+    (f64::from(css) * scale).round() as i32
+}
+
+/// The spirit's place at an anchor of a work area, `scale` physical pixels per CSS pixel.
+pub fn spirit_rect(anchor: Anchor, work: Rect, scale: f64) -> Rect {
+    let (w, h, e) = (px(SPIRIT_W, scale), px(SPIRIT_H, scale), px(EDGE, scale));
+    let left = if anchor.right() {
+        work.right - e - w
+    } else {
+        work.left + e
+    };
+    let top = match anchor {
+        Anchor::Tl | Anchor::Tr => work.top + e,
+        Anchor::Bl | Anchor::Br => work.bottom - e - h,
+        Anchor::Rm => work.top + (work.height() - h) / 2,
+    };
+    clamp_into(Rect::new(left, top, w, h), work)
+}
+
+/// The window for the spirit alone, or with a bubble of `bubble` CSS pixels: it grows from the
+/// spirit's anchored corner toward the screen centre (right anchors grow left, left anchors
+/// right; bottom anchors up, top anchors down, `rm` around the spirit's middle), clamped to the
+/// work area (S-C).
+pub fn layout(anchor: Anchor, work: Rect, scale: f64, bubble: Option<(i32, i32)>) -> Layout {
+    let spirit = spirit_rect(anchor, work, scale);
+    let Some((bw, bh)) = bubble else {
+        return Layout {
+            window: spirit,
+            spirit,
+            bubble: None,
+        };
+    };
+    let (sw, sh) = (spirit.width(), spirit.height());
+    let gap = px(GAP, scale);
+    // a bubble larger than the work area is cut to it (the page scrolls inside)
+    let bw = px(bw, scale).min(work.width() - sw - gap).max(1);
+    let bh = px(bh, scale).min(work.height()).max(1);
+    let (w, h) = (sw + gap + bw, sh.max(bh));
+    let left = if anchor.right() {
+        spirit.right - w
+    } else {
+        spirit.left
+    };
+    let top = match anchor {
+        Anchor::Tl | Anchor::Tr => spirit.top,
+        Anchor::Bl | Anchor::Br => spirit.bottom - h,
+        Anchor::Rm => spirit.top - (h - sh) / 2,
+    };
+    let window = clamp_into(Rect::new(left, top, w, h), work);
+    // the parts inside the clamped window, as the page lays them out
+    let v = |part_h: i32| match anchor {
+        Anchor::Tl | Anchor::Tr => window.top,
+        Anchor::Bl | Anchor::Br => window.bottom - part_h,
+        Anchor::Rm => window.top + (window.height() - part_h) / 2,
+    };
+    let (sx, bx) = if anchor.right() {
+        (window.right - sw, window.left)
+    } else {
+        (window.left, window.left + sw + gap)
+    };
+    Layout {
+        window,
+        spirit: Rect::new(sx, v(sh), sw, sh),
+        bubble: Some(Rect::new(bx, v(bh), bw, bh)),
+    }
+}
+
+/// The spirit's state between ticks.
+#[derive(Clone, Debug)]
+pub struct Spirit {
+    pub anchor: Anchor,
+    /// 0: the bubble stays until closed.
+    pub linger_ms: u64,
+    /// The work area of the monitor of the last capture (S-A).
+    pub work: Rect,
+    pub scale: f64,
+    visible: bool,
+    /// The bubble's size as the page measured it, CSS pixels.
+    reported: Option<(i32, i32)>,
+    pub expanded: bool,
+    ignore_cursor: bool,
+    outside_since: Option<u64>,
+    look: Look,
+    look_since: u64,
+}
+
+impl Spirit {
+    pub fn new(anchor: Anchor, linger_s: u32, work: Rect, now_ms: u64) -> Spirit {
+        Spirit {
+            anchor,
+            linger_ms: u64::from(linger_s.min(LINGER_MAX_S)) * 1000,
+            work,
+            scale: 1.0,
+            visible: false,
+            reported: None,
+            expanded: false,
+            ignore_cursor: true,
+            outside_since: None,
+            look: Look::Idle,
+            look_since: now_ms,
+        }
+    }
+
+    pub fn set_linger_s(&mut self, s: u32) {
+        self.linger_ms = u64::from(s.min(LINGER_MAX_S)) * 1000;
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Whether the window ignores the cursor now.
+    pub fn ignores_cursor(&self) -> bool {
+        self.ignore_cursor
+    }
+
+    /// One foreground check (250 ms): shown with PoE2 in front, kept while one of the app's own
+    /// windows is, hidden for any other program. Returns whether it changed.
+    pub fn note_foreground(&mut self, game: bool, own: bool, now_ms: u64) -> bool {
+        let v = if game {
+            true
+        } else if own {
+            self.visible
+        } else {
+            false
+        };
+        let changed = v != self.visible;
+        self.visible = v;
+        if changed {
+            self.look_since = now_ms;
+        }
+        changed
+    }
+
+    /// A new capture: the bubble starts collapsed on the monitor of the cursor.
+    pub fn open_at(&mut self, work: Rect) {
+        self.work = work;
+        self.expanded = false;
+        self.reported = None;
+        self.outside_since = None;
+    }
+
+    /// The bubble closed: the window goes back to the spirit alone.
+    pub fn closed(&mut self) {
+        self.expanded = false;
+        self.reported = None;
+        self.outside_since = None;
+    }
+
+    /// The page's measurement of the collapsed bubble and its pixel ratio (S-A `SpiritSize`).
+    /// Out-of-range numbers are refused and change nothing.
+    /// `0 × 0` reports the scale alone (no collapsed bubble is on show).
+    pub fn report_size(&mut self, w: f64, h: f64, scale: f64) -> Result<(), String> {
+        let ok = |v: f64, lo: f64, hi: f64| v.is_finite() && v >= lo && v <= hi;
+        if w == 0.0 && h == 0.0 {
+            if !ok(scale, SCALE_RANGE.0, SCALE_RANGE.1) {
+                return Err("a scale out of range".into());
+            }
+            self.scale = scale;
+            return Ok(());
+        }
+        if !ok(w, BUBBLE_MIN.0, BUBBLE_MAX.0)
+            || !ok(h, BUBBLE_MIN.1, BUBBLE_MAX.1)
+            || !ok(scale, SCALE_RANGE.0, SCALE_RANGE.1)
+        {
+            return Err("a bubble size or scale out of range".into());
+        }
+        self.reported = Some((w.round() as i32, h.round() as i32));
+        self.scale = scale;
+        Ok(())
+    }
+
+    /// The bubble's size for a panel width setting: Details uses the panel's height rule.
+    pub fn bubble_size(&self, panel_width: i32, panel_height: i32) -> (i32, i32) {
+        if self.expanded {
+            (panel_width, panel_height)
+        } else {
+            match self.reported {
+                Some((_, h)) => (panel_width, h),
+                None => (panel_width, BUBBLE_DEFAULT_H),
+            }
+        }
+    }
+
+    /// The layout with or without the bubble.
+    pub fn layout(&self, bubble: Option<(i32, i32)>) -> Layout {
+        layout(self.anchor, self.work, self.scale, bubble)
+    }
+
+    /// The 50 ms cursor check (S-A): the window takes the mouse only while the cursor is over the
+    /// spirit or the bubble. Returns the new ignore state when it changes.
+    pub fn cursor_tick(&mut self, cursor: Point, l: &Layout) -> Option<bool> {
+        if !self.visible {
+            return None;
+        }
+        let ignore = !l.hit(cursor);
+        (ignore != self.ignore_cursor).then(|| {
+            self.ignore_cursor = ignore;
+            ignore
+        })
+    }
+
+    /// The linger rule (S-C): an open, unlocked bubble closes once Ctrl is up and the cursor has
+    /// been outside the window for `linger_ms`; 0 keeps it. Returns true when it should close.
+    pub fn linger_tick(&mut self, ctrl: bool, cursor: Point, l: &Layout, now_ms: u64) -> bool {
+        if ctrl || l.hit(cursor) {
+            self.outside_since = None;
+            return false;
+        }
+        let since = *self.outside_since.get_or_insert(now_ms);
+        self.linger_ms > 0 && now_ms.saturating_sub(since) >= self.linger_ms
+    }
+
+    /// The look the pause timer last saw.
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    /// Records the look shown now; the pause timer restarts when it changes.
+    pub fn note_look(&mut self, look: Look, now_ms: u64) {
+        if look != self.look {
+            self.look = look;
+            self.look_since = now_ms;
+        }
+    }
+
+    /// The animation is paused while hidden and 20 s after the last change while idle (S-B).
+    pub fn paused(&self, now_ms: u64) -> bool {
+        !self.visible
+            || (self.look == Look::Idle && now_ms.saturating_sub(self.look_since) >= PAUSE_AFTER_MS)
+    }
+}

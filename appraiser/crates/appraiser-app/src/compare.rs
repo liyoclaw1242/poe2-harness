@@ -916,7 +916,7 @@ fn attr_key(s: &str) -> &'static str {
 /// The harness's noise band for a multiple (cli.py `NOISE`).
 const NOISE: f64 = 0.001;
 
-fn finite(v: &Value) -> Option<f64> {
+pub(crate) fn finite(v: &Value) -> Option<f64> {
     v.as_f64().filter(|x| x.is_finite())
 }
 
@@ -1011,7 +1011,7 @@ fn row_values(x: &Value) -> Value {
 /// socket from the row's `socket` only (tree sockets numbered as PoB numbers them, item sockets
 /// as "<parent slot> socket N"), or the slot and its equipped item. Unknown values take the
 /// generic line (phase 2 edit 9).
-fn row_head(x: &Value) -> Msg {
+pub(crate) fn row_head(x: &Value) -> Msg {
     let with_equipped = |m: Msg| match x["equipped"].as_str() {
         Some(n) => m.p("equipped", n),
         None => m.k("equipped", "cmp.empty"),
