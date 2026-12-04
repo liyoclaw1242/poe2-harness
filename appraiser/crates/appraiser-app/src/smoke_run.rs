@@ -351,6 +351,11 @@ mod win {
                         // a tao flag setter after a raw show: tao re-applies its copy of the flags
                         let _ = w.set_focusable(true);
                         let _ = w.set_focusable(false);
+                        // tao applies them on the main thread: wait until it has (it hides the
+                        // window) before the step's checks start
+                        let _ = poll_until(&now, &sleep, 2_000, smoke::POLL_MS, || {
+                            (!appraiser_smoke::probe(hwnd).visible, ())
+                        });
                     }
                     Some(Fault::Layered) => {
                         let _ = w.run_on_main_thread(move || appraiser_smoke::fault_layered(hwnd));
