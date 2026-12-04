@@ -354,6 +354,13 @@ mod win {
                     }
                     Some(Fault::Layered) => {
                         let _ = w.run_on_main_thread(move || appraiser_smoke::fault_layered(hwnd));
+                        // the posted call has run before the step's checks start
+                        let _ = poll_until(&now, &sleep, 2_000, smoke::POLL_MS, || {
+                            (
+                                appraiser_smoke::probe(hwnd).ex_style & smoke::WS_EX_LAYERED != 0,
+                                (),
+                            )
+                        });
                     }
                     Some(Fault::Hang) => {
                         // the state lock is never released: the timer stops ticking
