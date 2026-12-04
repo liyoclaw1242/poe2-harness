@@ -499,7 +499,7 @@ challenge or block.
   fetched at start-up.
 - Requests are anonymous: no login, no OAuth, and no cookies are sent or stored (no cookie store
   exists). The tool never uses POESESSID or any other session id.
-- Every request carries exactly the User-Agent `poe2-harness-appraiser/0.2.1` (the crate version follows
+- Every request carries exactly the User-Agent `poe2-harness-appraiser/0.3.0` (the crate version follows
   the product name; no other token).
 - Rate limiting follows the `X-Rate-Limit-Policy`, `X-Rate-Limit-Rules`, `X-Rate-Limit-<rule>`
   and `X-Rate-Limit-<rule>-State` headers the site sends, keeps one request per window free for

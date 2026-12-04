@@ -3,7 +3,7 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
-## Unreleased
+## 0.3.0
 
 在 Windows 上，查價結果改由一隻原創的粒子精靈管家告訴你，取代原本跟著游標出現的面板。精靈停在你選的畫面位置，用一句固定的句子說出面板上已有的數字；背後沒有 AI，只是模板。
 
