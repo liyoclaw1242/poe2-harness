@@ -163,7 +163,9 @@ jobs:
           go smoke-out/run
           # the green run read the pixels, with the real decoy (not an injected game) in front
           python -c "import json,sys; r=json.load(open(sys.argv[1], encoding='utf-8')); print('pixels', r['pixels'], 'foreground', r['foreground']); sys.exit(0 if r['pixels']=='ran' and r['foreground']=='decoy' else 1)" smoke-out/run/smoke.json
-          for f in tao-flag layered hang shadow; do
+          # `--smoke-fault shadow` is not run: with the spirit's window region DWM draws no shadow
+          # (checked on windows-latest: the 8 px ring stayed the backdrop), so it cannot fail
+          for f in tao-flag layered hang; do
             if go "smoke-out/$f" --smoke-fault "$f"; then
               echo "fault $f did not fail the run"; exit 1
             fi

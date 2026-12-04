@@ -48,6 +48,9 @@ pub enum Fault {
     /// The state lock held, so the timer stops.
     Hang,
     /// The system shadow on the borderless spirit (a toolkit's shadow option, done with DWM).
+    /// Not run in CI: with the spirit's window region DWM draws no shadow (checked on
+    /// windows-latest), so the fault cannot show; the "no shadow" ring check stays for a border or
+    /// frame outside the window.
     Shadow,
 }
 

@@ -98,9 +98,11 @@ fn ws1_feature_is_isolated_and_never_in_a_release_build() {
     let ci = read("../.github/workflows/appraiser.yml");
     let job = &ci[ci.find("\n  smoke:").unwrap()..];
     assert!(job.contains("--features appraiser-app/smoke") && job.contains("-D warnings"));
-    for f in ["tao-flag", "layered", "hang", "shadow"] {
+    for f in ["tao-flag", "layered", "hang"] {
         assert!(job.contains(f), "the CI job runs the {f} fault");
     }
+    // the shadow fault cannot fail while the window has its region (DWM draws no shadow then)
+    assert!(job.contains("for f in tao-flag layered hang; do"));
     // the green run must have read the pixels with the real decoy in front
     assert!(job.contains("pixels") && job.contains("decoy"));
     assert!(!ci.contains("upload-artifact"));

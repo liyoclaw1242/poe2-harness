@@ -427,7 +427,10 @@ fixed template of the string tables filled with values the panel already shows.
   Windows reports about the spirit window (visible, extended styles, rectangle, shape, DWM frame,
   the web view's child window, the foreground, the page's painted signal, a stable rectangle) and,
   when the screen can be read, its pixels against the decoy's colour (drawn, no box, nothing when
-  hidden). A watchdog thread reports a hang. Each built-in fault must fail the run at its step. The
+  hidden). A watchdog thread reports a hang. Each built-in fault (`tao-flag`, `layered`, `hang`) must fail the run at its step; `shadow`
+  is not run because DWM draws no shadow on a window with a region, so it cannot fail. The start
+  order is the real one (the decoy, as the game, first): the app must not take the foreground
+  from it. The foreground lock timeout the run lowers is put back when it ends. The
   report (`<out>/smoke.json`) is printed to the job log. It cannot check DPI scaling (runners are
   at 100%), the real game's fullscreen modes or clicks reaching the game.
 
