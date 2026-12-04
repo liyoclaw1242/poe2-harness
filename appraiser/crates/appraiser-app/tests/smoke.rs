@@ -322,19 +322,16 @@ fn ws2_pixels_drawn_no_box_hidden_and_capture_unavailable() {
     let c = pixel_checks(&image(w, shadow), w, &region(), true, BD);
     assert!(find(&c, "capture").pass, "{}", find(&c, "capture").detail);
     assert!(!find(&c, "no shadow").pass);
-    assert!(fault_run_ok(
-        Fault::Shadow,
-        &{
-            let mut r = Report::default();
-            r.record(StepRecord {
-                name: FAULT_STEP.into(),
-                pass: false,
-                ms: 1,
-                checks: c.clone(),
-            });
-            r.to_json()
-        }
-    )
+    assert!(fault_run_ok(Fault::Shadow, &{
+        let mut r = Report::default();
+        r.record(StepRecord {
+            name: FAULT_STEP.into(),
+            pass: false,
+            ms: 1,
+            checks: c.clone(),
+        });
+        r.to_json()
+    })
     .is_ok());
     // a black capture (no composition): one warning, nothing gates
     let c = pixel_checks(&image(w, |_, _| Some(0)), w, &region(), true, BD);

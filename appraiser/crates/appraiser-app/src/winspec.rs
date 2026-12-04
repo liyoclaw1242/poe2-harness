@@ -35,6 +35,11 @@ pub fn window_defs() -> Vec<WindowDef> {
 /// The panel (overlay: borderless, on top, never focused, created hidden; window mode: an
 /// ordinary window), the ordinary paste, settings and log windows, and the menu (a small
 /// borderless top-most window that takes focus when shown).
+///
+/// No window is built `focused`: tauri then moves the web view's focus into it on creation,
+/// which makes even a hidden window the foreground one; the menu, built hidden at start-up, took
+/// the game's foreground that way (found by the Windows smoke test). A window takes focus when
+/// it is shown (`show_window` calls `set_focus` after `show`).
 pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
     let ordinary = |label, url, title, width, height| WindowDef {
         label,
@@ -46,7 +51,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
         always_on_top: false,
         skip_taskbar: false,
         visible: false,
-        focused: true,
+        focused: false,
         focusable: true,
         lazy: true,
         transparent: false,
@@ -101,7 +106,7 @@ pub fn window_defs_for(mode: PanelMode) -> Vec<WindowDef> {
             always_on_top: true,
             skip_taskbar: true,
             visible: false,
-            focused: true,
+            focused: false,
             focusable: true,
             lazy: false,
             transparent: false,

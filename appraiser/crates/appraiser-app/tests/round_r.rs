@@ -112,3 +112,26 @@ fn z7_a_show_that_did_not_take_is_logged_and_retried() {
     let build = show.find("build_window(").unwrap();
     assert!(guard < build);
 }
+
+/// No window is built focused: tauri moves the web view's focus into a `focused` window when it
+/// is created, which makes even a hidden one the foreground window. The menu, built hidden at
+/// start-up, took the game's foreground that way (the Windows smoke test's decoy-first gate).
+/// A window takes focus when shown (`show_window` calls `set_focus`).
+#[test]
+fn no_window_is_built_focused() {
+    use appraiser_shell::spirit::Presenter;
+    for mode in [PanelMode::Overlay, PanelMode::Window] {
+        for presenter in [Presenter::Panel, Presenter::Spirit] {
+            for d in appraiser_app::winspec::window_defs_with(mode, presenter) {
+                assert!(
+                    !d.focused,
+                    "{} is built focused ({mode:?}, lazy {})",
+                    d.label, d.lazy
+                );
+            }
+        }
+    }
+    let main = read("src/main.rs");
+    let show = body(&main, "fn show_window(");
+    assert!(show.contains("set_focus()"), "a shown window takes focus");
+}
