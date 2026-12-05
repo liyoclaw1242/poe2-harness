@@ -582,11 +582,23 @@ fn rp7_the_reward_step_reads_the_decoys_panel() {
         })
         .collect();
     let mut r = Reward::scanning(1, "exalted");
-    r.read(&lines, 900.0, &intl, &intl, false);
+    r.read(
+        &lines,
+        900.0,
+        &intl,
+        &intl,
+        appraiser_app::reward::Prices::NoRealm,
+    );
     let cs = reward_checks(Some(&r));
     assert!(passed(&cs), "{cs:?}");
     let mut wrong = Reward::scanning(1, "exalted");
-    wrong.read(&lines[..2], 900.0, &intl, &intl, false);
+    wrong.read(
+        &lines[..2],
+        900.0,
+        &intl,
+        &intl,
+        appraiser_app::reward::Prices::NoRealm,
+    );
     assert!(!passed(&reward_checks(Some(&wrong))));
     assert!(!passed(&reward_checks(None)));
     // the decoy draws it, and the run gates on it

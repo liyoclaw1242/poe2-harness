@@ -128,6 +128,9 @@ pub enum Event {
         kind: FailKind,
         retry_after_s: Option<u64>,
         ninja: bool,
+        /// The poe.ninja type the failed request was for (the reward list maps a failure to its
+        /// rows by type).
+        ninja_kind: Option<String>,
         /// SC1: (what was read, key skeleton) of an answer this version does not understand.
         site: Option<(String, String)>,
     },
@@ -389,7 +392,7 @@ impl State {
         let now = self.clock.now_ms();
         let session = job.session();
         self.session.store(session, Ordering::SeqCst);
-        let fail = |e: &ApiError, ninja: bool| {
+        let fail = |e: &ApiError, ninja_kind: Option<String>| {
             let (kind, retry_after_s) = fail_kind(e);
             let site = match e {
                 ApiError::SiteChanged { what, skeleton, .. } => {
@@ -402,7 +405,8 @@ impl State {
                 error: e.to_string(),
                 kind,
                 retry_after_s,
-                ninja,
+                ninja: ninja_kind.is_some(),
+                ninja_kind,
                 site,
             }
         };
@@ -460,7 +464,7 @@ impl State {
                         });
                     }
                     Err(e) => {
-                        let _ = self.events.send(fail(&e, false));
+                        let _ = self.events.send(fail(&e, None));
                     }
                 }
             }
@@ -475,7 +479,7 @@ impl State {
                         let _ = self.events.send(Event::ExchangeBody { session, body: b });
                     }
                     Err(e) => {
-                        let _ = self.events.send(fail(&e, false));
+                        let _ = self.events.send(fail(&e, None));
                     }
                 }
             }
@@ -535,7 +539,7 @@ impl State {
                         });
                     }
                     Err(e) => {
-                        let _ = self.events.send(fail(&e, true));
+                        let _ = self.events.send(fail(&e, Some(kind)));
                     }
                 }
             }

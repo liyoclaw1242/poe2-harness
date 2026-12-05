@@ -24,6 +24,8 @@ pub enum RowState {
     NoPriceYet,
     /// The realm has no poe.ninja prices (the Taiwan realm).
     NoRealm,
+    /// No league is chosen, so nothing is asked of poe.ninja.
+    NoLeague,
     Pending,
     Priced(RowPrice),
     /// poe.ninja answered without a line for it, or failed.
@@ -39,6 +41,16 @@ pub struct Row {
     /// (static id, English name, exchange type) once matched.
     pub item: Option<(String, Option<String>, Option<&'static str>)>,
     pub state: RowState,
+}
+
+/// Whether the rows can be priced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prices {
+    Priced,
+    /// The realm has no poe.ninja prices (the Taiwan realm).
+    NoRealm,
+    /// No league is chosen.
+    NoLeague,
 }
 
 /// What the scan reports.
@@ -82,15 +94,16 @@ impl Reward {
     }
 
     /// The rows of the read lines, matched on `entries` (the static list of the language read);
-    /// `intl` gives the English name of a matched id; `priced`: the realm has poe.ninja prices.
+    /// `intl` gives the English name of a matched id.
     pub fn read(
         &mut self,
         lines: &[OcrLine],
         left_limit: f64,
         entries: &[StaticEntry],
         intl: &[StaticEntry],
-        priced: bool,
+        prices: Prices,
     ) {
+        let priced = prices == Prices::Priced;
         self.raw = lines.iter().map(|l| l.text.clone()).collect();
         let raw = core::parse_rows(lines, left_limit);
         let mut groups: Vec<String> = Vec::new();
@@ -113,8 +126,10 @@ impl Reward {
                         name: e.text.clone(),
                         raw: r.raw,
                         item: Some((e.id.clone(), english, kind)),
-                        state: if !priced {
+                        state: if prices == Prices::NoRealm {
                             RowState::NoRealm
+                        } else if prices == Prices::NoLeague {
+                            RowState::NoLeague
                         } else if kind.is_none() {
                             RowState::NoType
                         } else {
@@ -280,6 +295,7 @@ fn row_value(lang: &str, r: &Row, unit: &str) -> String {
         RowState::NoType | RowState::NoPrice => i18n::key(lang, "reward.row.no_price"),
         RowState::NoPriceYet => i18n::key(lang, "reward.row.no_price_yet"),
         RowState::NoRealm => i18n::key(lang, "reward.row.no_price_realm"),
+        RowState::NoLeague => i18n::key(lang, "reward.row.no_league"),
         RowState::Pending => i18n::key(lang, "reward.row.pending"),
     }
 }
@@ -295,9 +311,30 @@ pub fn ocr_tag(setting: &str, detected: &str) -> (&'static str, &'static str) {
 /// Height under which the image is doubled for the recognition (small text reads better).
 pub const SMALL_HEIGHT: u32 = 1200;
 
+/// What one scan needs: everything is decided on the window thread, the work is done on the
+/// scan's own thread.
+#[derive(Clone, Debug)]
+pub struct ScanJob {
+    pub session: u64,
+    /// The game window checked in front when the key was pressed (the reader checks it again).
+    pub game: u64,
+    /// The recognition's language tag and the client language it stands for.
+    pub tag: &'static str,
+    pub lang: &'static str,
+    /// Our own windows over the game (screen pixels), blanked before the read.
+    pub own: Vec<appraiser_shell::platform::Rect>,
+    pub cache_dir: Option<std::path::PathBuf>,
+    pub now_ms: u64,
+    /// The international static list from an already loaded catalog, when the cache has none.
+    pub pack_intl: Option<Vec<StaticEntry>>,
+}
+
 /// What one scan read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScanRead {
+    /// The static list of the language read (`None`: missing) and the international one.
+    pub entries: Option<Vec<StaticEntry>>,
+    pub intl: Option<Vec<StaticEntry>>,
     pub lines: Vec<OcrLine>,
     /// Rows must lie left of this (pixels of the prepared image: all of it, already cropped).
     pub left_limit: f64,
@@ -353,24 +390,19 @@ pub struct ScanOutcome {
     pub result: Result<ScanRead, ScanFail>,
 }
 
-/// The scan (RP5): exactly one capture of the game window, our own window `own` (screen
-/// pixels) blanked, the left part prepared and read once. No retry, no second capture. Runs on
-/// a thread of its own.
-pub fn scan(
-    reader: &dyn appraiser_shell::platform::ScreenReader,
-    tag: &str,
-    own: Option<appraiser_shell::platform::Rect>,
-    session: u64,
-) -> ScanOutcome {
+/// The scan (RP5): exactly one capture of the game window (checked to be the window pressed
+/// over), our own windows blanked, the left part prepared and read once, then the realm lists
+/// loaded and parsed. No retry, no second capture. Runs on a thread of its own.
+pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) -> ScanOutcome {
     let started = std::time::Instant::now();
     let result = (|| {
-        let (mut image, origin) = reader.capture_game().map_err(ScanFail::Capture)?;
+        let (mut image, origin) = reader.capture_game(job.game).map_err(ScanFail::Capture)?;
         if image.is_uniform() {
             return Err(ScanFail::Uniform);
         }
         let crop_w = (f64::from(image.width) * core::LEFT_SHARE).round() as i64;
         let mut occluded = false;
-        if let Some(r) = own {
+        for r in &job.own {
             let (l, t) = (
                 i64::from(r.left) - i64::from(origin.x),
                 i64::from(r.top) - i64::from(origin.y),
@@ -379,22 +411,39 @@ pub fn scan(
                 i64::from(r.right) - i64::from(origin.x),
                 i64::from(r.bottom) - i64::from(origin.y),
             );
-            occluded = l < crop_w && rr > 0 && t < i64::from(image.height) && b > 0;
+            occluded |= l < crop_w && rr > 0 && t < i64::from(image.height) && b > 0;
             image.blank(l, t, rr, b);
         }
         let prepared = image.prepare(core::LEFT_SHARE, SMALL_HEIGHT, reader.max_dimension());
-        let lines = reader.read_text(&prepared, tag).map_err(|e| match e {
+        let lines = reader.read_text(&prepared, job.tag).map_err(|e| match e {
             appraiser_shell::platform::ReadError::LanguageMissing(t) => {
                 ScanFail::LanguageMissing(t)
             }
             appraiser_shell::platform::ReadError::Failed(m) => ScanFail::Read(m),
         })?;
+        let load = |realm: &str| {
+            job.cache_dir
+                .as_deref()
+                .and_then(|c| appraiser_data::refresh::load_static(c, realm, job.now_ms).0)
+                .map(|l| l.value)
+        };
+        let intl = load("intl").or_else(|| job.pack_intl.clone());
+        let entries = if job.lang == "zh-TW" {
+            load("tw")
+        } else {
+            intl.clone()
+        };
         Ok(ScanRead {
+            entries,
+            intl,
             lines,
             left_limit: f64::from(prepared.width) + 1.0,
             occluded,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
     })();
-    ScanOutcome { session, result }
+    ScanOutcome {
+        session: job.session,
+        result,
+    }
 }

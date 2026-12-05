@@ -40,6 +40,8 @@ pub fn normalize(s: &str) -> String {
             }
             '\u{00D7}' | '\u{2715}' | '\u{2716}' => 'x',
             '\u{3000}' => ' ',
+            // the typographic apostrophe of a name such as Glassblower's Bauble
+            '\u{2019}' | '\u{2018}' | '\u{FF07}' => '\'',
             c => c,
         })
         .collect()
@@ -235,20 +237,23 @@ impl Image {
     }
 
     /// The left `share` of the image, greyscale, doubled when its height is under `small_h`
-    /// (small text reads better larger), within `max_dim` on either side (review edit 8).
+    /// (small text reads better larger) and scaled down to fit `max_dim` on either side (a tall
+    /// window is never cropped; review edit 8).
     pub fn prepare(&self, share: f64, small_h: u32, max_dim: u32) -> Image {
         let cw = ((f64::from(self.width) * share).round() as u32).clamp(1, self.width.max(1));
-        let ch = self.height;
-        let mut scale = if ch < small_h { 2 } else { 1 };
-        while scale > 1 && (cw * scale > max_dim || ch * scale > max_dim) {
-            scale -= 1;
+        let ch = self.height.max(1);
+        let mut scale = if ch < small_h { 2.0 } else { 1.0 };
+        let fit = f64::from(max_dim.max(1)) / f64::from(cw.max(ch));
+        if scale > fit {
+            scale = fit;
         }
-        // larger than the engine takes: cropped at the bottom and right, never squashed
-        let (ow, oh) = ((cw * scale).min(max_dim), (ch * scale).min(max_dim));
+        let ow = ((f64::from(cw) * scale).floor() as u32).max(1);
+        let oh = ((f64::from(ch) * scale).floor() as u32).max(1);
         let mut out = vec![0u8; (ow * oh * 4) as usize];
         for y in 0..oh {
             for x in 0..ow {
-                let (sx, sy) = (x / scale, y / scale);
+                let sx = ((f64::from(x) / scale) as u32).min(cw - 1);
+                let sy = ((f64::from(y) / scale) as u32).min(ch - 1);
                 let si = ((sy * self.width + sx) * 4) as usize;
                 let p = &self.bgra[si..si + 4];
                 let g = ((u32::from(p[2]) * 299 + u32::from(p[1]) * 587 + u32::from(p[0]) * 114)

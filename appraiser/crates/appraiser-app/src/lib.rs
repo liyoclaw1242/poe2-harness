@@ -1430,6 +1430,16 @@ impl AppState {
         if self.menu_open {
             self.menu_closed();
         }
+        // our own windows over the game are blanked in the image (review edit 6): the bubble
+        // as it was before this press, and as it is once the reward bubble opens
+        let mut own: Vec<Rect> = self.overlay.rect().into_iter().collect();
+        // the capture is tied to the game: PoE2 must be in front now, and still be the window
+        // captured (the reader checks the handle again)
+        let front = self.platform.front();
+        let game = (appraiser_shell::game::classify(front.window.as_ref())
+            == appraiser_shell::game::GameState::Poe2)
+            .then_some(front.handle)
+            .flatten();
         self.close_session();
         self.session_id += 1;
         let session = self.session_id;
@@ -1439,21 +1449,43 @@ impl AppState {
             self.open_reward(r);
             return;
         };
+        let Some(game) = game else {
+            r.fail(Msg::new("spirit.line.reward.capture_failed"));
+            self.log(
+                LogCategory::Hotkey,
+                "Reward hotkey: the game is not in front",
+            );
+            self.open_reward(r);
+            return;
+        };
         let (lang, tag) = reward::ocr_tag(
             &self.settings.reward_language,
             &self.settings.detected_language,
         );
         self.reward_lang = lang;
         self.open_reward(r);
-        // our own window over the game is blanked in the image (review edit 6)
-        let own = self.overlay.rect().or_else(|| {
+        own.extend(self.overlay.rect().or_else(|| {
             (self.presenter == Presenter::Spirit).then(|| self.spirit_window_rect(false))
-        });
+        }));
+        // the lists are read and parsed on the scan's thread, never on this one (review)
+        let job = reward::ScanJob {
+            session,
+            game,
+            tag,
+            lang,
+            own,
+            cache_dir: self.cfg.cache_dir.clone(),
+            now_ms: self.cfg.clock.now_ms(),
+            pack_intl: self
+                .catalogs
+                .get(Realm::Intl.name())
+                .and_then(|c| c.static_entries.clone()),
+        };
         let tx = self.reward_tx.clone();
         self.reward_scan = Some((session, self.now()));
         self.log(LogCategory::Hotkey, "Reward hotkey: scan started");
         std::thread::spawn(move || {
-            let _ = tx.send(reward::scan(&*reader, tag, own, session));
+            let _ = tx.send(reward::scan(&*reader, job));
         });
     }
 
@@ -1531,24 +1563,8 @@ impl AppState {
             }
             Ok(read) => read,
         };
-        let cache = self.cfg.cache_dir.clone();
-        let now = self.cfg.clock.now_ms();
-        let load = |realm: &str| {
-            cache
-                .as_deref()
-                .and_then(|c| appraiser_data::refresh::load_static(c, realm, now).0)
-                .map(|l| l.value)
-        };
-        let intl = load("intl").or_else(|| {
-            self.catalog(Realm::Intl)
-                .ok()
-                .and_then(|c| c.static_entries.as_deref().map(<[_]>::to_vec))
-        });
-        let entries = if lang == "zh-TW" {
-            load("tw")
-        } else {
-            intl.clone()
-        };
+        let intl = read.intl.clone();
+        let entries = read.entries.clone();
         let Some(entries) = entries else {
             let m = if lang == "zh-TW" {
                 Msg::new("spirit.line.error").p(
@@ -1571,7 +1587,14 @@ impl AppState {
             return;
         };
         let league = self.usable_league();
-        let priced = self.ninja_ok() && league.is_some();
+        let prices = if !self.ninja_ok() {
+            reward::Prices::NoRealm
+        } else if league.is_none() {
+            reward::Prices::NoLeague
+        } else {
+            reward::Prices::Priced
+        };
+        let priced = prices == reward::Prices::Priced;
         let session = out.session;
         let Some(r) = self.reward.as_mut() else {
             return;
@@ -1582,7 +1605,7 @@ impl AppState {
             read.left_limit,
             &entries,
             intl.as_deref().unwrap_or(&[]),
-            priced,
+            prices,
         );
         let types = r.types.clone();
         let rows = r.rows.len();
@@ -1882,12 +1905,15 @@ impl AppState {
                 session,
                 error,
                 ninja: true,
+                ninja_kind,
                 ..
             } if self.reward.as_ref().is_some_and(|r| r.session == session) => {
                 self.log(LogCategory::Net, &format!("poe.ninja: {error}"));
-                if let Some(kind) = self.reward_waiting.pop_front() {
+                // the failure belongs to its own type (review: never by queue order)
+                if let Some(kind) = ninja_kind {
+                    self.reward_waiting.retain(|k| *k != kind);
                     if let Some(r) = self.reward.as_mut() {
-                        r.type_failed(kind);
+                        r.type_failed(&kind);
                     }
                 }
                 self.reward_changed();
@@ -1919,6 +1945,7 @@ impl AppState {
                 kind,
                 retry_after_s,
                 ninja,
+                ninja_kind: _,
                 site,
             } if session == current => {
                 // SC3: the key skeleton once per distinct skeleton per run

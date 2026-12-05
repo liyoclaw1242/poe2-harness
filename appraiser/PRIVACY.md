@@ -17,7 +17,7 @@ appraiser 是在你自己的電腦上執行的查價工具。它沒有自己的�
 
 物品比較：你貼上的 PoB 匯出代碼存成設定資料夾中的 `build.txt`（只有你的帳號能讀取），按「移除組建」就會刪除。比較由 Path of Building 在你的電腦上計算：它是第二個 `appraiser-tray` 程序（`appraiser-tray --engine`），不連線到任何主機。組建代碼與物品文字都不會寫進記錄檔，也不會傳送到任何地方。你在設定視窗選擇的主要技能存成同一資料夾中的 `build-main.txt`，只包含技能群組的編號（index）、技能名稱與武器組標示（例如「Set 1」），同樣只有你的帳號能讀取；改回自動、貼上新組建或移除組建時刪除。
 
-獎勵清單（Remnant）：只有在你按下獎勵清單熱鍵時，程式才會把遊戲視窗的畫面複製一份到記憶體，用 Windows 內建的文字辨識讀出清單文字。每按一次只複製一次；這張畫面不會存檔、不會傳送到任何地方，讀到的文字也不寫進記錄檔。
+獎勵清單（Remnant）：只有在你按下獎勵清單熱鍵、而且遊戲在最前面時，程式才會把遊戲視窗的畫面複製一份到記憶體，用 Windows 內建的文字辨識讀出畫面左側（約 40%）的文字。每按一次只複製一次；這張畫面不會存檔、不會傳送到任何地方，讀到的文字也不寫進記錄檔。左側出現的其他文字（例如聊天訊息）也可能被讀到，只會顯示在氣泡的「詳細」裡。
 
 留在你電腦上的資料：設定（`%APPDATA%\poe2-harness-appraiser`，含 `settings.json` 與記錄檔 `tray.log`）與快取（`%LOCALAPPDATA%\poe2-harness-appraiser`，含聯盟與資料清單、poe.ninja 價格、上次檢查更新的時間與發行清單）。這些檔案不會被上傳。記錄檔只寫下請求的方法、主機、路徑與狀態碼，不寫搜尋內容。
 
@@ -40,9 +40,11 @@ The app connects only to the hosts below, and each receives only what is listed:
 
 Every host you connect to sees your IP address; that is how networks work and the app cannot hide it.
 
-The Remnant reward list: only when you press the reward-list key does the app copy the game window's
-picture into memory and read the list's text with Windows' own text recognition. One copy per press;
-the picture is never saved or sent anywhere, and the text read is not written to the log.
+The Remnant reward list: only when you press the reward-list key while the game is in front does the
+app copy the game window's picture into memory and read the text of its left part (about 40%) with
+Windows' own text recognition. One copy per press; the picture is never saved or sent anywhere, and
+the text read is not written to the log. Other text in that part (chat lines, for example) may be
+read too; it is shown only in the bubble's Details.
 
 Item compare: the PoB export code you paste is stored as `build.txt` in the settings folder (readable by your account only) and deleted by "Remove build". The compare is calculated on your computer by Path of Building, running as a second `appraiser-tray` process (`appraiser-tray --engine`) that connects to no host. Neither the build code nor item text is written to the log or sent anywhere. The main skill you choose in the settings window is stored as `build-main.txt` in the same folder, holding only the socket group's index, the skill name and its weapon-set label (such as "Set 1"), readable by your account only; it is deleted when you go back to automatic, paste a new build or remove the build.
 

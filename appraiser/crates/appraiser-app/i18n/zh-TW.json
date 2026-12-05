@@ -415,6 +415,7 @@
  "reward.occluded": "清單有一部分在精靈底下，那部分沒有讀取。",
  "reward.raw_line": "{line}",
  "reward.raw_title": "從畫面讀到的文字：",
+ "reward.row.no_league": "尚未選擇聯盟",
  "reward.row.no_price": "無價格",
  "reward.row.no_price_realm": "此伺服器無價格",
  "reward.row.no_price_yet": "尚無價格",

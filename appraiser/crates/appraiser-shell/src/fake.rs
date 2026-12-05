@@ -38,6 +38,10 @@ pub struct FakeReader {
     pub last_read: Mutex<Option<(appraiser_core::reward::Image, String)>>,
     /// Real milliseconds the read takes (a scan still running when the key is pressed again).
     pub delay_ms: u64,
+    /// The foreground window when the capture runs (`None`: whatever was asked for).
+    pub front_now: Mutex<Option<u64>>,
+    /// The game handles captures were asked for.
+    pub asked: Mutex<Vec<u64>>,
 }
 
 impl FakeReader {
@@ -60,6 +64,8 @@ impl FakeReader {
             reads: Default::default(),
             last_read: Mutex::new(None),
             delay_ms: 0,
+            front_now: Mutex::new(None),
+            asked: Mutex::new(Vec::new()),
         }
     }
     pub fn captures(&self) -> usize {
@@ -68,7 +74,16 @@ impl FakeReader {
 }
 
 impl ScreenReader for FakeReader {
-    fn capture_game(&self) -> Result<(appraiser_core::reward::Image, Point), String> {
+    fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String> {
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(game);
+        if let Some(now) = *self.front_now.lock().unwrap_or_else(|e| e.into_inner()) {
+            if now != game {
+                return Err("the game is no longer in front".into());
+            }
+        }
         self.captures
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.image

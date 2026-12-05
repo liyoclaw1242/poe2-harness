@@ -137,9 +137,10 @@ pub enum ReadError {
 /// area per press of the reward key, and the system's text recognition. Called only from the
 /// app's reward scan (RP5), on a thread of its own, never on the window or hotkey thread.
 pub trait ScreenReader: Send + Sync {
-    /// One screen capture of the foreground game window's client area, in memory; its
-    /// top-left corner on the screen.
-    fn capture_game(&self) -> Result<(appraiser_core::reward::Image, Point), String>;
+    /// One screen capture of the client area of `game` (the window handle checked in front
+    /// when the key was pressed), in memory, and its top-left corner on the screen; refused when
+    /// `game` is no longer the foreground window.
+    fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String>;
     /// The lines the system's text recognition reads in `image`, for the language tag.
     fn read_text(
         &self,

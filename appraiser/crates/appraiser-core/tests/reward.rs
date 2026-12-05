@@ -50,7 +50,7 @@ fn rp1_rows_from_read_lines_in_both_languages() {
     let en = parse_rows(
         &[
             line("3x Chaos Orb", 10.0, 10.0),
-            line("2 X  Glassblower's   Bauble", 10.0, 40.0),
+            line("2 X  Glassblower’s   Bauble", 10.0, 40.0),
             line("I x Exalted Orb", 10.0, 70.0),
             line("1000x Chaos Orb", 10.0, 100.0),
             line("0x Chaos Orb", 10.0, 130.0),
@@ -175,8 +175,20 @@ fn images_blank_prepare_and_uniform() {
     let big = img.prepare(0.4, 100, 6);
     assert_eq!(
         (big.width, big.height),
-        (4, 4),
-        "no doubling past the engine's limit"
+        (6, 6),
+        "doubling stops at the engine's limit"
+    );
+    // a window taller than the engine takes is scaled down whole, never cropped
+    let tall = Image {
+        width: 10,
+        height: 40,
+        bgra: (0..1600).map(|i| (i % 5) as u8).collect(),
+    };
+    let t = tall.prepare(0.4, 10, 20);
+    assert_eq!(
+        (t.width, t.height),
+        (2, 20),
+        "scaled to fit, the whole height kept"
     );
     let one = Image {
         width: 2,

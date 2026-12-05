@@ -415,6 +415,7 @@
  "reward.occluded": "Part of the list lay under the spirit and was not read.",
  "reward.raw_line": "{line}",
  "reward.raw_title": "Text as read from the screen:",
+ "reward.row.no_league": "no league chosen",
  "reward.row.no_price": "no price",
  "reward.row.no_price_realm": "no price on this realm",
  "reward.row.no_price_yet": "no price yet",

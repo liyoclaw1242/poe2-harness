@@ -147,6 +147,19 @@ fn rig(
     ninja: Option<&MockServer>,
     edit: impl Fn(&mut Settings),
 ) -> Rig {
+    rig_on(name, reader, ninja, edit, |_| {})
+}
+
+/// The game window's handle on the fake platform.
+const GAME: u64 = 7;
+
+fn rig_on(
+    name: &str,
+    reader: FakeReader,
+    ninja: Option<&MockServer>,
+    edit: impl Fn(&mut Settings),
+    platform: impl Fn(&mut FakePlatform),
+) -> Rig {
     let settings_dir = tmp(&format!("{name}-settings"));
     let cache = tmp(&format!("{name}-cache"));
     let clock = FakeClock::new(1_000_000);
@@ -163,7 +176,9 @@ fn rig(
     let reader = Arc::new(reader);
     let mut p = FakePlatform::with_game(appraiser_app::SELF_TEST_ITEM);
     p.spirit = true;
+    p.foreground_handle = Some(GAME);
     p.reader = Some(reader.clone());
+    platform(&mut p);
     let app = AppState::new(
         AppConfig {
             settings_dir: settings_dir.clone(),
@@ -443,10 +458,27 @@ fn rp5_one_capture_per_press_a_second_press_is_dropped_nothing_on_disk() {
     let mut reader = FakeReader::new(400, 300, owner_panel());
     reader.delay_ms = 300;
     let mut r = rig("once", reader, None, |_| {});
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rp-once-cache");
+    let files = |d: &Path| -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![d.to_path_buf()];
+        while let Some(x) = stack.pop() {
+            for e in std::fs::read_dir(&x).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    };
     let before: Vec<_> = std::fs::read_dir(&r.settings_dir)
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
+    let cache_before = files(&cache);
     r.app.hotkey_slot_pressed(HotkeySlot::Reward);
     r.app.hotkey_slot_pressed(HotkeySlot::Reward);
     std::thread::sleep(Duration::from_millis(50));
@@ -467,6 +499,22 @@ fn rp5_one_capture_per_press_a_second_press_is_dropped_nothing_on_disk() {
             .all(|f| f.to_string_lossy().starts_with("tray.log")),
         "no image written: {new:?}"
     );
+    // the cache folder gains only the rate limiter's own state (the poe.ninja requests of the
+    // rows), never an image or the read text
+    let added: Vec<_> = files(&cache)
+        .into_iter()
+        .filter(|f| !cache_before.contains(f))
+        .collect();
+    assert!(
+        added.iter().all(|f| f
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("limiter."))),
+        "nothing else written to the cache folder: {added:?}"
+    );
+    for f in &added {
+        let t = std::fs::read(f).unwrap_or_default();
+        assert!(!String::from_utf8_lossy(&t).contains("點金石"));
+    }
     let log = std::fs::read_to_string(r.settings_dir.join("tray.log")).unwrap_or_default();
     assert!(log.contains("reward scan: 7 rows read"), "{log}");
     assert!(!log.contains("點金石"), "no read text in the log");
@@ -496,9 +544,9 @@ fn rp5_our_own_window_is_blanked_before_the_read() {
 #[test]
 fn rp5_the_capture_is_called_from_the_reward_scan_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut hits = Vec::new();
-    for c in ["appraiser-app", "appraiser-shell", "appraiser-win"] {
-        let mut stack = vec![root.join(c).join("src")];
+    let rs = |dir: PathBuf| -> Vec<(PathBuf, String)> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).unwrap() {
                 let p = e.unwrap().path();
@@ -506,36 +554,253 @@ fn rp5_the_capture_is_called_from_the_reward_scan_only() {
                     stack.push(p);
                 } else if p.extension().is_some_and(|x| x == "rs") {
                     let t = std::fs::read_to_string(&p).unwrap();
-                    for (i, l) in t.lines().enumerate() {
-                        if l.contains("capture_game(") && !l.trim_start().starts_with("//") {
-                            hits.push(format!("{}:{}", p.display(), i + 1));
-                        }
-                    }
+                    out.push((p, t));
                 }
             }
         }
+        out
+    };
+    // every crate's sources but the CI-only smoke crate
+    let mut sources = Vec::new();
+    for e in std::fs::read_dir(&root).unwrap() {
+        let c = e.unwrap().path();
+        if c.is_dir()
+            && c.file_name().is_some_and(|n| n != "appraiser-smoke")
+            && c.join("src").is_dir()
+        {
+            sources.extend(rs(c.join("src")));
+        }
     }
-    // the trait's declaration, the fake's and the Windows reader's implementations, and the one
-    // call in the scan
-    let calls: Vec<_> = hits
-        .iter()
-        .filter(|h| !h.contains("fake.rs") && !h.contains("platform.rs"))
-        .collect();
-    assert_eq!(calls.len(), 1, "{hits:?}");
-    assert!(calls[0].contains("reward.rs"), "{calls:?}");
-    let app = std::fs::read_to_string(root.join("appraiser-app/src/reward.rs")).unwrap();
-    assert_eq!(app.matches("reader.capture_game()").count(), 1);
-    // the Windows reader: the block copy only in screen.rs, its one function only in platform.rs
+    let rel = |p: &Path| {
+        p.strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    // the exact lines allowed to name the capture: the trait's declaration, the fake's and the
+    // Windows reader's implementations, and the one call in the scan
+    let allowed = [
+        (
+            "appraiser-shell/src/platform.rs",
+            "fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String>;",
+        ),
+        (
+            "appraiser-shell/src/fake.rs",
+            "fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String> {",
+        ),
+        (
+            "appraiser-win/src/platform.rs",
+            "fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String> {",
+        ),
+        (
+            "appraiser-app/src/reward.rs",
+            "let (mut image, origin) = reader.capture_game(job.game).map_err(ScanFail::Capture)?;",
+        ),
+        (
+            "appraiser-win/src/platform.rs",
+            "crate::screen::capture_game_client(game)",
+        ),
+        (
+            "appraiser-win/src/screen.rs",
+            "pub fn capture_game_client(game: u64) -> Result<(Image, Point), String> {",
+        ),
+    ];
+    let mut seen = Vec::new();
+    for (p, t) in &sources {
+        for l in t.lines() {
+            let l = l.trim();
+            if l.starts_with("//")
+                || !(l.contains("capture_game(") || l.contains("capture_game_client("))
+            {
+                continue;
+            }
+            let at = (rel(p), l.to_string());
+            assert!(
+                allowed.iter().any(|(f, x)| at.0 == *f && at.1 == *x),
+                "the capture named outside its places: {at:?}"
+            );
+            seen.push(at);
+        }
+    }
+    assert_eq!(seen.len(), allowed.len(), "{seen:?}");
+    // the scan is started only by the reward key: reward_pressed is called from the hotkey
+    // dispatch alone (the smoke run presses the key through that same dispatch)
+    let mut callers = Vec::new();
+    for (p, t) in &sources {
+        for l in t.lines() {
+            if l.contains("reward_pressed(") && !l.trim_start().starts_with("//") {
+                callers.push((rel(p), l.trim().to_string()));
+            }
+        }
+    }
+    callers.sort();
+    assert_eq!(
+        callers,
+        vec![
+            (
+                "appraiser-app/src/lib.rs".to_string(),
+                "pub fn reward_pressed(&mut self) {".to_string()
+            ),
+            (
+                "appraiser-app/src/lib.rs".to_string(),
+                "self.reward_pressed();".to_string()
+            ),
+        ]
+    );
+    assert_eq!(callers.len(), 2, "{callers:?}");
+    let lib = std::fs::read_to_string(root.join("appraiser-app/src/lib.rs")).unwrap();
+    let dispatch = &lib[lib.find("pub fn hotkey_slot_pressed").unwrap()..];
+    let dispatch = &dispatch[..dispatch.find("\n    }\n").unwrap()];
+    assert!(
+        dispatch.contains("if slot == HotkeySlot::Reward {")
+            && dispatch.contains("self.reward_pressed();"),
+        "reward_pressed only from the hotkey dispatch"
+    );
+    // the block copy only in screen.rs
     let win = root.join("appraiser-win/src");
-    for f in ["platform.rs", "ocr.rs", "window.rs", "keys.rs", "lib.rs"] {
-        let t = std::fs::read_to_string(win.join(f)).unwrap();
-        assert!(!t.contains("BitBlt"), "{f}");
+    for (p, t) in rs(win.clone()) {
+        if !p.ends_with("screen.rs") {
+            assert!(!t.contains("BitBlt"), "{}", p.display());
+        }
     }
+    // the Reward slot registers with MOD_NOREPEAT: slot 4 is Reward, every registration goes
+    // through modifiers_for, which starts from MOD_NOREPEAT
     let plat = std::fs::read_to_string(win.join("platform.rs")).unwrap();
-    assert_eq!(plat.matches("capture_game_client()").count(), 1);
-    // the reward key is registered without repeat, like the others (MOD_NOREPEAT)
+    assert!(
+        plat.contains("HotkeySlot::Reward => 4,")
+            && plat.contains("4 => Some(HotkeySlot::Reward),")
+    );
+    assert_eq!(
+        plat.matches("RegisterHotKey(None, id, modifiers_for(h), vk)")
+            .count(),
+        1
+    );
+    assert_eq!(
+        plat.matches("RegisterHotKey(").count(),
+        1,
+        "one registration path for every slot"
+    );
     let keys = std::fs::read_to_string(win.join("keys.rs")).unwrap();
-    assert!(keys.contains("MOD_NOREPEAT"));
+    let f = &keys[keys.find("pub fn modifiers_for").unwrap()..];
+    let f = &f[..f.find("\n}").unwrap()];
+    assert!(f.contains("let mut m = MOD_NOREPEAT;"), "{f}");
+}
+
+#[test]
+fn rp5_no_capture_unless_the_game_is_in_front_and_still_is() {
+    // another program in front: no capture, the capture sentence
+    let mut r = rig_on(
+        "notgame",
+        FakeReader::new(400, 300, owner_panel()),
+        None,
+        |_| {},
+        |p| p.foreground = None,
+    );
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    assert_eq!(r.reader.captures(), 0);
+    assert!(r.reader.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        spirit(&r.app)["line"],
+        i18n::key("en", "spirit.line.reward.capture_failed")
+    );
+    // the game was in front at the press, another window by the capture: refused, nothing read
+    let reader = FakeReader::new(400, 300, owner_panel());
+    *reader.front_now.lock().unwrap() = Some(99);
+    let mut r = rig("moved", reader, None, |_| {});
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    assert_eq!(
+        *r.reader.asked.lock().unwrap(),
+        vec![GAME],
+        "the checked handle is passed"
+    );
+    assert_eq!(r.reader.captures(), 0);
+    assert_eq!(r.reader.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        spirit(&r.app)["line"],
+        i18n::key("en", "spirit.line.reward.capture_failed")
+    );
+}
+
+#[test]
+fn rp5_the_bubble_before_the_press_is_blanked_too() {
+    // an expanded item bubble at a left anchor, replaced by the (smaller) reward bubble
+    let mut r = rig(
+        "union",
+        FakeReader::new(800, 1000, owner_panel()),
+        None,
+        |s| {
+            s.spirit_anchor = "tl".into();
+        },
+    );
+    r.app.open_item(appraiser_app::SELF_TEST_ITEM).unwrap();
+    bridge::act(
+        &mut r.app,
+        json!({"action": "spirit_details", "open": true}),
+    )
+    .unwrap();
+    let old = r.app.panel_rect().unwrap();
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    let new = r.app.panel_rect().unwrap();
+    settle(&mut r.app);
+    assert!(
+        old.bottom > new.bottom + 40,
+        "the old bubble was taller: {old:?} {new:?}"
+    );
+    let (img, _) = r.reader.last_read.lock().unwrap().clone().unwrap();
+    // height 1000 is under the doubling height: image pixels are twice the screen's
+    let px =
+        |x: i32, y: i32| img.bgra[(((2 * y) as u32 * img.width + (2 * x) as u32) * 4) as usize];
+    let (x, y) = (old.left + 150, new.bottom + 20);
+    assert!(x < 320 && y < old.bottom);
+    assert_eq!(px(x, y), 0, "under the old bubble only: black");
+    assert_ne!(px(x, old.bottom + 20), 0, "below both: as captured");
+}
+
+#[test]
+fn rp3_no_league_and_a_failed_type_have_their_own_rows() {
+    // no league chosen
+    let n = ninja();
+    let mut r = rig(
+        "noleague",
+        FakeReader::new(400, 300, owner_panel()),
+        Some(&n),
+        |s| {
+            s.leagues.clear();
+        },
+    );
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    let rows = spirit(&r.app)["reward"]["rows"].as_array().unwrap().clone();
+    assert!(
+        rows.iter().all(|x| x["value"] == "no league chosen"),
+        "{rows:?}"
+    );
+    assert!(n.requests().is_empty());
+    // poe.ninja fails for Verisium only: those rows have no price, the Currency rows are priced
+    let n = MockServer::start(|r, _| {
+        if r.path.contains("type=Verisium") {
+            MockResponse::json(404, "{}")
+        } else {
+            MockResponse::json(200, CURRENCY)
+        }
+    });
+    let mut r = rig(
+        "onefails",
+        FakeReader::new(400, 300, owner_panel()),
+        Some(&n),
+        |_| {},
+    );
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    let rows = spirit(&r.app)["reward"]["rows"].as_array().unwrap().clone();
+    assert_eq!(rows[0]["value"], "no price", "the alloy (Verisium)");
+    assert_eq!(
+        rows[1]["value"], "0.6 exalted",
+        "the alchemy orbs (Currency)"
+    );
+    assert_eq!(rows[6]["value"], "2 exalted");
 }
 
 #[test]
@@ -628,7 +893,7 @@ fn rp4_the_bubble_closes_like_any_bubble() {
 
 #[test]
 fn rp4_every_reward_sentence_is_reachable_and_fills_every_slot() {
-    use appraiser_app::reward::{Reward, ScanFail};
+    use appraiser_app::reward::{Prices, Reward, ScanFail};
     use appraiser_core::msg::Msg;
     let tw = appraiser_data::testpack::static_entries("tw");
     let intl = appraiser_data::testpack::static_entries("intl");
@@ -636,17 +901,17 @@ fn rp4_every_reward_sentence_is_reachable_and_fills_every_slot() {
     let r = Reward::scanning(1, "exalted");
     msgs.push(r.decide("en").1);
     let mut r = Reward::scanning(1, "exalted");
-    r.read(&[], 999.0, &tw, &intl, true);
+    r.read(&[], 999.0, &tw, &intl, Prices::Priced);
     msgs.push(r.decide("en").1);
     let mut r = Reward::scanning(1, "exalted");
-    r.read(&owner_panel(), 999.0, &tw, &intl, true);
+    r.read(&owner_panel(), 999.0, &tw, &intl, Prices::Priced);
     msgs.push(r.decide("en").1);
     let ov = appraiser_core::ninja::parse_exchange_overview(CURRENCY).unwrap();
     r.overview("Currency", &ov);
     r.type_failed("Verisium");
     msgs.push(r.decide("en").1);
     let mut r = Reward::scanning(1, "exalted");
-    r.read(&owner_panel(), 999.0, &tw, &intl, false);
+    r.read(&owner_panel(), 999.0, &tw, &intl, Prices::NoRealm);
     msgs.push(r.decide("en").1);
     for f in [
         ScanFail::Capture("x".into()),

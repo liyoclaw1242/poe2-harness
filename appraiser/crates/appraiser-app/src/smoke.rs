@@ -158,6 +158,8 @@ pub fn reward_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
         .collect::<Vec<_>>()
         .join(", ");
     vec![
+        // the raw lines go into smoke.json: they are the decoy's own synthetic panel on a CI
+        // runner, never a player's screen (the product never logs them)
         Check::gate(
             "reward rows read",
             got == want,

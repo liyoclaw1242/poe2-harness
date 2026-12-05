@@ -196,8 +196,8 @@ impl HotkeyThread {
 struct WinScreenReader;
 
 impl ScreenReader for WinScreenReader {
-    fn capture_game(&self) -> Result<(appraiser_core::reward::Image, Point), String> {
-        crate::screen::capture_game_client()
+    fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String> {
+        crate::screen::capture_game_client(game)
     }
     fn read_text(
         &self,
