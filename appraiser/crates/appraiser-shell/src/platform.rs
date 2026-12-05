@@ -115,12 +115,41 @@ impl std::fmt::Display for Hotkey {
     }
 }
 
-/// The three hotkeys (price check, locked panel, focus toggle).
+/// The hotkeys (price check, locked panel, focus toggle, and the Remnant reward scan).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HotkeySlot {
     Price,
     Locked,
     Focus,
+    /// One screenshot of the game, read for a reward list (the Remnant pricing spec).
+    Reward,
+}
+
+/// Why the text of a screenshot could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    /// The system has no text recognition for this language (BCP-47 tag).
+    LanguageMissing(String),
+    Failed(String),
+}
+
+/// The screen reader of the Remnant pricing spec: one capture of the game window's client
+/// area per press of the reward key, and the system's text recognition. Called only from the
+/// app's reward scan (RP5), on a thread of its own, never on the window or hotkey thread.
+pub trait ScreenReader: Send + Sync {
+    /// One screen capture of the foreground game window's client area, in memory; its
+    /// top-left corner on the screen.
+    fn capture_game(&self) -> Result<(appraiser_core::reward::Image, Point), String>;
+    /// The lines the system's text recognition reads in `image`, for the language tag.
+    fn read_text(
+        &self,
+        image: &appraiser_core::reward::Image,
+        lang: &str,
+    ) -> Result<Vec<appraiser_core::reward::OcrLine>, ReadError>;
+    /// The largest side the recognition takes, in pixels.
+    fn max_dimension(&self) -> u32 {
+        2600
+    }
 }
 
 /// Operating-system services the shell uses. Nothing else of the system is touched.
@@ -187,6 +216,10 @@ pub trait Platform: Send {
     /// spirit spec S-A, S-F).
     fn spirit_capable(&self) -> bool {
         false
+    }
+    /// The screen reader for the reward scan (Windows only; `None` elsewhere).
+    fn screen_reader(&self) -> Option<std::sync::Arc<dyn ScreenReader>> {
+        None
     }
     /// Opens a folder that passed `opener::folder_openable` (W4-2).
     fn open_folder(&mut self, _path: &std::path::Path) -> Result<(), String> {

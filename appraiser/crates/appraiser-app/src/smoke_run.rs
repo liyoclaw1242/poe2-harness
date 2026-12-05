@@ -113,6 +113,14 @@ mod win {
     pub fn decoy(args: &[String]) -> Option<i32> {
         let pid = arg(args, "--smoke-decoy")?;
         let pid: u32 = pid.parse().unwrap_or(0);
+        // RP7: the English reward panel at the decoy's left
+        appraiser_smoke::set_panel(
+            smoke::REWARD_PANEL
+                .iter()
+                .map(|(q, n)| format!("{q}x {n}"))
+                .collect(),
+            smoke::REWARD_PANEL_AT,
+        );
         Some(appraiser_smoke::run_decoy(
             appraiser_shell::game::POE2_TITLE,
             pid,
@@ -155,8 +163,32 @@ mod win {
             let mut s = appraiser_shell::settings::Settings {
                 ui_language: "en".into(),
                 update_check: false,
+                // RP7: the decoy's reward panel is English
+                reward_language: "en".into(),
                 ..Default::default()
             };
+            // the international static list (the reward rows are matched on it), as the site
+            // publishes it
+            let mut groups: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+                Default::default();
+            for e in appraiser_data::testpack::static_entries("intl") {
+                groups
+                    .entry(e.group.clone())
+                    .or_default()
+                    .push(json!({"id": e.id, "text": e.text}));
+            }
+            let result: Vec<serde_json::Value> = groups
+                .into_iter()
+                .map(|(g, es)| json!({"id": g, "entries": es}))
+                .collect();
+            appraiser_data::refresh::save(
+                &dirs.cache_dir,
+                "intl",
+                "static",
+                &json!({ "result": result }).to_string(),
+                appraiser_net::Clock::now_ms(&appraiser_net::SystemClock),
+            )
+            .map_err(|e| e.to_string())?;
             s.leagues.insert("intl".into(), "Smoke League".into());
             appraiser_shell::settings::save(&dirs.settings_dir, &s).map_err(|e| e.to_string())?;
             // the decoy: this binary copied under the game's executable name and started before
@@ -443,6 +475,21 @@ mod win {
                 let _ = lock(state).open_item(smoke::ITEM_ERROR);
                 plain
             }
+            "reward" => {
+                // RP7: the reward key's own path (no key press); the scan reads the decoy's panel
+                let _ = lock(state).hotkey_slot_pressed(HotkeySlot::Reward);
+                let _ = poll_until(&now, &sleep, smoke::REWARD_SCAN_MS, smoke::POLL_MS, || {
+                    let done = lock(state).reward().is_some_and(|r| {
+                        !matches!(r.status, appraiser_app::reward::Status::Scanning)
+                    });
+                    (done, ())
+                });
+                Plan {
+                    painted: true,
+                    focus: false,
+                    visible: None,
+                }
+            }
             "close" => {
                 let _ = bridge::act(&mut lock(state), json!({"action": "close"}));
                 plain
@@ -644,6 +691,9 @@ mod win {
             cs.extend(pixels(hwnd, state));
         }
         cs.push(placed_again(placed_lines(c).saturating_sub(placed_before)));
+        if step == "reward" {
+            cs.extend(smoke::reward_checks(lock(state).reward()));
+        }
         StepRecord {
             name: step.to_string(),
             pass: passed(&cs),

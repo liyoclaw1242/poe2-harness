@@ -17,12 +17,22 @@
 //! spirit's shape) / SetForegroundWindow (the game, and the spirit on Ctrl+F1, with
 //! AttachThreadInput to the foreground window's thread for that call only, skipped when
 //! IsHungAppWindow says that window is not responding).
+//!
+//! The Remnant pricing spec (review edit 7), only in `screen.rs` and `ocr.rs`, once per press of
+//! the reward key: GetClientRect / ClientToScreen of the foreground (game) window, GetDC of the
+//! screen, CreateCompatibleDC / CreateCompatibleBitmap / SelectObject / one block copy / GetDIBits /
+//! DeleteObject / DeleteDC / ReleaseDC (one copy of the game's client area into memory), and the
+//! WinRT text recognition: Language, OcrEngine (IsLanguageSupported, TryCreateFromLanguage,
+//! MaxImageDimension, RecognizeAsync), SoftwareBitmap::CreateCopyFromBuffer, DataWriter, with
+//! CoInitializeEx (multithreaded) on the scan's own thread.
 
 #![cfg(windows)]
 
 pub mod geom;
 pub mod keys;
+pub mod ocr;
 pub mod platform;
+pub mod screen;
 pub mod text;
 pub mod window;
 

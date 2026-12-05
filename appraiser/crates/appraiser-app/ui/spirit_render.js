@@ -55,6 +55,23 @@ export function renderBubble(view, error) {
     kids.push(el("div", "details", [render(view)]));
     return el("div", "bubble-body expanded", [...kids, ...tail]);
   }
+  // the Remnant reward list: its rows in screen order, the highest total in bold
+  const reward = sp.reward;
+  if (reward && Array.isArray(reward.rows)) {
+    kids.push(
+      el(
+        "ol",
+        "reward-rows",
+        reward.rows.map((r) =>
+          el("li", r.best ? "reward-row best" : "reward-row", [
+            el("span", "reward-name", [t(r.text)]),
+            el("span", "reward-value", [t(r.value)]),
+          ]),
+        ),
+      ),
+    );
+    if (reward.occluded) kids.push(el("p", "note", [t(reward.occluded)]));
+  }
   if (view.message) kids.push(el("p", "error", [t(view.message)]));
   if (view.link_copied) kids.push(el("p", "note", [t(S("note.link_copied"))]));
   const actions = [];
@@ -62,7 +79,9 @@ export function renderBubble(view, error) {
   if (view.press_search && !view.search_disabled && !view.need_league && !view.open_site) actions.push(button("btn.search", "search"));
   if (!view.need_league && !view.open_site && view.trade_link) actions.push(button("btn.trade", "trade"), button("cl.copy_link", "copy_link"));
   if (!view.locked) actions.push(button("btn.pin", "pin"));
-  actions.push(button("spirit.btn.details", "spirit_details", { open: true }), button("btn.report", "report"), button("btn.close", "close"));
+  actions.push(button("spirit.btn.details", "spirit_details", { open: true }));
+  if (!reward) actions.push(button("btn.report", "report"));
+  actions.push(button("btn.close", "close"));
   kids.push(el("div", "buttons", actions));
   return el("div", "bubble-body", [...kids, ...tail]);
 }

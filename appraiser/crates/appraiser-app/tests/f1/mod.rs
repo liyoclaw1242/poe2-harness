@@ -336,6 +336,8 @@ fn allowed_for(text: &str, extra: &[&str]) -> Vec<String> {
             "Ctrl+F1",
             "Ctrl+F2",
             "Ctrl+F3",
+            // the Remnant pricing spec: the reward key's default
+            "Ctrl+F4",
             "Ctrl+Alt+C",
             "Ctrl+C",
         ]

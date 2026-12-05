@@ -73,6 +73,12 @@ impl HotkeySet {
         }
     }
 
+    /// The reward-scan key (the Remnant pricing spec), registered under the same rule.
+    pub fn with_reward(mut self, reward: Option<Hotkey>) -> HotkeySet {
+        self.slots.push((HotkeySlot::Reward, reward, false));
+        self
+    }
+
     pub fn is_registered(&self, slot: HotkeySlot) -> bool {
         self.slots.iter().any(|(s, _, r)| *s == slot && *r)
     }

@@ -458,6 +458,14 @@ export const SETTINGS_FIELDS = [
   { name: "hotkey", label: "set.hotkey", help: "help.hotkey", kind: "hotkey" },
   { name: "locked_hotkey", label: "set.locked_hotkey", help: "help.locked_hotkey", kind: "hotkey" },
   { name: "focus_hotkey", label: "set.focus_hotkey", help: "help.focus_hotkey", kind: "hotkey" },
+  // the Remnant reward list (docs/research/2026-12-05-appraiser-remnant-pricing.md)
+  { name: "reward_hotkey", label: "set.reward_hotkey", help: "help.reward_hotkey", kind: "hotkey" },
+  {
+    name: "reward_language",
+    label: "set.reward_language",
+    help: "help.reward_language",
+    options: { auto: "opt.reward_language.auto", en: "opt.reward_language.en", "zh-TW": "opt.reward_language.zh-TW" },
+  },
   { name: "panel_mode", label: "set.panel_mode", help: "help.panel_mode", options: { overlay: "opt.panel_mode.overlay", window: "opt.panel_mode.window" } },
   // the spirit (docs/research/2026-12-04-appraiser-spirit.md, S-E)
   {

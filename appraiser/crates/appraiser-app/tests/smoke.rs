@@ -549,3 +549,51 @@ fn ws5_no_request_and_folders_under_the_smoke_folder() {
         "no engine in a smoke run"
     );
 }
+
+#[test]
+fn rp7_the_reward_step_reads_the_decoys_panel() {
+    use appraiser_app::reward::Reward;
+    let s = steps(None);
+    let i = s
+        .iter()
+        .position(|x| *x == "reward")
+        .expect("a reward step");
+    assert_eq!(s[i - 1], "error-bubble");
+    assert_eq!(s[i + 1], "close");
+    // the panel lies left of 40% of a 1024-wide runner screen, clear of every anchor's spirit
+    let (left, top, step, size) = REWARD_PANEL_AT;
+    assert!(left >= 0 && f64::from(left + 300) < 1024.0 * 0.4);
+    let bottom = top + step * REWARD_PANEL.len() as i32 + size;
+    assert!(
+        top > 16 + 150 + 12 && bottom < 768 - 16 - 150 - 12,
+        "clear of the corner spirits"
+    );
+    // the checks: the rows as drawn, each matched; prices reported only
+    let intl = appraiser_data::testpack::static_entries("intl");
+    let lines: Vec<appraiser_core::reward::OcrLine> = REWARD_PANEL
+        .iter()
+        .enumerate()
+        .map(|(i, (q, n))| appraiser_core::reward::OcrLine {
+            text: format!("{q}x {n}"),
+            left: 40.0,
+            top: 300.0 + 48.0 * i as f64,
+            width: 200.0,
+            height: 32.0,
+        })
+        .collect();
+    let mut r = Reward::scanning(1, "exalted");
+    r.read(&lines, 900.0, &intl, &intl, false);
+    let cs = reward_checks(Some(&r));
+    assert!(passed(&cs), "{cs:?}");
+    let mut wrong = Reward::scanning(1, "exalted");
+    wrong.read(&lines[..2], 900.0, &intl, &intl, false);
+    assert!(!passed(&reward_checks(Some(&wrong))));
+    assert!(!passed(&reward_checks(None)));
+    // the decoy draws it, and the run gates on it
+    let run = read("crates/appraiser-app/src/smoke_run.rs");
+    assert!(run.contains("appraiser_smoke::set_panel(") && run.contains("reward_checks("));
+    assert!(
+        run.contains("hotkey_slot_pressed(HotkeySlot::Reward)"),
+        "the key's own path"
+    );
+}

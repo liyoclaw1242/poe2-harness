@@ -192,8 +192,19 @@ fn wn3_no_game_memory_screen_or_file_access() {
     ] {
         assert!(all.contains(api), "WN2 API {api} implemented");
     }
+    // the Remnant pricing spec (review edit 7): the screen is copied in exactly one module,
+    // `screen.rs` (BitBlt of the screen DC, once per press of the reward key); every other ban
+    // holds there too, and BitBlt nowhere else
+    let mut capture_modules = Vec::new();
     for (p, t) in win {
+        let screen = p.file_name().is_some_and(|f| f == "screen.rs");
+        if t.contains("BitBlt") {
+            capture_modules.push(p.clone());
+        }
         for b in banned {
+            if screen && b == "BitBlt" {
+                continue;
+            }
             assert!(!t.contains(b), "{} uses {b}", p.display());
         }
         assert!(
@@ -202,6 +213,12 @@ fn wn3_no_game_memory_screen_or_file_access() {
             p.display()
         );
     }
+    assert_eq!(
+        capture_modules.len(),
+        1,
+        "one capture module: {capture_modules:?}"
+    );
+    assert!(capture_modules[0].ends_with("src/screen.rs"));
 }
 
 #[test]

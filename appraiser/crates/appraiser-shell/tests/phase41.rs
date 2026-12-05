@@ -68,7 +68,7 @@ fn b5_3_game_keys_warn_but_are_accepted() {
     );
     let a = apply_patch(
         &Settings::default(),
-        &json!({"hotkey": "Ctrl+F4"}),
+        &json!({"hotkey": "Ctrl+F6"}),
         &BTreeMap::new(),
     )
     .unwrap();

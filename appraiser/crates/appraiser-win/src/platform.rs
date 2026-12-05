@@ -44,6 +44,7 @@ fn slot_id(slot: HotkeySlot) -> i32 {
         HotkeySlot::Price => 1,
         HotkeySlot::Locked => 2,
         HotkeySlot::Focus => 3,
+        HotkeySlot::Reward => 4,
     }
 }
 
@@ -52,6 +53,7 @@ fn slot_of(id: i32) -> Option<HotkeySlot> {
         1 => Some(HotkeySlot::Price),
         2 => Some(HotkeySlot::Locked),
         3 => Some(HotkeySlot::Focus),
+        4 => Some(HotkeySlot::Reward),
         _ => None,
     }
 }
@@ -64,7 +66,7 @@ const CLIPBOARD_RETRY_MS: u64 = 10;
 /// The thread that owns the hotkey and its message loop (WN2).
 struct HotkeyThread {
     thread_id: u32,
-    wanted: Arc<Mutex<[Option<Hotkey>; 3]>>,
+    wanted: Arc<Mutex<[Option<Hotkey>; 4]>>,
     /// Replies tagged with the request they answer: a reply that came after its request timed
     /// out is never taken as the answer to the next one (audit).
     replies: Receiver<(usize, Result<(), String>)>,
@@ -76,7 +78,7 @@ struct HotkeyThread {
 static CLIPBOARD_OWNER: AtomicIsize = AtomicIsize::new(0);
 
 fn spawn_hotkey_thread(events: Sender<HotkeySlot>) -> Option<HotkeyThread> {
-    let wanted: Arc<Mutex<[Option<Hotkey>; 3]>> = Arc::new(Mutex::new([None, None, None]));
+    let wanted: Arc<Mutex<[Option<Hotkey>; 4]>> = Arc::new(Mutex::new([None, None, None, None]));
     let (id_tx, id_rx) = channel::<u32>();
     let (reply_tx, replies) = channel::<(usize, Result<(), String>)>();
     let w = wanted.clone();
@@ -186,6 +188,26 @@ impl HotkeyThread {
                 Err(_) => return Err("the hotkey thread did not answer".into()),
             }
         }
+    }
+}
+
+/// The Remnant pricing spec's reader: the one capture in `screen.rs`, the recognition in
+/// `ocr.rs`; called only by the app's reward scan, on that scan's own thread.
+struct WinScreenReader;
+
+impl ScreenReader for WinScreenReader {
+    fn capture_game(&self) -> Result<(appraiser_core::reward::Image, Point), String> {
+        crate::screen::capture_game_client()
+    }
+    fn read_text(
+        &self,
+        image: &appraiser_core::reward::Image,
+        lang: &str,
+    ) -> Result<Vec<appraiser_core::reward::OcrLine>, ReadError> {
+        crate::ocr::read(image, lang)
+    }
+    fn max_dimension(&self) -> u32 {
+        crate::ocr::max_dimension()
     }
 }
 
@@ -319,6 +341,10 @@ impl Default for WinPlatform {
 
 impl Platform for WinPlatform {
     /// The spirit spec (S-A, S-F): Windows presents results through the spirit window.
+    fn screen_reader(&self) -> Option<Arc<dyn ScreenReader>> {
+        Some(Arc::new(WinScreenReader))
+    }
+
     fn spirit_capable(&self) -> bool {
         true
     }

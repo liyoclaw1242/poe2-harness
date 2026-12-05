@@ -26,8 +26,76 @@ impl Clock for FakeClock {
     }
 }
 
+/// A scripted screen reader (the Remnant pricing spec): counts captures and reads, keeps the
+/// last image it was asked to read.
+#[derive(Debug)]
+pub struct FakeReader {
+    pub image: Mutex<Result<appraiser_core::reward::Image, String>>,
+    pub origin: Point,
+    pub lines: Mutex<Result<Vec<appraiser_core::reward::OcrLine>, ReadError>>,
+    pub captures: std::sync::atomic::AtomicUsize,
+    pub reads: std::sync::atomic::AtomicUsize,
+    pub last_read: Mutex<Option<(appraiser_core::reward::Image, String)>>,
+    /// Real milliseconds the read takes (a scan still running when the key is pressed again).
+    pub delay_ms: u64,
+}
+
+impl FakeReader {
+    /// A reader whose capture is a `w`×`h` grey image and whose recognition answers `lines`.
+    pub fn new(w: u32, h: u32, lines: Vec<appraiser_core::reward::OcrLine>) -> FakeReader {
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        for i in 0..(w * h) {
+            let v = (i % 251) as u8;
+            bgra.extend_from_slice(&[v, v, v, 255]);
+        }
+        FakeReader {
+            image: Mutex::new(Ok(appraiser_core::reward::Image {
+                width: w,
+                height: h,
+                bgra,
+            })),
+            origin: Point { x: 0, y: 0 },
+            lines: Mutex::new(Ok(lines)),
+            captures: Default::default(),
+            reads: Default::default(),
+            last_read: Mutex::new(None),
+            delay_ms: 0,
+        }
+    }
+    pub fn captures(&self) -> usize {
+        self.captures.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl ScreenReader for FakeReader {
+    fn capture_game(&self) -> Result<(appraiser_core::reward::Image, Point), String> {
+        self.captures
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.image
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .map(|i| (i, self.origin))
+    }
+    fn read_text(
+        &self,
+        image: &appraiser_core::reward::Image,
+        lang: &str,
+    ) -> Result<Vec<appraiser_core::reward::OcrLine>, ReadError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
+        }
+        *self.last_read.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((image.clone(), lang.to_string()));
+        self.lines.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct FakePlatform {
+    /// The Remnant pricing spec: the screen reader, when the test gives one.
+    pub reader: Option<Arc<FakeReader>>,
     pub foreground: Option<ForegroundWindow>,
     pub own_in_front: bool,
     pub registered: Option<Hotkey>,
@@ -226,5 +294,8 @@ impl Platform for FakePlatform {
     }
     fn spirit_capable(&self) -> bool {
         self.spirit
+    }
+    fn screen_reader(&self) -> Option<Arc<dyn ScreenReader>> {
+        self.reader.clone().map(|r| r as Arc<dyn ScreenReader>)
     }
 }

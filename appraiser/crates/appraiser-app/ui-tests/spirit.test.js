@@ -295,3 +295,42 @@ test("audit: the spirit's settings rows only where the spirit presents", () => {
   assert.equal(has({ values, spirit_capable: false }), false, "window mode and macOS");
   assert.equal(has({ values }), true, "unknown (the localhost page): shown");
 });
+
+test("RP4: the reward list's rows in screen order, the highest in bold, no Report", () => {
+  for (const lang of LANGS) {
+    setStrings(lang, tables[lang]);
+    const v = {
+      spirit: {
+        open: true,
+        label: "L",
+        line: "S",
+        reward: {
+          rows: [
+            { text: "1x 氣旋合金", value: "572", best: true },
+            { text: "3x 點金石", value: "0.6", best: false },
+          ],
+          occluded: "O",
+        },
+      },
+    };
+    const b = renderBubble(v, null);
+    const nodes = walkTree(b);
+    const rows = nodes.filter((n) => typeof n.cls === "string" && /^reward-row( |$)/.test(n.cls));
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].cls, "reward-row best");
+    assert.equal(rows[1].cls, "reward-row");
+    const t = texts(b);
+    assert.ok(t.indexOf("1x 氣旋合金") < t.indexOf("3x 點金石"), "screen order");
+    assert.ok(t.includes("O"), "the occluded note");
+    const actions = nodes.filter((n) => n.action).map((n) => n.action.action);
+    assert.ok(!actions.includes("report") && actions.includes("close") && actions.includes("spirit_details"));
+    // mounted as text nodes only
+    const doc = new FakeDocument();
+    const root = doc.createElement("div");
+    mount(doc, root, b, () => {});
+    assert.ok(doc.textNodes.some((x) => x.includes("氣旋合金")));
+  }
+  // without a reward list the item bubble keeps Report
+  const plain = renderBubble({ spirit: { open: true, label: "L", line: "S" } }, null);
+  assert.ok(walkTree(plain).some((n) => n.action && n.action.action === "report"));
+});

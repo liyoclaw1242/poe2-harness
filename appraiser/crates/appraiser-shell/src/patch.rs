@@ -40,7 +40,7 @@ pub const ENGINE_IDLE_MINUTES: [u32; 4] = [0, 10, 30, 60];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 32] = [
+pub const FIELDS: [&str; 34] = [
     "realm",
     "leagues",
     "status",
@@ -73,6 +73,8 @@ pub const FIELDS: [&str; 32] = [
     "spirit_anchor",
     "spirit_motion",
     "spirit_linger_s",
+    "reward_hotkey",
+    "reward_language",
 ];
 
 /// The English sentence of a field error (the localhost API and the log); the tray renders
@@ -265,18 +267,20 @@ pub fn apply_patch_typed(
                         .map_err(|_| Msg::new("field.one_of").p("choices", "plain, advanced"))?
                 }
                 "panel_mode" => s.panel_mode = one_of(v, &PANEL_MODES)?,
-                "hotkey" | "locked_hotkey" | "focus_hotkey" => {
+                "hotkey" | "locked_hotkey" | "focus_hotkey" | "reward_hotkey" => {
                     let t = v.as_str().ok_or_else(|| Msg::new("field.text"))?;
-                    let text = if t.trim().is_empty() && k == "focus_hotkey" {
-                        String::new()
-                    } else {
-                        parse_hotkey(t)
-                            .map_err(|_| Msg::new("field.hotkey").p("chord", t))?
-                            .to_string()
-                    };
+                    let text =
+                        if t.trim().is_empty() && (k == "focus_hotkey" || k == "reward_hotkey") {
+                            String::new()
+                        } else {
+                            parse_hotkey(t)
+                                .map_err(|_| Msg::new("field.hotkey").p("chord", t))?
+                                .to_string()
+                        };
                     match k.as_str() {
                         "hotkey" => s.hotkey = text,
                         "locked_hotkey" => s.locked_hotkey = text,
+                        "reward_hotkey" => s.reward_hotkey = text,
                         _ => s.focus_hotkey = text,
                     }
                 }
@@ -299,6 +303,7 @@ pub fn apply_patch_typed(
                 }
                 "spirit_anchor" => s.spirit_anchor = one_of(v, &crate::spirit::ANCHORS)?,
                 "spirit_motion" => s.spirit_motion = one_of(v, &crate::spirit::MOTIONS)?,
+                "reward_language" => s.reward_language = one_of(v, &settings::REWARD_LANGUAGES)?,
                 "spirit_linger_s" => {
                     s.spirit_linger_s = int_in(v, 0, i64::from(crate::spirit::LINGER_MAX_S))? as u32
                 }
@@ -355,17 +360,29 @@ pub fn apply_patch_typed(
                 Msg::new("field.hotkey_differ"),
             ));
         }
+        let reward = s.reward_hotkey.to_ascii_lowercase();
+        if !reward.is_empty() && (reward == price || reward == locked || reward == focus) {
+            errors.push(err(
+                if changed.iter().any(|c| c == "reward_hotkey") {
+                    "reward_hotkey"
+                } else {
+                    "hotkey"
+                },
+                Msg::new("field.hotkey_differ"),
+            ));
+        }
     }
     if !errors.is_empty() {
         return Err(errors);
     }
-    let warnings = ["hotkey", "locked_hotkey", "focus_hotkey"]
+    let warnings = ["hotkey", "locked_hotkey", "focus_hotkey", "reward_hotkey"]
         .iter()
         .filter(|f| changed.iter().any(|c| c == *f))
         .filter_map(|f| {
             let v = match *f {
                 "hotkey" => &s.hotkey,
                 "locked_hotkey" => &s.locked_hotkey,
+                "reward_hotkey" => &s.reward_hotkey,
                 _ => &s.focus_hotkey,
             };
             settings::hotkey_warning_msg(v).map(|m| err(f, m))

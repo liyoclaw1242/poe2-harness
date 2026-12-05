@@ -3,6 +3,24 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## Unreleased
+
+新增「符形組合」（Remnant）獎勵清單的標價：遊戲不讓這份清單被複製，所以改成在清單上按獎勵清單熱鍵（預設 Ctrl+F4），程式複製一張遊戲畫面到記憶體，用 Windows 內建的文字辨識讀出每一行，再由精靈說出價格。
+
+Pricing for the Runes of Aldur remnant reward list: the game does not copy its rows, so over the list you press the reward key (Ctrl+F4 by default); the app copies the game window once into memory, reads each row with Windows' own text recognition, and the spirit says the prices.
+
+- 一次按鍵只複製一次畫面，不存檔、不傳送，也不送任何按鍵給遊戲；掃描進行中再按會被略過。
+- 每一行「N x 名稱」都要和伺服器的物品清單完全相符才算辨識（另有少數已知的辨識錯字對照），價格是 N × poe.ninja 的兌換價，每份清單最多查三種物品類型，和查價共用快取。台服只列出物品與數量，沒有價格。
+- 精靈說出選項數和總價最高的一行；氣泡依畫面順序列出每一行與總價，無法辨識的照讀到的文字顯示。「詳細」顯示單價和讀到的原文（原文不寫進記錄檔）。
+- 新設定：獎勵清單熱鍵（留空即關閉）、獎勵清單語言（自動、英文、繁體中文）。需要視窗或無邊框模式，以及該語言的 Windows 文字辨識功能。
+- 開發：Windows 煙霧測試新增一步，在假遊戲視窗上畫出英文清單，從獎勵熱鍵的同一路徑讀回並比對每一行。
+
+- One press makes one copy, never saved or sent, and sends nothing to the game; a press during a scan is dropped.
+- A `N x name` row counts only when it matches the realm's item list exactly (plus a short table of known reading confusions); its price is N × poe.ninja's exchange value, at most three item types per list, through the price check's cache. The Taiwan realm lists the rows without prices.
+- The spirit says how many options there are and which row has the highest total; the bubble lists every row in screen order with its total, unrecognised rows as read. Details shows unit prices and the lines as read (never written to the log).
+- New settings: the reward key (empty turns it off) and the reward list's language (automatic, English, Traditional Chinese). Needs windowed or borderless mode and Windows' text recognition for that language.
+- Development: the Windows smoke test gains a step that draws an English list on the decoy window and reads it back through the reward key's own path, row by row.
+
 ## 0.3.1
 
 在 Windows 上，查價結果改由一隻原創的粒子精靈管家告訴你，取代原本跟著游標出現的面板。精靈停在你選的畫面位置，用一句固定的句子說出面板上已有的數字；背後沒有 AI，只是模板。

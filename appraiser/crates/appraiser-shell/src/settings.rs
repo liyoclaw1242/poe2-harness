@@ -15,6 +15,10 @@ pub const SETTINGS_FILE: &str = "settings.json";
 pub const DEFAULT_HOTKEY: &str = "Ctrl+F2";
 pub const DEFAULT_LOCKED_HOTKEY: &str = "Ctrl+F3";
 pub const DEFAULT_FOCUS_HOTKEY: &str = "Ctrl+F1";
+/// The Remnant pricing spec (D1): the reward-scan key, next to the others.
+pub const DEFAULT_REWARD_HOTKEY: &str = "Ctrl+F4";
+/// The language the reward scan reads: `auto` follows the last copied item's language.
+pub const REWARD_LANGUAGES: [&str; 3] = ["auto", "en", "zh-TW"];
 /// Chords a hotkey may not be (ST4, RB2); a chord of modifiers only is refused too. The
 /// `Ctrl+Scroll` names are kept for later phases.
 pub const RESERVED: [&str; 11] = [
@@ -103,6 +107,10 @@ pub struct Settings {
     /// Seconds an unlocked bubble stays after Ctrl is released with the cursor outside; 0 keeps
     /// it until closed (default 6, owner D3).
     pub spirit_linger_s: u32,
+    /// The Remnant pricing spec: the reward-scan key; empty disables it.
+    pub reward_hotkey: String,
+    /// The language the reward scan reads (`auto`, `en`, `zh-TW`; review edit 4).
+    pub reward_language: String,
     /// Keys this version does not know, kept on rewrite.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -143,6 +151,8 @@ impl Default for Settings {
             spirit_anchor: crate::spirit::DEFAULT_ANCHOR.into(),
             spirit_motion: crate::spirit::DEFAULT_MOTION.into(),
             spirit_linger_s: crate::spirit::LINGER_DEFAULT_S,
+            reward_hotkey: DEFAULT_REWARD_HOTKEY.into(),
+            reward_language: "auto".into(),
             extra: Map::new(),
         }
     }
@@ -157,6 +167,8 @@ pub struct Loaded {
     pub locked_hotkey: Option<Hotkey>,
     /// `None`: the focus toggle is disabled.
     pub focus_hotkey: Option<Hotkey>,
+    /// `None`: the reward scan is disabled (empty, unusable, or equal to another hotkey).
+    pub reward_hotkey: Option<Hotkey>,
     pub warnings: Vec<String>,
     /// The same warnings as messages for the tray (F1-4).
     pub messages: Vec<appraiser_core::msg::Msg>,
@@ -323,6 +335,12 @@ pub fn load(dir: &Path) -> Loaded {
             &crate::spirit::MOTIONS[..],
             crate::spirit::DEFAULT_MOTION,
         ),
+        (
+            "reward_language",
+            &mut settings.reward_language,
+            &REWARD_LANGUAGES[..],
+            "auto",
+        ),
     ] {
         if !allowed.contains(&value.as_str()) {
             warnings.push(format!("{field} '{value}' is unknown; using {fallback}"));
@@ -418,11 +436,38 @@ pub fn load(dir: &Path) -> Loaded {
             }
         }
     };
+    let reward_hotkey = if settings.reward_hotkey.trim().is_empty() {
+        None
+    } else {
+        match parse_hotkey(&settings.reward_hotkey) {
+            Ok(h)
+                if h != hotkey
+                    && Some(&h) != locked_hotkey.as_ref()
+                    && Some(&h) != focus_hotkey.as_ref() =>
+            {
+                Some(h)
+            }
+            Ok(_) => {
+                warnings.push("the reward hotkey equals another hotkey; it is disabled".into());
+                messages.push(Msg::new("warn.hotkey_same").p("chord", &settings.reward_hotkey));
+                None
+            }
+            Err(e) => {
+                warnings.push(format!(
+                    "reward hotkey {}: {e}; it is disabled",
+                    settings.reward_hotkey
+                ));
+                messages.push(Msg::new("warn.hotkey_off").p("chord", &settings.reward_hotkey));
+                None
+            }
+        }
+    };
     Loaded {
         settings,
         hotkey,
         locked_hotkey,
         focus_hotkey,
+        reward_hotkey,
         warnings,
         messages,
     }

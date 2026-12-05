@@ -97,6 +97,7 @@ pub fn steps(fault: Option<Fault>) -> Vec<&'static str> {
         "details-collapsed",
         "bubble-replaced",
         "error-bubble",
+        "reward",
         "close",
         "hidden",
         "shown-again",
@@ -112,6 +113,68 @@ pub fn steps(fault: Option<Fault>) -> Vec<&'static str> {
         "quit",
     ]);
     v
+}
+
+/// The Remnant pricing spec (RP7): the English reward panel the decoy draws at its left, our own
+/// text (no game art), read back through the reward key's own path.
+pub const REWARD_PANEL: [(u32, &str); 4] = [
+    (3, "Chaos Orb"),
+    (1, "Exalted Orb"),
+    (2, "Regal Orb"),
+    (1, "Cyclonic Alloy"),
+];
+/// Where the decoy draws the panel's rows: left edge, first baseline, row step, font height
+/// (clear of every anchor's spirit and its checked margin on a 1024×768 runner).
+pub const REWARD_PANEL_AT: (i32, i32, i32, i32) = (40, 300, 48, 32);
+/// The scan's own deadline inside the step (the recognition's first start can be slow).
+pub const REWARD_SCAN_MS: u64 = 8_000;
+
+/// RP7: the rows read, in order, each matched on the list (the read path through the reward key);
+/// the prices are reported, not gated (no request leaves a smoke run).
+pub fn reward_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
+    let Some(r) = r else {
+        return vec![Check::gate("reward rows read", false, "no reward list")];
+    };
+    let got: Vec<(u32, String)> = r.rows.iter().map(|x| (x.qty, x.name.clone())).collect();
+    let want: Vec<(u32, String)> = REWARD_PANEL
+        .iter()
+        .map(|(q, n)| (*q, n.to_string()))
+        .collect();
+    let status = match &r.status {
+        crate::reward::Status::Scanning => "scanning".to_string(),
+        crate::reward::Status::Failed(m) => format!("failed: {}", m.key),
+        crate::reward::Status::Read => "read".to_string(),
+    };
+    let rows = got
+        .iter()
+        .map(|(q, n)| format!("{q}x {n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let unmatched = r.rows.iter().filter(|x| x.item.is_none()).count();
+    let states = r
+        .rows
+        .iter()
+        .map(|x| format!("{:?}", x.state))
+        .collect::<Vec<_>>()
+        .join(", ");
+    vec![
+        Check::gate(
+            "reward rows read",
+            got == want,
+            format!("{status}; rows [{rows}]; raw {:?}", r.raw),
+        ),
+        Check::gate(
+            "reward names matched",
+            !r.rows.is_empty() && unmatched == 0,
+            format!("{unmatched} of {} not on the list", r.rows.len()),
+        ),
+        Check {
+            name: "reward prices".into(),
+            pass: true,
+            gating: false,
+            detail: states,
+        },
+    ]
 }
 
 /// The deadline of a step.
@@ -857,6 +920,9 @@ impl Platform for SmokePlatform {
     }
     fn spirit_capable(&self) -> bool {
         self.inner.spirit_capable()
+    }
+    fn screen_reader(&self) -> Option<std::sync::Arc<dyn appraiser_shell::platform::ScreenReader>> {
+        self.inner.screen_reader()
     }
     fn open_folder(&mut self, path: &std::path::Path) -> Result<(), String> {
         self.inner.open_folder(path)

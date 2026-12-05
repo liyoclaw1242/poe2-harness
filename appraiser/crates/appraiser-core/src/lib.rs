@@ -18,6 +18,7 @@ pub mod price;
 pub mod pseudo;
 pub mod query;
 pub mod related;
+pub mod reward;
 pub mod stats;
 pub mod text;
 pub mod tiers;

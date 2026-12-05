@@ -104,7 +104,9 @@ bundler, no dev server):
   links are built in Rust. Text reaches the page only as text nodes (no `innerHTML`). A strict
   Content-Security-Policy allows only the app's own files and its IPC, and the webview refuses to
   navigate anywhere else or open new windows.
-- The tool never reads game files, game memory or the screen. Windows APIs used: listed at the top
+- The tool never reads game files or game memory. It reads the screen only for the Remnant reward
+  list (below): one copy of the game window, in memory, once per press of the reward key. Windows
+  APIs used: listed at the top
   of `crates/appraiser-win/src/lib.rs`.
 
 `appraiser-tray --self-test` builds the application state without a window or webview, builds
@@ -445,6 +447,38 @@ Owner's checks on Windows for the spirit:
 4. Changing the spirit's position in the settings moves it at once; it survives a restart.
 5. With motion `calm`, no visible frame-rate drop in the game; with `off`, the spirit is still.
 6. The bubble closes 6 s after Ctrl is released with the cursor away, and stays when locked.
+
+## The Remnant reward list (docs/research/2026-12-05-appraiser-remnant-pricing.md)
+
+The game does not copy the rows of the Runes of Aldur remnant list, so the price key cannot read
+them. Over that list, press the **reward key** (`Ctrl+F4` by default; settings: "Reward list key",
+empty turns it off):
+
+- One press makes **one** copy of the game window's client area into memory (a screen copy of the
+  foreground game window; never saved, never sent, nothing sent to the game), and Windows' own
+  text recognition reads its left part in the client's language (settings: "Reward list language";
+  Automatic follows the last copied item). A second press while a scan runs is dropped.
+- Each `<N>x <name>` row is matched exactly on the realm's item lists (a short table of known
+  reading confusions aside; nothing is guessed) and priced as N × poe.ninja's exchange value, at
+  most three item types per list, through the same cache as a price check. The Taiwan realm shows
+  the rows without prices (poe.ninja has none for it).
+- The spirit says how many options the list has and which has the highest total; the bubble lists
+  the rows in screen order with their totals ("not recognised" rows as read). Details shows the
+  unit prices and the lines as read (they are never written to the log; the log says only how many
+  rows were read and how long it took).
+- Needs windowed or borderless mode (exclusive fullscreen gives a black copy, which is reported),
+  and the text recognition of the client's language (for Traditional Chinese: Windows Settings >
+  Time & language > Language > the optical character recognition feature).
+
+Owner's checks in the game (this round):
+
+1. The copy is not black: windowed and borderless.
+2. Two or three real lists at your resolution (and at 1080p if you can): Details shows the lines
+   as read; tell us which rows came out "not recognised" and how they were read.
+3. The Traditional Chinese text recognition is present on your Windows (the spirit says so if not).
+4. With the spirit at a left corner, the list is still read (rows under the spirit are skipped
+   and the bubble says so).
+5. `Ctrl+F4` clashes with nothing in the game.
 
 ## After a game patch
 

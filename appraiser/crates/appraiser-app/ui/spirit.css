@@ -42,6 +42,10 @@ body.spirit-page { padding: 0; margin: 0; overflow: hidden; }
 .bubble .status { margin: 6px 0 0; }
 .bubble .state-label { margin: 0 0 4px; color: var(--accent); font-size: 0.85em; letter-spacing: .04em; }
 .bubble .line { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.bubble .reward-rows { margin: 6px 0 0; padding: 0; list-style: none; }
+.bubble .reward-row { display: flex; justify-content: space-between; gap: 12px; line-height: 1.6; }
+.bubble .reward-row.best { font-weight: 700; }
+.bubble .reward-value { white-space: nowrap; }
 .bubble .buttons { margin-top: 8px; }
 .bubble .details { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
 /* each mote's place, size, and timing (generated once; positions only, no per-node style) */

@@ -207,6 +207,7 @@ dependencies = [
 name = "appraiser-win"
 version = "0.3.1"
 dependencies = [
+ "appraiser-core",
  "appraiser-shell",
  "windows",
 ]

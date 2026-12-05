@@ -433,6 +433,9 @@ fn sp1_looks_and_sentences_are_total_and_fill_every_slot() {
     let table: Vec<&String> = i18n::table("en")
         .keys()
         .filter(|k| k.starts_with("spirit.line."))
+        // the reward list's sentences come from the reward list, not the item view; their own
+        // totality test is reward_app.rs rp4_every_reward_sentence_is_reachable
+        .filter(|k| !k.starts_with("spirit.line.reward."))
         .collect();
     for k in table {
         assert!(seen_keys.contains(k), "{k} is never chosen");

@@ -9,6 +9,7 @@ pub mod hub;
 pub mod i18n;
 pub mod icon;
 pub mod nav;
+pub mod reward;
 #[cfg(any(feature = "smoke", feature = "test-support"))]
 pub mod smoke;
 pub mod spirit;
@@ -300,6 +301,18 @@ pub struct AppState {
     /// Jobs in flight per item session (search, exchange, poe.ninja); the spirit is busy only
     /// with the open item's own requests, never with leagues, lists or releases (S-B).
     session_jobs: HashMap<u64, usize>,
+    /// The Remnant pricing spec: the screen reader (Windows only).
+    reader: Option<Arc<dyn appraiser_shell::platform::ScreenReader>>,
+    /// The reward list on show (its bubble is a placeholder panel).
+    reward: Option<reward::Reward>,
+    /// The scan in flight: its session and when it started (a second press is dropped).
+    reward_scan: Option<(u64, u64)>,
+    /// The language the scan in flight reads (`en` or `zh-TW`).
+    reward_lang: &'static str,
+    /// poe.ninja types asked for the reward list, in the worker's order.
+    reward_waiting: std::collections::VecDeque<&'static str>,
+    reward_tx: std::sync::mpsc::Sender<reward::ScanOutcome>,
+    reward_rx: std::sync::mpsc::Receiver<reward::ScanOutcome>,
 }
 
 impl AppState {
@@ -333,12 +346,15 @@ impl AppState {
             cfg.cache_dir.clone(),
             loaded.settings.clone(),
         );
+        let (reward_tx, reward_rx) = std::sync::mpsc::channel();
+        let reader = platform.screen_reader();
         let mut app = AppState {
             hotkeys: HotkeySet::new(
                 loaded.hotkey.clone(),
                 loaded.locked_hotkey.clone(),
                 loaded.focus_hotkey.clone(),
-            ),
+            )
+            .with_reward(loaded.reward_hotkey.clone()),
             focus: Focus::default(),
             menu_open: false,
             requests: Vec::new(),
@@ -401,6 +417,13 @@ impl AppState {
             spirit_focus_pending: None,
             last_spirit_check: 0,
             session_jobs: HashMap::new(),
+            reader,
+            reward: None,
+            reward_scan: None,
+            reward_lang: "en",
+            reward_waiting: Default::default(),
+            reward_tx,
+            reward_rx,
         };
         app.leagues = app
             .hub
@@ -486,8 +509,14 @@ impl AppState {
             HotkeySlot::Price => s.hotkey.clone(),
             HotkeySlot::Locked => s.locked_hotkey.clone(),
             HotkeySlot::Focus => s.focus_hotkey.clone(),
+            HotkeySlot::Reward => s.reward_hotkey.clone(),
         };
-        for slot in [HotkeySlot::Price, HotkeySlot::Locked, HotkeySlot::Focus] {
+        for slot in [
+            HotkeySlot::Price,
+            HotkeySlot::Locked,
+            HotkeySlot::Focus,
+            HotkeySlot::Reward,
+        ] {
             let (a, b) = (slot_text(&old, slot), slot_text(&self.settings, slot));
             if a != b {
                 let hk = parse_hotkey(&b).ok();
@@ -1388,11 +1417,206 @@ impl AppState {
         self.rate_log.push((r, sent));
     }
 
+    /// The reward-scan key (the Remnant pricing spec): one screenshot, read on a thread of its
+    /// own; a second press while a scan runs is dropped (RP5).
+    pub fn reward_pressed(&mut self) {
+        if let Some((s, _)) = self.reward_scan {
+            self.log(
+                LogCategory::Hotkey,
+                &format!("Reward hotkey: dropped (scan {s} running)"),
+            );
+            return;
+        }
+        if self.menu_open {
+            self.menu_closed();
+        }
+        self.close_session();
+        self.session_id += 1;
+        let session = self.session_id;
+        let mut r = reward::Reward::scanning(session, &self.settings.display_currency);
+        let Some(reader) = self.reader.clone() else {
+            r.fail(Msg::new("spirit.line.reward.no_reader"));
+            self.open_reward(r);
+            return;
+        };
+        let (lang, tag) = reward::ocr_tag(
+            &self.settings.reward_language,
+            &self.settings.detected_language,
+        );
+        self.reward_lang = lang;
+        self.open_reward(r);
+        // our own window over the game is blanked in the image (review edit 6)
+        let own = self.overlay.rect().or_else(|| {
+            (self.presenter == Presenter::Spirit).then(|| self.spirit_window_rect(false))
+        });
+        let tx = self.reward_tx.clone();
+        self.reward_scan = Some((session, self.now()));
+        self.log(LogCategory::Hotkey, "Reward hotkey: scan started");
+        std::thread::spawn(move || {
+            let _ = tx.send(reward::scan(&*reader, tag, own, session));
+        });
+    }
+
+    /// Opens the bubble with a reward list (a placeholder panel: Close, linger, Details and the
+    /// focus toggle work as for any bubble).
+    fn open_reward(&mut self, r: reward::Reward) {
+        let rect = self.open_rect();
+        if !self.overlay.is_locked() {
+            self.open_overlay(rect);
+        }
+        self.reward = Some(r);
+        self.placeholder = Some((PanelModel::default(), String::new()));
+        self.reward_changed();
+    }
+
+    /// The placeholder panel follows the reward list (Details: the rows with unit prices, the
+    /// lines as read).
+    fn reward_changed(&mut self) {
+        let lang = self.language();
+        let realm = self.realm().name().to_string();
+        let Some(r) = &self.reward else {
+            return;
+        };
+        let notes = r.detail_notes(lang);
+        let model = PanelModel {
+            header: i18n::key(lang, "reward.header"),
+            realm,
+            language: Some(self.reward_lang.to_string()),
+            notes,
+            ..PanelModel::default()
+        };
+        self.placeholder = Some((model, String::new()));
+    }
+
+    /// The scan's answer, or its time-out (review edit 8).
+    fn poll_reward(&mut self, now: u64) {
+        while let Ok(out) = self.reward_rx.try_recv() {
+            if self.reward_scan.is_some_and(|(s, _)| s == out.session) {
+                self.reward_scan = None;
+            }
+            let current = self
+                .reward
+                .as_ref()
+                .is_some_and(|r| r.session == out.session && r.status == reward::Status::Scanning);
+            if current {
+                self.reward_read(out);
+            }
+        }
+        if let Some((session, started)) = self.reward_scan {
+            if now.saturating_sub(started) > reward::READ_TIMEOUT_MS {
+                self.reward_scan = None;
+                if let Some(r) = self.reward.as_mut().filter(|r| r.session == session) {
+                    r.fail(Msg::new("spirit.line.reward.timeout"));
+                }
+                self.log(LogCategory::Error, "reward scan: no answer in time");
+                self.reward_changed();
+            }
+        }
+    }
+
+    fn reward_read(&mut self, out: reward::ScanOutcome) {
+        let lang = self.reward_lang;
+        let read = match out.result {
+            Err(f) => {
+                self.log(
+                    LogCategory::Error,
+                    &format!("reward scan failed: {}", f.log_text()),
+                );
+                let m = f.msg(self.language());
+                if let Some(r) = self.reward.as_mut() {
+                    r.fail(m);
+                }
+                self.reward_changed();
+                return;
+            }
+            Ok(read) => read,
+        };
+        let cache = self.cfg.cache_dir.clone();
+        let now = self.cfg.clock.now_ms();
+        let load = |realm: &str| {
+            cache
+                .as_deref()
+                .and_then(|c| appraiser_data::refresh::load_static(c, realm, now).0)
+                .map(|l| l.value)
+        };
+        let intl = load("intl").or_else(|| {
+            self.catalog(Realm::Intl)
+                .ok()
+                .and_then(|c| c.static_entries.as_deref().map(<[_]>::to_vec))
+        });
+        let entries = if lang == "zh-TW" {
+            load("tw")
+        } else {
+            intl.clone()
+        };
+        let Some(entries) = entries else {
+            let m = if lang == "zh-TW" {
+                Msg::new("spirit.line.error").p(
+                    "error",
+                    i18n::text(
+                        self.language(),
+                        &bridge::error_msg(&ErrorState::NeedZhData(
+                            "appraiser data refresh --realm tw".into(),
+                        )),
+                    )
+                    .0,
+                )
+            } else {
+                Msg::new("spirit.line.reward.no_lists")
+            };
+            if let Some(r) = self.reward.as_mut() {
+                r.fail(m);
+            }
+            self.reward_changed();
+            return;
+        };
+        let league = self.usable_league();
+        let priced = self.ninja_ok() && league.is_some();
+        let session = out.session;
+        let Some(r) = self.reward.as_mut() else {
+            return;
+        };
+        r.occluded = read.occluded;
+        r.read(
+            &read.lines,
+            read.left_limit,
+            &entries,
+            intl.as_deref().unwrap_or(&[]),
+            priced,
+        );
+        let types = r.types.clone();
+        let rows = r.rows.len();
+        self.log(
+            LogCategory::Price,
+            &format!("reward scan: {rows} rows read in {} ms", read.elapsed_ms),
+        );
+        if let Some(league) = league.filter(|_| priced) {
+            for kind in types {
+                self.reward_waiting.push_back(kind);
+                self.submit(Job::Ninja {
+                    session,
+                    league: league.clone(),
+                    kind: kind.to_string(),
+                    exchange: true,
+                });
+            }
+        }
+        self.reward_changed();
+    }
+
+    /// The reward list on show (tests).
+    pub fn reward(&self) -> Option<&reward::Reward> {
+        self.reward.as_ref()
+    }
+
     /// The spirit's 50 ms checks (S-C): an open, unlocked, unfocused bubble closes by the linger
     /// rule, which pauses while another of the app's windows is in front (settings); the look's
     /// pause timer. Clicks need no check: the window's shape lets them through (S-A).
     fn spirit_tick(&mut self, now: u64) {
-        let look = spirit::spirit_state(self.language(), &self.spirit_facts());
+        let look = match &self.reward {
+            Some(r) => r.decide(self.language()).0,
+            None => spirit::spirit_state(self.language(), &self.spirit_facts()),
+        };
         self.spirit.note_look(look, now);
         if !self.spirit.is_visible() || now.saturating_sub(self.last_spirit_check) < OPEN_CHECK_MS {
             return;
@@ -1483,6 +1707,7 @@ impl AppState {
         while let Some(ev) = self.worker.as_ref().and_then(|w| w.poll()) {
             self.on_event(ev);
         }
+        self.poll_reward(now);
         self.poll_engine();
         self.idle_engine(now);
         self.publish_build();
@@ -1625,6 +1850,47 @@ impl AppState {
                 self.exchange_body = Some(body);
                 self.show_exchange();
                 self.log_rate(RateState::Idle);
+            }
+            Event::NinjaBody {
+                session,
+                kind,
+                body,
+                exchange,
+            } if self.reward.as_ref().is_some_and(|r| r.session == session) => {
+                if exchange && kind == "Currency" {
+                    self.currency = appraiser_net::decode::decode_ninja_exchange(&body).ok();
+                    self.currency_at = Some(self.now());
+                }
+                if let Some(i) = self.reward_waiting.iter().position(|k| *k == kind) {
+                    self.reward_waiting.remove(i);
+                }
+                match appraiser_core::ninja::parse_exchange_overview(&body) {
+                    Ok(ov) => {
+                        if let Some(r) = self.reward.as_mut() {
+                            r.overview(&kind, &ov);
+                        }
+                    }
+                    Err(_) => {
+                        if let Some(r) = self.reward.as_mut() {
+                            r.type_failed(&kind);
+                        }
+                    }
+                }
+                self.reward_changed();
+            }
+            Event::Failed {
+                session,
+                error,
+                ninja: true,
+                ..
+            } if self.reward.as_ref().is_some_and(|r| r.session == session) => {
+                self.log(LogCategory::Net, &format!("poe.ninja: {error}"));
+                if let Some(kind) = self.reward_waiting.pop_front() {
+                    if let Some(r) = self.reward.as_mut() {
+                        r.type_failed(kind);
+                    }
+                }
+                self.reward_changed();
             }
             Event::NinjaBody {
                 session,
@@ -2170,6 +2436,8 @@ impl AppState {
         }
         self.session = None;
         self.placeholder = None;
+        self.reward = None;
+        self.reward_waiting.clear();
         // every close path collapses the spirit's bubble state (audit); a new bubble opens anew
         self.spirit.closed();
         self.ninja_request = None;
@@ -2188,6 +2456,10 @@ impl AppState {
     pub fn hotkey_slot_pressed(&mut self, slot: HotkeySlot) -> CaptureOutcome {
         if slot == HotkeySlot::Focus {
             self.focus_toggle();
+            return CaptureOutcome::NotInGame;
+        }
+        if slot == HotkeySlot::Reward {
+            self.reward_pressed();
             return CaptureOutcome::NotInGame;
         }
         let clock = ShellClock(self.cfg.clock.clone());
@@ -2968,7 +3240,10 @@ impl AppState {
             return None;
         }
         let lang = self.language();
-        let (look, line) = spirit::decide(lang, &self.spirit_facts());
+        let (look, line) = match &self.reward {
+            Some(r) => r.decide(lang),
+            None => spirit::decide(lang, &self.spirit_facts()),
+        };
         // paused only once the timer has seen this look (the next tick restarts it otherwise)
         let paused = self.spirit.paused(self.now_ms()) && self.spirit.look() == look;
         Some(serde_json::json!({
@@ -2990,6 +3265,8 @@ impl AppState {
                 (f64::from(b.width()) / self.spirit.scale).round() as i64
             }),
             "paused": paused,
+            // the Remnant pricing spec: the reward list's rows in screen order
+            "reward": self.reward.as_ref().map(|r| r.view_json(lang)),
         }))
     }
 

@@ -399,6 +399,10 @@ pub const STATIC: &[(&str, &str, &str, &str)] = &[
     ("intl", "Currency", "divine", "Divine Orb"),
     ("intl", "Currency", "regal", "Regal Orb"),
     ("intl", "Currency", "alch", "Orb of Alchemy"),
+    // the Remnant reward panel (docs/research/2026-12-05-appraiser-remnant-pricing.md, phase 0)
+    ("intl", "Currency", "bauble", "Glassblower's Bauble"),
+    ("intl", "Verisium", "cyclonic-alloy", "Cyclonic Alloy"),
+    ("intl", "Verisium", "expansive-alloy", "Expansive Alloy"),
     (
         "intl",
         "Fragments",
@@ -427,6 +431,10 @@ pub const STATIC: &[(&str, &str, &str, &str)] = &[
     ("tw", "Currency", "exalted", "崇高石"),
     ("tw", "Currency", "divine", "神聖石"),
     ("tw", "Currency", "regal", "富豪石"),
+    ("tw", "Currency", "alch", "點金石"),
+    ("tw", "Currency", "bauble", "玻璃彈珠"),
+    ("tw", "Verisium", "cyclonic-alloy", "氣旋合金"),
+    ("tw", "Verisium", "expansive-alloy", "延展合金"),
     (
         "tw",
         "Fragments",

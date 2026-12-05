@@ -23,9 +23,11 @@ use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC, DeleteObject,
-    GetDC, GetDIBits, GetWindowRgnBox, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, RGN_ERROR, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
+    DeleteDC, DeleteObject, EndPaint, GetDC, GetDIBits, GetWindowRgnBox, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, TextOutW, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    CAPTUREBLT, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, FW_NORMAL,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, RGN_ERROR, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
@@ -39,8 +41,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, SwitchToThisWindow,
     SystemParametersInfoW, TranslateMessage, ASFW_ANY, GWL_EXSTYLE, MSG, SM_CXSCREEN, SM_CYSCREEN,
     SPIF_SENDCHANGE, SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_POPUP,
-    WS_VISIBLE,
+    SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_POPUP, WS_VISIBLE,
 };
 
 /// The decoy's colour as (red, green, blue).
@@ -277,6 +279,54 @@ pub fn bring_to_front(hwnd: isize) -> bool {
 
 static PARENT_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The reward panel the decoy draws (the Remnant pricing spec, RP7): its lines, and where (left
+/// edge, first top, row step, font height). Our own text in a system font; no game art.
+static PANEL: std::sync::OnceLock<(Vec<String>, (i32, i32, i32, i32))> = std::sync::OnceLock::new();
+
+/// Sets the panel before `run_decoy`.
+pub fn set_panel(lines: Vec<String>, at: (i32, i32, i32, i32)) {
+    let _ = PANEL.set((lines, at));
+}
+
+/// Draws the panel's lines in white on the decoy's colour.
+fn paint_panel(h: HWND) {
+    let Some((lines, (left, top, step, size))) = PANEL.get() else {
+        return;
+    };
+    // SAFETY: BeginPaint/EndPaint pair on this window in its WM_PAINT; the font is created,
+    // selected, deselected and deleted here; TextOutW reads each line's UTF-16 slice.
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(h, &mut ps);
+        let font = CreateFontW(
+            *size,
+            0,
+            0,
+            0,
+            FW_NORMAL.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            0,
+            w!("Segoe UI"),
+        );
+        let old = SelectObject(dc, font.into());
+        let _ = SetBkMode(dc, TRANSPARENT);
+        let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
+        for (i, l) in lines.iter().enumerate() {
+            let wide: Vec<u16> = l.encode_utf16().collect();
+            let _ = TextOutW(dc, *left, top + step * i as i32, &wide);
+        }
+        let _ = SelectObject(dc, old);
+        let _ = DeleteObject(font.into());
+        let _ = EndPaint(h, &ps);
+    }
+}
+
 unsafe extern "system" fn decoy_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER => {
@@ -297,6 +347,10 @@ unsafe extern "system" fn decoy_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 // SAFETY: ends this thread's message loop.
                 unsafe { PostQuitMessage(0) };
             }
+            LRESULT(0)
+        }
+        WM_PAINT => {
+            paint_panel(h);
             LRESULT(0)
         }
         WM_CLOSE | WM_DESTROY => {
