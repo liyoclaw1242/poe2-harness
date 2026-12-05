@@ -281,7 +281,8 @@ static PARENT_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 
 /// The reward panel the decoy draws (the Remnant pricing spec, RP7): its lines, and where (left
 /// edge, first top, row step, font height). Our own text in a system font; no game art.
-static PANEL: std::sync::OnceLock<(Vec<String>, (i32, i32, i32, i32))> = std::sync::OnceLock::new();
+type Panel = (Vec<String>, (i32, i32, i32, i32));
+static PANEL: std::sync::OnceLock<Panel> = std::sync::OnceLock::new();
 
 /// Sets the panel before `run_decoy`.
 pub fn set_panel(lines: Vec<String>, at: (i32, i32, i32, i32)) {
