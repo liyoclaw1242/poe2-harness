@@ -35,10 +35,10 @@ pub fn capture_game_client(game: u64) -> Result<(Image, Point), String> {
     if w <= 0 || h <= 0 {
         return Err("the game window has no client area".into());
     }
-    // SAFETY: GDI calls on the screen DC and on a memory DC and bitmap created here, all
-    // released on every path; the bitmap is deselected from the memory DC before GetDIBits
-    // reads it (a selected bitmap must not be read), through the screen DC; GetDIBits writes
-    // `w * h` 32-bit pixels into `px`, which has that length.
+    // The bitmap is deselected from the memory DC before GetDIBits reads it through the screen
+    // DC (a selected bitmap must not be read).
+    // SAFETY: GDI calls on the screen DC and a memory DC and bitmap made here, all released on
+    // every path; GetDIBits writes `w * h` 32-bit pixels into `px`, which has that length.
     let px = unsafe {
         let screen = GetDC(None);
         if screen.is_invalid() {
