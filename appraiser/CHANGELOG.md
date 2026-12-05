@@ -3,7 +3,7 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
-## Unreleased
+## 0.3.2
 
 新增「符形組合」（Remnant）獎勵清單的標價：遊戲不讓這份清單被複製，所以改成在清單上按獎勵清單熱鍵（預設 Ctrl+F4），程式複製一張遊戲畫面到記憶體，用 Windows 內建的文字辨識讀出每一行，再由精靈說出價格。
 
