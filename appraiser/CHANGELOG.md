@@ -3,7 +3,7 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
-## Unreleased
+## 0.3.4
 
 「我擁有的」清單的數量改由第二次辨識讀取：同一張畫面中，每一格圖示左上角的白色數字被剪下、拼成一張圖再讀一次，捲動過的畫面也能讀到每一格。
 
