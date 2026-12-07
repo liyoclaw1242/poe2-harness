@@ -45,6 +45,7 @@ body.spirit-page { padding: 0; margin: 0; overflow: hidden; }
 .bubble .reward-rows { margin: 6px 0 0; padding: 0; list-style: none; }
 .bubble .reward-row { display: flex; justify-content: space-between; gap: 12px; line-height: 1.6; }
 .bubble .reward-row.best { font-weight: 700; }
+.bubble .reward-total { margin: 4px 0 0; text-align: right; }
 .bubble .reward-value { white-space: nowrap; }
 .bubble .buttons { margin-top: 8px; }
 .bubble .details { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }

@@ -1,12 +1,13 @@
-//! The Remnant reward-list result (docs/research/2026-12-05-appraiser-remnant-pricing.md): the
-//! rows read from one screenshot, their match on the realm's static list and their poe.ninja
-//! prices, and what the spirit says about them. Pure: no window, no screen, no network here.
+//! The Remnant reward-list result (docs/research/2026-12-05-appraiser-remnant-pricing.md) and the
+//! "I have" holdings result (docs/research/2026-12-07-appraiser-holdings-pricing.md): the rows
+//! read from one screenshot, their match on the realm's static list and their poe.ninja prices,
+//! and what the spirit says about them. Pure: no window, no screen, no network here.
 
 use crate::i18n;
 use appraiser_core::exchange::StaticEntry;
 use appraiser_core::msg::Msg;
-use appraiser_core::ninja::ExchangeOverview;
-use appraiser_core::reward::{self as core, OcrLine, RowPrice};
+use appraiser_core::ninja::{self, ExchangeOverview};
+use appraiser_core::reward::{self as core, CellName, OcrLine, OcrRead, RowPrice};
 use appraiser_shell::spirit::Look;
 use serde_json::{json, Value};
 
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 pub const READ_TIMEOUT_MS: u64 = 3_000;
 
 /// What became of one row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowState {
     /// The name is on no list: shown as read, never guessed.
     Unrecognised,
@@ -34,14 +35,54 @@ pub enum RowState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    pub qty: u32,
+    /// `None`: a holdings cell whose quantity was not read (shown as "1?", never in a total).
+    pub qty: Option<u32>,
     /// The name as read (cleaned), or the list's text once matched.
     pub name: String,
     pub raw: String,
     /// (static id, English name, exchange type) once matched.
     pub item: Option<(String, Option<String>, Option<&'static str>)>,
     pub state: RowState,
+    /// poe.ninja's value of one, unrounded, in the display unit (a merged quantity is priced
+    /// again from it).
+    pub each: Option<f64>,
 }
+
+impl Row {
+    /// The quantity as shown: `1?` when it was not read.
+    pub fn qty_text(&self) -> String {
+        match self.qty {
+            Some(q) => q.to_string(),
+            None => "1?".into(),
+        }
+    }
+    /// The key a merged press matches on: the static id, or the text of a row on no list.
+    fn key(&self) -> String {
+        match &self.item {
+            Some((id, ..)) => format!("id:{id}"),
+            None => format!("text:{}", self.name),
+        }
+    }
+    /// The total that counts: a priced row with a known quantity.
+    fn counted(&self) -> Option<f64> {
+        match (self.state, self.qty) {
+            (RowState::Priced(p), Some(_)) => Some(p.total),
+            _ => None,
+        }
+    }
+}
+
+/// Which panel a read found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The Runes of Aldur remnant list (`<N>x <name>` rows at the left).
+    Remnant,
+    /// The currency exchange's "I have" picker (a grid of cells).
+    Holdings,
+}
+
+/// At most this many rows show in the holdings bubble; the rest are in Details.
+pub const HOLDINGS_BUBBLE_ROWS: usize = 12;
 
 /// Whether the rows can be priced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +115,14 @@ pub struct Reward {
     /// Part of the read area lay under the spirit's own window and was blanked.
     pub occluded: bool,
     pub unit: String,
+    pub panel: Panel,
+    /// Holdings reads merged into this list (the holdings spec, review edit 8).
+    pub presses: u32,
+    /// What the list was read and priced for (realm, league, language, unit): a press with
+    /// another context starts afresh.
+    pub context: String,
+    /// Rows the last read found (for the log: a count only).
+    pub read_rows: usize,
 }
 
 impl Reward {
@@ -86,11 +135,170 @@ impl Reward {
             types: Vec::new(),
             occluded: false,
             unit: unit.to_string(),
+            panel: Panel::Remnant,
+            presses: 0,
+            context: String::new(),
+            read_rows: 0,
         }
     }
 
+    /// A failed press keeps the holdings list on show (review edit 8).
     pub fn fail(&mut self, m: Msg) {
         self.status = Status::Failed(m);
+    }
+
+    /// Carries the holdings list of the previous press into this one (review edit 8): its rows,
+    /// raw text and press count; the types still waiting for poe.ninja are returned, to be asked
+    /// again under this session (answered from the cache once fetched).
+    pub fn carry(&mut self, prev: Reward) -> Vec<&'static str> {
+        if prev.panel != Panel::Holdings || prev.rows.is_empty() {
+            return Vec::new();
+        }
+        let pending = prev.pending_types();
+        self.panel = Panel::Holdings;
+        self.rows = prev.rows;
+        self.raw = prev.raw;
+        self.presses = prev.presses;
+        self.occluded = prev.occluded;
+        self.types = pending.clone();
+        pending
+    }
+
+    /// The exchange types rows still wait for.
+    pub fn pending_types(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for r in &self.rows {
+            if r.state == RowState::Pending {
+                if let Some(k) = r.item.as_ref().and_then(|i| i.2) {
+                    if !out.contains(&k) {
+                        out.push(k);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// One read (the holdings spec, review edit 7): the Remnant list when one of its rows is on
+    /// the list; else the holdings cells when one is paired and matched (merged into a carried
+    /// list); else the Remnant's unrecognised rows; else nothing ("none"; a carried list stays).
+    /// Returns the exchange types to ask poe.ninja for now.
+    pub fn read_scan(
+        &mut self,
+        read: &OcrRead,
+        left_limit: f64,
+        entries: &[StaticEntry],
+        intl: &[StaticEntry],
+        prices: Prices,
+    ) -> Vec<&'static str> {
+        let clipped: Vec<OcrLine> = core::clip_lines(&read.lines, &read.words, left_limit)
+            .into_iter()
+            .filter(|l| l.left + l.width / 2.0 < left_limit)
+            .collect();
+        let remnant = core::parse_rows(&clipped, left_limit);
+        let remnant_matched = remnant
+            .iter()
+            .any(|r| core::match_name(&r.name, entries).is_some());
+        if !remnant_matched {
+            let cells = core::parse_holdings(&read.words, entries);
+            let usable = cells
+                .iter()
+                .any(|c| c.qty.is_some() && matches!(c.name, CellName::Matched(_)));
+            if usable {
+                return self.read_holdings(&cells, intl, prices);
+            }
+            if remnant.is_empty() && self.panel == Panel::Holdings && !self.rows.is_empty() {
+                self.read_rows = 0;
+                self.status = Status::Failed(Msg::new("spirit.line.reward.none"));
+                return Vec::new();
+            }
+        }
+        self.panel = Panel::Remnant;
+        self.presses = 1;
+        self.read(&clipped, left_limit, entries, intl, prices);
+        self.read_rows = self.rows.len();
+        if prices == Prices::Priced {
+            self.types.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The holdings cells of one read, merged into the rows on show: the same item keeps the
+    /// latest known quantity (an unknown never overwrites a known one), new items are added.
+    fn read_holdings(
+        &mut self,
+        cells: &[core::HoldingCell],
+        intl: &[StaticEntry],
+        prices: Prices,
+    ) -> Vec<&'static str> {
+        if self.panel != Panel::Holdings {
+            self.rows.clear();
+            self.raw.clear();
+            self.types.clear();
+            self.presses = 0;
+        }
+        self.panel = Panel::Holdings;
+        self.presses += 1;
+        self.read_rows = cells.len();
+        for c in cells {
+            let (name, item, state) = match &c.name {
+                CellName::Matched(e) => {
+                    let english = intl.iter().find(|i| i.id == e.id).map(|i| i.text.clone());
+                    let kind = core::exchange_type(&e.group);
+                    let state = match prices {
+                        Prices::NoRealm => RowState::NoRealm,
+                        Prices::NoLeague => RowState::NoLeague,
+                        Prices::Priced if kind.is_none() => RowState::NoType,
+                        Prices::Priced => RowState::Pending,
+                    };
+                    (e.text.clone(), Some((e.id.clone(), english, kind)), state)
+                }
+                // shown with its level, never priced as its generic first line (review edit 6)
+                CellName::NameOnly(n) => (n.clone(), None, RowState::NoType),
+                CellName::Unrecognised(n) => (n.clone(), None, RowState::Unrecognised),
+            };
+            let row = Row {
+                qty: c.qty,
+                name,
+                raw: c.raw.clone(),
+                item,
+                state,
+                each: None,
+            };
+            let unit = self.unit.clone();
+            match self.rows.iter_mut().find(|r| r.key() == row.key()) {
+                Some(old) => {
+                    if let Some(q) = row.qty {
+                        old.qty = Some(q);
+                        old.raw = row.raw.clone();
+                        if let (RowState::Priced(p), Some(each)) = (old.state, old.each) {
+                            old.state = RowState::Priced(RowPrice {
+                                unit: p.unit,
+                                total: ninja::round_unit(each * f64::from(q), &unit),
+                            });
+                        }
+                    }
+                }
+                None => self.rows.push(row),
+            }
+            if !self.raw.contains(&c.raw) {
+                self.raw.push(c.raw.clone());
+            }
+        }
+        self.status = Status::Read;
+        if prices != Prices::Priced {
+            return Vec::new();
+        }
+        let wanted = self.pending_types();
+        let groups: Vec<&str> = wanted
+            .iter()
+            .copied()
+            .filter(|k| !self.types.contains(k))
+            .collect();
+        let new = core::types_up_to(groups, core::HOLDINGS_MAX_TYPES);
+        self.types.extend(new.iter().copied());
+        new
     }
 
     /// The rows of the read lines, matched on `entries` (the static list of the language read);
@@ -111,18 +319,20 @@ impl Reward {
             .into_iter()
             .map(|r| match core::match_name(&r.name, entries) {
                 None => Row {
-                    qty: r.qty,
+                    qty: Some(r.qty),
                     name: r.name,
                     raw: r.raw,
                     item: None,
                     state: RowState::Unrecognised,
+                    each: None,
                 },
                 Some(e) => {
                     let english = intl.iter().find(|i| i.id == e.id).map(|i| i.text.clone());
                     let kind = core::exchange_type(&e.group);
                     groups.push(e.group.clone());
                     Row {
-                        qty: r.qty,
+                        qty: Some(r.qty),
+                        each: None,
                         name: e.text.clone(),
                         raw: r.raw,
                         item: Some((e.id.clone(), english, kind)),
@@ -165,8 +375,13 @@ impl Reward {
             if *k != kind || r.state != RowState::Pending {
                 continue;
             }
-            r.state = match core::price_row(ov, id, english.as_deref(), r.qty, &unit) {
-                Some(p) => RowState::Priced(p),
+            // an unknown quantity is priced as one (shown, never in a total)
+            let qty = r.qty.unwrap_or(1);
+            r.state = match core::price_row(ov, id, english.as_deref(), qty, &unit) {
+                Some(p) => {
+                    r.each = each_of(ov, id, english.as_deref(), &unit);
+                    RowState::Priced(p)
+                }
                 None => RowState::NoPrice,
             };
         }
@@ -185,21 +400,53 @@ impl Reward {
         self.status == Status::Scanning || self.rows.iter().any(|r| r.state == RowState::Pending)
     }
 
-    /// The row with the highest total (a tie: the first on screen).
+    /// The row with the highest total (a tie: the first on screen; a holdings row with an
+    /// unknown quantity never).
     pub fn best(&self) -> Option<usize> {
         let totals: Vec<Option<f64>> = self
             .rows
             .iter()
-            .map(|r| match r.state {
-                RowState::Priced(p) => Some(p.total),
+            .map(|r| match (self.panel, r.state) {
+                (Panel::Holdings, _) => r.counted(),
+                (Panel::Remnant, RowState::Priced(p)) => Some(p.total),
                 _ => None,
             })
             .collect();
         core::best_index(&totals)
     }
 
-    /// The spirit's look and sentence (RP4).
+    /// The holdings rows in the bubble's order (D3): priced rows with a known quantity by total,
+    /// highest first; then priced rows of unknown quantity; then the rest, unrecognised last.
+    pub fn holdings_order(&self) -> Vec<usize> {
+        let rank = |r: &Row| match (r.state, r.qty) {
+            (RowState::Priced(_), Some(_)) => 0,
+            (RowState::Priced(_), None) => 1,
+            (RowState::Unrecognised, _) => 3,
+            _ => 2,
+        };
+        let mut idx: Vec<usize> = (0..self.rows.len()).collect();
+        idx.sort_by(|&a, &b| {
+            let (ra, rb) = (&self.rows[a], &self.rows[b]);
+            rank(ra).cmp(&rank(rb)).then(
+                rb.counted()
+                    .unwrap_or(0.0)
+                    .total_cmp(&ra.counted().unwrap_or(0.0)),
+            )
+        });
+        idx
+    }
+
+    /// The sum of the holdings totals that count, rounded for the unit.
+    pub fn holdings_total(&self) -> Option<f64> {
+        let ts: Vec<f64> = self.rows.iter().filter_map(Row::counted).collect();
+        (!ts.is_empty()).then(|| ninja::round_unit(ts.iter().sum(), &self.unit))
+    }
+
+    /// The spirit's look and sentence (RP4; the holdings spec's `spirit.line.holdings.*`).
     pub fn decide(&self, lang: &str) -> (Look, Msg) {
+        if self.panel == Panel::Holdings && self.status == Status::Read {
+            return self.decide_holdings(lang);
+        }
         match &self.status {
             Status::Scanning => (Look::Busy, Msg::new("spirit.line.reward.scanning")),
             Status::Failed(m) => (Look::Attention, m.clone()),
@@ -220,7 +467,7 @@ impl Reward {
                         Look::Idle,
                         Msg::new("spirit.line.reward.summary")
                             .p("count", self.rows.len())
-                            .p("qty", r.qty)
+                            .p("qty", r.qty_text())
                             .p("name", &r.name)
                             .p("value", value(lang, p.total, &self.unit)),
                     )
@@ -233,40 +480,101 @@ impl Reward {
         }
     }
 
-    /// The bubble's list, in screen order: `{qty}x {name}` and its total or state (RP3).
+    fn decide_holdings(&self, lang: &str) -> (Look, Msg) {
+        if self.rows.is_empty() {
+            return (Look::Attention, Msg::new("spirit.line.reward.none"));
+        }
+        if self.pending() {
+            return (
+                Look::Busy,
+                Msg::new("spirit.line.holdings.pricing").p("count", self.rows.len()),
+            );
+        }
+        match (self.best(), self.holdings_total()) {
+            (Some(i), Some(total)) => {
+                let r = &self.rows[i];
+                let best = r.counted().unwrap_or_default();
+                let key = if self.presses > 1 {
+                    "spirit.line.holdings.summary_merged"
+                } else {
+                    "spirit.line.holdings.summary"
+                };
+                (
+                    Look::Idle,
+                    Msg::new(key)
+                        .p("presses", self.presses)
+                        .p("count", self.rows.len())
+                        .p("total", value(lang, total, &self.unit))
+                        .p("name", &r.name)
+                        .p("value", value(lang, best, &self.unit)),
+                )
+            }
+            _ => (
+                Look::Attention,
+                Msg::new("spirit.line.holdings.unpriced").p("count", self.rows.len()),
+            ),
+        }
+    }
+
+    /// The bubble's list: `{qty}x {name}` and its total or state (RP3); a Remnant list in screen
+    /// order, a holdings list by total with at most `HOLDINGS_BUBBLE_ROWS` rows (D3).
     pub fn view_json(&self, lang: &str) -> Value {
         let best = self.best();
-        let rows: Vec<Value> = self
-            .rows
+        let order: Vec<usize> = match self.panel {
+            Panel::Remnant => (0..self.rows.len()).collect(),
+            Panel::Holdings => self.holdings_order(),
+        };
+        let shown = match self.panel {
+            Panel::Remnant => order.len(),
+            Panel::Holdings => order.len().min(HOLDINGS_BUBBLE_ROWS),
+        };
+        let rows: Vec<Value> = order[..shown]
             .iter()
-            .enumerate()
-            .map(|(i, r)| {
+            .map(|&i| {
+                let r = &self.rows[i];
                 json!({
-                    "text": format!("{}x {}", r.qty, r.name),
+                    "text": format!("{}x {}", r.qty_text(), r.name),
                     "value": row_value(lang, r, &self.unit),
                     "best": Some(i) == best,
                 })
             })
             .collect();
+        let holdings = self.panel == Panel::Holdings;
         json!({
             "rows": rows,
             "occluded": self.occluded.then(|| i18n::key(lang, "reward.occluded")),
+            "total": self
+                .holdings_total()
+                .filter(|_| holdings)
+                .map(|t| i18n::text(lang, &Msg::new("holdings.total").p("total", value(lang, t, &self.unit))).0),
+            "more": (holdings && order.len() > shown).then(|| {
+                i18n::text(lang, &Msg::new("holdings.more").p("count", order.len() - shown)).0
+            }),
         })
     }
 
-    /// Details: one line per row with the unit price, then the lines as read (review edit 9).
+    /// Details: one line per row with the unit price, then the lines as read (review edit 9); a
+    /// holdings list in the bubble's order, every row.
     pub fn detail_notes(&self, lang: &str) -> Vec<Msg> {
-        let mut out: Vec<Msg> = self
-            .rows
-            .iter()
-            .map(|r| match r.state {
-                RowState::Priced(p) => Msg::new("reward.detail_row")
-                    .p("qty", r.qty)
+        let order: Vec<usize> = match self.panel {
+            Panel::Remnant => (0..self.rows.len()).collect(),
+            Panel::Holdings => self.holdings_order(),
+        };
+        let mut out: Vec<Msg> = order
+            .into_iter()
+            .map(|i| &self.rows[i])
+            .map(|r| match (r.state, r.qty) {
+                (RowState::Priced(p), None) => Msg::new("holdings.detail_unknown")
+                    .p("qty", r.qty_text())
+                    .p("name", &r.name)
+                    .p("each", value(lang, p.unit, &self.unit)),
+                (RowState::Priced(p), Some(_)) => Msg::new("reward.detail_row")
+                    .p("qty", r.qty_text())
                     .p("name", &r.name)
                     .p("each", value(lang, p.unit, &self.unit))
                     .p("total", value(lang, p.total, &self.unit)),
                 _ => Msg::new("reward.detail_state")
-                    .p("qty", r.qty)
+                    .p("qty", r.qty_text())
                     .p("name", &r.name)
                     .p("state", row_value(lang, r, &self.unit)),
             })
@@ -281,6 +589,12 @@ impl Reward {
         }
         out
     }
+}
+
+/// poe.ninja's value of one item in the display unit, unrounded.
+fn each_of(ov: &ExchangeOverview, id: &str, english: Option<&str>, unit: &str) -> Option<f64> {
+    let q = ninja::currency_quote_by(ov, id, english, None)?;
+    Some(q.rate_primary.get() * ninja::units_per_primary(ov, unit)?)
 }
 
 /// A number with its unit's name.
@@ -335,8 +649,10 @@ pub struct ScanRead {
     /// The static list of the language read (`None`: missing) and the international one.
     pub entries: Option<Vec<StaticEntry>>,
     pub intl: Option<Vec<StaticEntry>>,
-    pub lines: Vec<OcrLine>,
-    /// Rows must lie left of this (pixels of the prepared image: all of it, already cropped).
+    /// The lines and words read (never logged).
+    pub read: OcrRead,
+    /// Remnant rows must lie left of this: 40% of the game window, in pixels of the prepared
+    /// image (the holdings spec, review edit 2).
     pub left_limit: f64,
     pub occluded: bool,
     pub elapsed_ms: u64,
@@ -390,9 +706,9 @@ pub struct ScanOutcome {
     pub result: Result<ScanRead, ScanFail>,
 }
 
-/// The scan (RP5): exactly one capture of the game window (checked to be the window pressed
-/// over), our own windows blanked, the left part prepared and read once, then the realm lists
-/// loaded and parsed. No retry, no second capture. Runs on a thread of its own.
+/// The scan (RP5, HP7): exactly one capture of the game window (checked to be the window pressed
+/// over), our own windows blanked, the left 60% prepared and read once, then the realm lists
+/// loaded. No retry, no second capture. Runs on a thread of its own.
 pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) -> ScanOutcome {
     let started = std::time::Instant::now();
     let result = (|| {
@@ -400,7 +716,8 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
         if image.is_uniform() {
             return Err(ScanFail::Uniform);
         }
-        let crop_w = (f64::from(image.width) * core::LEFT_SHARE).round() as i64;
+        // the read region (review edits 1 and 10): our windows over it are reported
+        let crop_w = (f64::from(image.width) * core::READ_SHARE).round() as i64;
         let mut occluded = false;
         for r in &job.own {
             let (l, t) = (
@@ -414,8 +731,17 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
             occluded |= l < crop_w && rr > 0 && t < i64::from(image.height) && b > 0;
             image.blank(l, t, rr, b);
         }
-        let prepared = image.prepare(core::LEFT_SHARE, SMALL_HEIGHT, reader.max_dimension());
-        let lines = reader.read_text(&prepared, job.tag).map_err(|e| match e {
+        let max = reader.max_dimension();
+        let scale = core::prepare_scale(
+            image.width,
+            image.height,
+            core::READ_SHARE,
+            SMALL_HEIGHT,
+            max,
+        );
+        let left_limit = f64::from(image.width) * core::LEFT_SHARE * scale;
+        let prepared = image.prepare(core::READ_SHARE, SMALL_HEIGHT, max);
+        let read = reader.read_text(&prepared, job.tag).map_err(|e| match e {
             appraiser_shell::platform::ReadError::LanguageMissing(t) => {
                 ScanFail::LanguageMissing(t)
             }
@@ -436,8 +762,8 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
         Ok(ScanRead {
             entries,
             intl,
-            lines,
-            left_limit: f64::from(prepared.width) + 1.0,
+            read,
+            left_limit,
             occluded,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })

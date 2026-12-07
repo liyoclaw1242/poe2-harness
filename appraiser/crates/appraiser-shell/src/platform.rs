@@ -141,12 +141,13 @@ pub trait ScreenReader: Send + Sync {
     /// when the key was pressed), in memory, and its top-left corner on the screen; refused when
     /// `game` is no longer the foreground window.
     fn capture_game(&self, game: u64) -> Result<(appraiser_core::reward::Image, Point), String>;
-    /// The lines the system's text recognition reads in `image`, for the language tag.
+    /// The lines the system's text recognition reads in `image`, for the language tag, and
+    /// their words with their boxes (the holdings spec, review edit 3).
     fn read_text(
         &self,
         image: &appraiser_core::reward::Image,
         lang: &str,
-    ) -> Result<Vec<appraiser_core::reward::OcrLine>, ReadError>;
+    ) -> Result<appraiser_core::reward::OcrRead, ReadError>;
     /// The largest side the recognition takes, in pixels.
     fn max_dimension(&self) -> u32 {
         2600

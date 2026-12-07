@@ -203,7 +203,7 @@ impl ScreenReader for WinScreenReader {
         &self,
         image: &appraiser_core::reward::Image,
         lang: &str,
-    ) -> Result<Vec<appraiser_core::reward::OcrLine>, ReadError> {
+    ) -> Result<appraiser_core::reward::OcrRead, ReadError> {
         crate::ocr::read(image, lang)
     }
     fn max_dimension(&self) -> u32 {

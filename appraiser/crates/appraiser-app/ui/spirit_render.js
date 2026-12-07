@@ -55,7 +55,8 @@ export function renderBubble(view, error) {
     kids.push(el("div", "details", [render(view)]));
     return el("div", "bubble-body expanded", [...kids, ...tail]);
   }
-  // the Remnant reward list: its rows in screen order, the highest total in bold
+  // the Remnant reward list (rows in screen order) or the holdings list (by total), the highest
+  // total in bold
   const reward = sp.reward;
   if (reward && Array.isArray(reward.rows)) {
     kids.push(
@@ -70,6 +71,9 @@ export function renderBubble(view, error) {
         ),
       ),
     );
+    // the holdings list: its priced total, and how many rows only Details shows
+    if (reward.total) kids.push(el("p", "reward-total", [t(reward.total)]));
+    if (reward.more) kids.push(el("p", "note", [t(reward.more)]));
     if (reward.occluded) kids.push(el("p", "note", [t(reward.occluded)]));
   }
   if (view.message) kids.push(el("p", "error", [t(view.message)]));

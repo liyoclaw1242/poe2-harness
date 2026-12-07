@@ -436,6 +436,8 @@ fn sp1_looks_and_sentences_are_total_and_fill_every_slot() {
         // the reward list's sentences come from the reward list, not the item view; their own
         // totality test is reward_app.rs rp4_every_reward_sentence_is_reachable
         .filter(|k| !k.starts_with("spirit.line.reward."))
+        // likewise the holdings list's (holdings_app.rs hp6_holdings_sentences_…)
+        .filter(|k| !k.starts_with("spirit.line.holdings."))
         .collect();
     for k in table {
         assert!(seen_keys.contains(k), "{k} is never chosen");

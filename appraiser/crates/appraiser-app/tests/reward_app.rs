@@ -279,7 +279,7 @@ fn rp3_the_owners_panel_is_priced_and_the_highest_total_named() {
     // the recognition read the language of the setting, once
     let (img, tag) = r.reader.last_read.lock().unwrap().clone().unwrap();
     assert_eq!(tag, "zh-Hant-TW");
-    assert_eq!(img.width, 320, "the left 40%, doubled (small)");
+    assert_eq!(img.width, 480, "the left 60%, doubled (small)");
     assert_eq!(r.reader.captures(), 1);
 }
 

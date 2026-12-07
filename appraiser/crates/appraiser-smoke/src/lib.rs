@@ -12,6 +12,8 @@
 //!   read them while the application's main thread is stuck.
 //! - `capture`: one BitBlt of the screen around the spirit, from the screen DC.
 //! - the faults (`fault_layered`), the foreground lock timeout and AllowSetForegroundWindow.
+//! - the decoy's two drawings: the Remnant reward panel, and (switched by a file the smoke run
+//!   writes beside the decoy) the holdings "I have" grid, never both at once.
 //!
 //! On other platforms the crate is empty.
 
@@ -24,10 +26,11 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DeleteDC, DeleteObject, EndPaint, GetDC, GetDIBits, GetWindowRgnBox, ReleaseDC, SelectObject,
-    SetBkMode, SetTextColor, TextOutW, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    CAPTUREBLT, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, FW_NORMAL,
-    OUT_DEFAULT_PRECIS, PAINTSTRUCT, RGN_ERROR, SRCCOPY, TRANSPARENT,
+    DeleteDC, DeleteObject, EndPaint, FillRect, GetDC, GetDIBits, GetWindowRgnBox, InvalidateRect,
+    ReleaseDC, SelectObject, SetBkMode, SetTextColor, TextOutW, UpdateWindow, ANTIALIASED_QUALITY,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DIB_RGB_COLORS, FW_NORMAL, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RGN_ERROR, SRCCOPY,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
@@ -289,18 +292,40 @@ pub fn set_panel(lines: Vec<String>, at: (i32, i32, i32, i32)) {
     let _ = PANEL.set((lines, at));
 }
 
-/// Draws the panel's lines in white on the decoy's colour.
-fn paint_panel(h: HWND) {
-    let Some((lines, (left, top, step, size))) = PANEL.get() else {
-        return;
-    };
-    // SAFETY: BeginPaint/EndPaint pair on this window in its WM_PAINT; the font is created,
-    // selected, deselected and deleted here; TextOutW reads each line's UTF-16 slice.
+/// The holdings grid the decoy draws in its second state (the holdings spec, HP8): our own text
+/// in a system font over plain squares; no game art.
+#[derive(Clone, Debug)]
+pub struct HoldingsGrid {
+    /// Each cell's top-left corner, quantity and name lines.
+    pub cells: Vec<(i32, i32, String, Vec<String>)>,
+    /// The section header and where it is drawn.
+    pub header: (String, i32, i32),
+    pub square: i32,
+    pub digit_px: i32,
+    pub name_px: i32,
+    pub name_dx: i32,
+    pub name_dy: i32,
+    pub wrap_step: i32,
+    /// The file beside the decoy that switches it to the grid, and the one it writes once the
+    /// grid is painted.
+    pub show_file: &'static str,
+    pub shown_file: &'static str,
+}
+
+static HOLDINGS: std::sync::OnceLock<HoldingsGrid> = std::sync::OnceLock::new();
+static SHOW_HOLDINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the holdings grid before `run_decoy` (drawn once the smoke run asks for it).
+pub fn set_holdings(g: HoldingsGrid) {
+    let _ = HOLDINGS.set(g);
+}
+
+/// A font of `size` pixels, Segoe UI (the caller deletes it).
+fn font_of(size: i32) -> HFONT {
+    // SAFETY: CreateFontW only creates a font object from these values.
     unsafe {
-        let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(h, &mut ps);
-        let font = CreateFontW(
-            *size,
+        CreateFontW(
+            size,
             0,
             0,
             0,
@@ -314,7 +339,103 @@ fn paint_panel(h: HWND) {
             ANTIALIASED_QUALITY,
             0,
             w!("Segoe UI"),
-        );
+        )
+    }
+}
+
+fn text_out(dc: HDC, x: i32, y: i32, s: &str) {
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    // SAFETY: TextOutW reads the UTF-16 slice it is given.
+    let _ = unsafe { TextOutW(dc, x, y, &wide) };
+}
+
+/// Draws the holdings grid: dark squares, the quantities in white over their top-left corners,
+/// the names beside them, the header above.
+fn paint_holdings(h: HWND) {
+    let Some(g) = HOLDINGS.get() else {
+        return;
+    };
+    // SAFETY: BeginPaint/EndPaint pair on this window in its WM_PAINT; the brush and both fonts
+    // are created, selected, deselected and deleted here.
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(h, &mut ps);
+        let square = CreateSolidBrush(COLORREF(0x0030_3030));
+        for (x, y, _, _) in &g.cells {
+            let rc = RECT {
+                left: *x,
+                top: *y,
+                right: x + g.square,
+                bottom: y + g.square,
+            };
+            let _ = FillRect(dc, &rc, square);
+        }
+        let _ = SetBkMode(dc, TRANSPARENT);
+        let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
+        let names = font_of(g.name_px);
+        let old = SelectObject(dc, names.into());
+        text_out(dc, g.header.1, g.header.2, &g.header.0);
+        for (x, y, _, lines) in &g.cells {
+            for (k, l) in lines.iter().enumerate() {
+                text_out(dc, x + g.name_dx, y + g.name_dy + g.wrap_step * k as i32, l);
+            }
+        }
+        let digits = font_of(g.digit_px);
+        let _ = SelectObject(dc, digits.into());
+        for (x, y, q, _) in &g.cells {
+            text_out(dc, x + 4, y - 4, q);
+        }
+        let _ = SelectObject(dc, old);
+        let _ = DeleteObject(names.into());
+        let _ = DeleteObject(digits.into());
+        let _ = DeleteObject(square.into());
+        let _ = EndPaint(h, &ps);
+    }
+}
+
+/// On the decoy's timer: when the smoke run has written the switch file, the grid replaces the
+/// panel (a full repaint over the class brush) and the answer file says so.
+fn switch_to_holdings(h: HWND) {
+    let Some(g) = HOLDINGS.get() else {
+        return;
+    };
+    if SHOW_HOLDINGS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+    else {
+        return;
+    };
+    let asked = std::fs::read_to_string(dir.join(g.show_file)).unwrap_or_default();
+    if asked.trim() != "holdings" {
+        return;
+    }
+    SHOW_HOLDINGS.store(true, std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: invalidates and synchronously repaints this thread's own window.
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, true);
+        let _ = UpdateWindow(h);
+    }
+    let _ = std::fs::write(dir.join(g.shown_file), "holdings");
+}
+
+/// Draws the panel's lines in white on the decoy's colour.
+fn paint_panel(h: HWND) {
+    if SHOW_HOLDINGS.load(std::sync::atomic::Ordering::Relaxed) {
+        paint_holdings(h);
+        return;
+    }
+    let Some((lines, (left, top, step, size))) = PANEL.get() else {
+        return;
+    };
+    // SAFETY: BeginPaint/EndPaint pair on this window in its WM_PAINT; the font is created,
+    // selected, deselected and deleted here; TextOutW reads each line's UTF-16 slice.
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(h, &mut ps);
+        let font = font_of(*size);
         let old = SelectObject(dc, font.into());
         let _ = SetBkMode(dc, TRANSPARENT);
         let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
@@ -347,6 +468,8 @@ unsafe extern "system" fn decoy_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if gone {
                 // SAFETY: ends this thread's message loop.
                 unsafe { PostQuitMessage(0) };
+            } else {
+                switch_to_holdings(h);
             }
             LRESULT(0)
         }

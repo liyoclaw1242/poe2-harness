@@ -121,6 +121,34 @@ mod win {
                 .collect(),
             smoke::REWARD_PANEL_AT,
         );
+        // HP8: the English holdings grid, drawn instead once the run asks for it
+        let g = smoke::HOLDINGS_GRID_AT;
+        appraiser_smoke::set_holdings(appraiser_smoke::HoldingsGrid {
+            cells: smoke::HOLDINGS_GRID
+                .iter()
+                .map(|(col, row, q, lines)| {
+                    (
+                        g.cols[*col],
+                        g.top + g.row_step * *row as i32,
+                        q.to_string(),
+                        lines.iter().map(|l| l.to_string()).collect(),
+                    )
+                })
+                .collect(),
+            header: (
+                smoke::HOLDINGS_HEADER.to_string(),
+                (g.cols[0] + g.cols[1]) / 2 + g.name_dx / 2,
+                g.top - g.row_step / 2 - g.name_px,
+            ),
+            square: g.square,
+            digit_px: g.digit_px,
+            name_px: g.name_px,
+            name_dx: g.name_dx,
+            name_dy: g.name_dy,
+            wrap_step: g.wrap_step,
+            show_file: smoke::DECOY_SHOW_FILE,
+            shown_file: smoke::DECOY_SHOWN_FILE,
+        });
         Some(appraiser_smoke::run_decoy(
             appraiser_shell::game::POE2_TITLE,
             pid,
@@ -490,9 +518,36 @@ mod win {
                     visible: None,
                 }
             }
-            "close" => {
+            "close" | "holdings-close" => {
                 let _ = bridge::act(&mut lock(state), json!({"action": "close"}));
                 plain
+            }
+            "holdings" => {
+                // HP8: the decoy switches to its holdings grid (a file beside it; it answers once
+                // painted), then the reward key's own path reads it
+                let _ = std::fs::write(c.out.join(smoke::DECOY_SHOW_FILE), "holdings");
+                let shown = c.out.join(smoke::DECOY_SHOWN_FILE);
+                let (painted, _, _) = poll_until(&now, &sleep, 2_000, smoke::POLL_MS, || {
+                    (shown.is_file(), ())
+                });
+                if !painted {
+                    if let Some(r) = REPORT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                        r.notes
+                            .push("the decoy did not answer the holdings switch".into());
+                    }
+                }
+                let _ = lock(state).hotkey_slot_pressed(HotkeySlot::Reward);
+                let _ = poll_until(&now, &sleep, smoke::REWARD_SCAN_MS, smoke::POLL_MS, || {
+                    let done = lock(state).reward().is_some_and(|r| {
+                        !matches!(r.status, appraiser_app::reward::Status::Scanning)
+                    });
+                    (done, ())
+                });
+                Plan {
+                    painted: true,
+                    focus: false,
+                    visible: None,
+                }
             }
             "hidden" => {
                 *last_force = c.control.force();
@@ -693,6 +748,9 @@ mod win {
         cs.push(placed_again(placed_lines(c).saturating_sub(placed_before)));
         if step == "reward" {
             cs.extend(smoke::reward_checks(lock(state).reward()));
+        }
+        if step == "holdings" {
+            cs.extend(smoke::holdings_checks(lock(state).reward()));
         }
         StepRecord {
             name: step.to_string(),

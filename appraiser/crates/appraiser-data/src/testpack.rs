@@ -427,6 +427,28 @@ pub const STATIC: &[(&str, &str, &str, &str)] = &[
         "essence-of-the-body",
         "Essence of the Body",
     ),
+    // the holdings ("I have") picker (docs/research/2026-12-07-appraiser-holdings-pricing.md, HP3)
+    ("intl", "Currency", "aug", "Orb of Augmentation"),
+    ("intl", "Verisium", "runic-alloy", "Runic Alloy"),
+    ("intl", "Verisium", "verisium", "Verisium"),
+    (
+        "intl",
+        "Runes",
+        "lady-hestras-rune-of-winter",
+        "Lady Hestra's Rune of Winter",
+    ),
+    (
+        "intl",
+        "Ritual",
+        "omen-of-refreshment",
+        "Omen of Refreshment",
+    ),
+    (
+        "intl",
+        "Vaal",
+        "xopecs-soul-core-of-power",
+        "Xopec's Soul Core of Power",
+    ),
     ("tw", "Currency", "chaos", "混沌石"),
     ("tw", "Currency", "exalted", "崇高石"),
     ("tw", "Currency", "divine", "神聖石"),
@@ -441,6 +463,22 @@ pub const STATIC: &[(&str, &str, &str, &str)] = &[
         "primary-calamity-fragment",
         "第一災厄碎片",
     ),
+    // the holdings picker (HP3)
+    ("tw", "Currency", "aug", "增幅石"),
+    ("tw", "Verisium", "runic-alloy", "符文合金"),
+    ("tw", "Verisium", "verisium", "維里西姆"),
+    (
+        "tw",
+        "Runes",
+        "lady-hestras-rune-of-winter",
+        "赫絲緹菈女士的寒冬符文",
+    ),
+    ("tw", "Ritual", "omen-of-refreshment", "刷新之兆"),
+    ("tw", "Vaal", "soul-core-of-tacati", "特卡蒂靈魂核心"),
+    ("tw", "Essences", "essence-of-the-body", "肉體精髓"),
+    ("tw", "Abyss", "preserved-jawbone", "保存良好的顎骨"),
+    // the list's own entry for the uncut skill gems: a level-qualified cell is never priced as it
+    ("tw", "UncutGems", "sep", "未切割的技能寶石"),
 ];
 
 /// The mini static table of one realm.

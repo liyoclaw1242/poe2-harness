@@ -33,6 +33,8 @@ pub struct FakeReader {
     pub image: Mutex<Result<appraiser_core::reward::Image, String>>,
     pub origin: Point,
     pub lines: Mutex<Result<Vec<appraiser_core::reward::OcrLine>, ReadError>>,
+    /// The words of the lines (the holdings spec); empty for a reader given lines only.
+    pub words: Mutex<Vec<appraiser_core::reward::OcrWord>>,
     pub captures: std::sync::atomic::AtomicUsize,
     pub reads: std::sync::atomic::AtomicUsize,
     pub last_read: Mutex<Option<(appraiser_core::reward::Image, String)>>,
@@ -60,6 +62,7 @@ impl FakeReader {
             })),
             origin: Point { x: 0, y: 0 },
             lines: Mutex::new(Ok(lines)),
+            words: Mutex::new(Vec::new()),
             captures: Default::default(),
             reads: Default::default(),
             last_read: Mutex::new(None),
@@ -67,6 +70,46 @@ impl FakeReader {
             front_now: Mutex::new(None),
             asked: Mutex::new(Vec::new()),
         }
+    }
+    /// A reader whose recognition answers `words` and the lines they make.
+    pub fn with_words(w: u32, h: u32, words: Vec<appraiser_core::reward::OcrWord>) -> FakeReader {
+        let r = FakeReader::new(w, h, Vec::new());
+        r.set_words(words);
+        r
+    }
+    /// The next reads answer `words` and the lines they make.
+    pub fn set_words(&self, words: Vec<appraiser_core::reward::OcrWord>) {
+        *self.lines.lock().unwrap_or_else(|e| e.into_inner()) = Ok(FakeReader::lines_of(&words));
+        *self.words.lock().unwrap_or_else(|e| e.into_inner()) = words;
+    }
+    /// The lines of `words` (by their line index, every index up to the largest), text joined
+    /// with spaces, boxes the union of the words'.
+    pub fn lines_of(
+        words: &[appraiser_core::reward::OcrWord],
+    ) -> Vec<appraiser_core::reward::OcrLine> {
+        let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
+        (0..n)
+            .map(|i| {
+                let mut ws: Vec<&appraiser_core::reward::OcrWord> =
+                    words.iter().filter(|w| w.line == i).collect();
+                ws.sort_by(|a, b| a.left.total_cmp(&b.left));
+                let left = ws.iter().map(|w| w.left).fold(f64::MAX, f64::min);
+                let top = ws.iter().map(|w| w.top).fold(f64::MAX, f64::min);
+                let right = ws.iter().map(|w| w.left + w.width).fold(f64::MIN, f64::max);
+                let bottom = ws.iter().map(|w| w.top + w.height).fold(f64::MIN, f64::max);
+                appraiser_core::reward::OcrLine {
+                    text: ws
+                        .iter()
+                        .map(|w| w.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    left: if ws.is_empty() { 0.0 } else { left },
+                    top: if ws.is_empty() { 0.0 } else { top },
+                    width: if ws.is_empty() { 0.0 } else { right - left },
+                    height: if ws.is_empty() { 0.0 } else { bottom - top },
+                }
+            })
+            .collect()
     }
     pub fn captures(&self) -> usize {
         self.captures.load(std::sync::atomic::Ordering::SeqCst)
@@ -96,14 +139,20 @@ impl ScreenReader for FakeReader {
         &self,
         image: &appraiser_core::reward::Image,
         lang: &str,
-    ) -> Result<Vec<appraiser_core::reward::OcrLine>, ReadError> {
+    ) -> Result<appraiser_core::reward::OcrRead, ReadError> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.delay_ms > 0 {
             std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
         }
         *self.last_read.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((image.clone(), lang.to_string()));
-        self.lines.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let lines = self
+            .lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let words = self.words.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Ok(appraiser_core::reward::OcrRead { lines, words })
     }
 }
 

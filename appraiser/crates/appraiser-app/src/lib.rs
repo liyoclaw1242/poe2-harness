@@ -1440,13 +1440,31 @@ impl AppState {
             == appraiser_shell::game::GameState::Poe2)
             .then_some(front.handle)
             .flatten();
+        let (lang, tag) = reward::ocr_tag(
+            &self.settings.reward_language,
+            &self.settings.detected_language,
+        );
+        // the holdings spec (review edit 8): the "I have" list on show is carried into this
+        // press while its bubble is open and nothing it was read for has changed
+        let context = format!(
+            "{}|{}|{lang}|{}",
+            self.realm().name(),
+            self.usable_league().unwrap_or_default(),
+            self.settings.display_currency
+        );
+        let carried = self.reward.take().filter(|r| {
+            r.panel == reward::Panel::Holdings && !r.rows.is_empty() && r.context == context
+        });
         self.close_session();
         self.session_id += 1;
         let session = self.session_id;
         let mut r = reward::Reward::scanning(session, &self.settings.display_currency);
+        r.context = context;
+        let resubmit = carried.map(|c| r.carry(c)).unwrap_or_default();
         let Some(reader) = self.reader.clone() else {
             r.fail(Msg::new("spirit.line.reward.no_reader"));
             self.open_reward(r);
+            self.ask_reward_types(session, &resubmit);
             return;
         };
         let Some(game) = game else {
@@ -1456,14 +1474,12 @@ impl AppState {
                 "Reward hotkey: the game is not in front",
             );
             self.open_reward(r);
+            self.ask_reward_types(session, &resubmit);
             return;
         };
-        let (lang, tag) = reward::ocr_tag(
-            &self.settings.reward_language,
-            &self.settings.detected_language,
-        );
         self.reward_lang = lang;
         self.open_reward(r);
+        self.ask_reward_types(session, &resubmit);
         own.extend(self.overlay.rect().or_else(|| {
             (self.presenter == Presenter::Spirit).then(|| self.spirit_window_rect(false))
         }));
@@ -1599,32 +1615,51 @@ impl AppState {
         let Some(r) = self.reward.as_mut() else {
             return;
         };
-        r.occluded = read.occluded;
-        r.read(
-            &read.lines,
+        r.occluded |= read.occluded;
+        let types = r.read_scan(
+            &read.read,
             read.left_limit,
             &entries,
             intl.as_deref().unwrap_or(&[]),
             prices,
         );
-        let types = r.types.clone();
-        let rows = r.rows.len();
-        self.log(
-            LogCategory::Price,
-            &format!("reward scan: {rows} rows read in {} ms", read.elapsed_ms),
-        );
-        if let Some(league) = league.filter(|_| priced) {
-            for kind in types {
-                self.reward_waiting.push_back(kind);
-                self.submit(Job::Ninja {
-                    session,
-                    league: league.clone(),
-                    kind: kind.to_string(),
-                    exchange: true,
-                });
-            }
+        let rows = r.read_rows;
+        // counts and time only: never a name, a quantity or a total (review edit 12)
+        if r.panel == reward::Panel::Holdings {
+            self.log(
+                LogCategory::Price,
+                &format!("holdings scan: {rows} rows read in {} ms", read.elapsed_ms),
+            );
+        } else {
+            self.log(
+                LogCategory::Price,
+                &format!("reward scan: {rows} rows read in {} ms", read.elapsed_ms),
+            );
+        }
+        if priced {
+            self.ask_reward_types(session, &types);
         }
         self.reward_changed();
+    }
+
+    /// Asks poe.ninja (through the worker's 30-minute cache) for the exchange types of the
+    /// reward list on show, under its session.
+    fn ask_reward_types(&mut self, session: u64, types: &[&'static str]) {
+        if types.is_empty() || !self.ninja_ok() {
+            return;
+        }
+        let Some(league) = self.usable_league() else {
+            return;
+        };
+        for &kind in types {
+            self.reward_waiting.push_back(kind);
+            self.submit(Job::Ninja {
+                session,
+                league: league.clone(),
+                kind: kind.to_string(),
+                exchange: true,
+            });
+        }
     }
 
     /// The reward list on show (tests).

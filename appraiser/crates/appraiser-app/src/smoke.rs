@@ -99,6 +99,8 @@ pub fn steps(fault: Option<Fault>) -> Vec<&'static str> {
         "error-bubble",
         "reward",
         "close",
+        "holdings",
+        "holdings-close",
         "hidden",
         "shown-again",
         "anchor-tl",
@@ -135,7 +137,11 @@ pub fn reward_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
     let Some(r) = r else {
         return vec![Check::gate("reward rows read", false, "no reward list")];
     };
-    let got: Vec<(u32, String)> = r.rows.iter().map(|x| (x.qty, x.name.clone())).collect();
+    let got: Vec<(u32, String)> = r
+        .rows
+        .iter()
+        .map(|x| (x.qty.unwrap_or(0), x.name.clone()))
+        .collect();
     let want: Vec<(u32, String)> = REWARD_PANEL
         .iter()
         .map(|(q, n)| (*q, n.to_string()))
@@ -179,10 +185,118 @@ pub fn reward_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
     ]
 }
 
-/// The deadline of a step.
+/// The holdings spec (HP8, review edit 13): the English "I have" grid the decoy draws in its
+/// second state, our own text (no game art): `(column, row, quantity, name lines)`; one name
+/// wraps onto a second line.
+pub const HOLDINGS_GRID: [(usize, usize, u32, &[&str]); 5] = [
+    (0, 0, 3, &["Chaos Orb"]),
+    (1, 0, 12, &["Exalted Orb"]),
+    (0, 1, 2, &["Regal Orb"]),
+    (1, 1, 5, &["Orb of", "Alchemy"]),
+    (0, 2, 7, &["Divine Orb"]),
+];
+/// The grid's section header, centred over it.
+pub const HOLDINGS_HEADER: &str = "Currency";
+
+/// Where the decoy draws the grid (pixels of a 1024×768 runner screen): each cell is a square at
+/// the column's left with the quantity over its top-left corner, the name right of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridAt {
+    pub cols: [i32; 2],
+    pub top: i32,
+    pub row_step: i32,
+    /// The square under the quantity.
+    pub square: i32,
+    /// Font heights: the quantity's (20 px or more: the smoke proves the pipeline, not
+    /// legibility) and the name's.
+    pub digit_px: i32,
+    pub name_px: i32,
+    /// The name's offset from the cell's top-left, and a wrapped line's step.
+    pub name_dx: i32,
+    pub name_dy: i32,
+    pub wrap_step: i32,
+}
+
+pub const HOLDINGS_GRID_AT: GridAt = GridAt {
+    cols: [180, 380],
+    top: 300,
+    row_step: 80,
+    square: 36,
+    digit_px: 20,
+    name_px: 24,
+    name_dx: 44,
+    name_dy: 8,
+    wrap_step: 22,
+};
+
+/// The file beside the decoy that switches it to the holdings grid, and its answer once painted.
+pub const DECOY_SHOW_FILE: &str = "decoy-show.txt";
+pub const DECOY_SHOWN_FILE: &str = "decoy-shown.txt";
+
+/// HP8: the holdings rows read through the reward key's path, as a set (the bubble orders them
+/// by total), each matched on the list; prices reported only (no request leaves a smoke run).
+pub fn holdings_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
+    let Some(r) = r else {
+        return vec![Check::gate("holdings rows read", false, "no list")];
+    };
+    let mut got: Vec<(Option<u32>, String)> =
+        r.rows.iter().map(|x| (x.qty, x.name.clone())).collect();
+    got.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut want: Vec<(Option<u32>, String)> = HOLDINGS_GRID
+        .iter()
+        .map(|(_, _, q, l)| (Some(*q), l.join(" ")))
+        .collect();
+    want.sort_by(|a, b| a.1.cmp(&b.1));
+    let status = match &r.status {
+        crate::reward::Status::Scanning => "scanning".to_string(),
+        crate::reward::Status::Failed(m) => format!("failed: {}", m.key),
+        crate::reward::Status::Read => "read".to_string(),
+    };
+    let rows = got
+        .iter()
+        .map(|(q, n)| format!("{}x {n}", q.map_or("1?".to_string(), |q| q.to_string())))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let unmatched = r.rows.iter().filter(|x| x.item.is_none()).count();
+    let states = r
+        .rows
+        .iter()
+        .map(|x| format!("{:?}", x.state))
+        .collect::<Vec<_>>()
+        .join(", ");
+    vec![
+        // the raw text goes into smoke.json: the decoy's own synthetic grid on a CI runner,
+        // never a player's screen (the product never logs it)
+        Check::gate(
+            "holdings panel",
+            r.panel == crate::reward::Panel::Holdings,
+            format!("{:?}; {status}", r.panel),
+        ),
+        Check::gate(
+            "holdings rows read",
+            got == want,
+            format!("rows [{rows}]; raw {:?}", r.raw),
+        ),
+        Check::gate(
+            "holdings names matched",
+            !r.rows.is_empty() && unmatched == 0,
+            format!("{unmatched} of {} not on the list", r.rows.len()),
+        ),
+        Check {
+            name: "holdings prices".into(),
+            pass: true,
+            gating: false,
+            detail: states,
+        },
+    ]
+}
+
+/// The deadline of a step (the holdings step waits for the decoy's repaint and the scan).
 pub fn deadline_ms(step: &str) -> u64 {
     if step == "startup" {
         FIRST_STEP_MS
+    } else if step == "holdings" {
+        STEP_MS + REWARD_SCAN_MS + 2_000
     } else {
         STEP_MS
     }

@@ -296,6 +296,32 @@ test("audit: the spirit's settings rows only where the spirit presents", () => {
   assert.equal(has({ values }), true, "unknown (the localhost page): shown");
 });
 
+test("holdings: the priced total and the rows only Details shows, as text, no Report", () => {
+  setStrings("en", tables.en);
+  const v = {
+    spirit: {
+      open: true,
+      label: "L",
+      line: "S",
+      reward: {
+        rows: [{ text: "3x 符文合金", value: "600 exalted", best: true }],
+        occluded: null,
+        total: "Priced total: about 918 exalted",
+        more: "5 more rows in Details.",
+      },
+    },
+  };
+  const b = renderBubble(v, null);
+  const t = texts(b);
+  assert.ok(t.includes("Priced total: about 918 exalted"));
+  assert.ok(t.includes("5 more rows in Details."));
+  assert.ok(walkTree(b).some((n) => n.cls === "reward-total"));
+  assert.ok(!walkTree(b).some((n) => n.action && n.action.action === "report"));
+  // a Remnant list has neither
+  v.spirit.reward = { rows: [], occluded: null, total: null, more: null };
+  assert.ok(!walkTree(renderBubble(v, null)).some((n) => n.cls === "reward-total"));
+});
+
 test("RP4: the reward list's rows in screen order, the highest in bold, no Report", () => {
   for (const lang of LANGS) {
     setStrings(lang, tables[lang]);
