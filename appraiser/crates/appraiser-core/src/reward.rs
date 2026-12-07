@@ -735,6 +735,10 @@ pub const MAX_TILES: usize = 60;
 pub const MOSAIC_MIN: u32 = 40;
 /// Words of one tile closer than this share of their height are one token.
 pub const TILE_JOIN: f64 = 0.5;
+/// Each tile is drawn twice side by side, this share of a tile's height apart: Windows' engine
+/// skips a lone glyph (CI run 47757063359 read "12" and "1779" but no single digit), and a
+/// single digit drawn twice is two glyphs. The two readings must agree.
+pub const COPY_GAP: f64 = 0.25;
 
 /// A near-white, low-saturation pixel: the quantity's colour, not the icon's art.
 pub fn near_white(b: u8, g: u8, r: u8) -> bool {
@@ -784,7 +788,8 @@ pub struct Tile {
     pub mask_ok: bool,
     /// A kept pixel touches the crop's edge: the number may be cut (review edit 6).
     pub edge: bool,
-    /// Where it lies in the mosaic (x, y, width, height); `None`: not placed (empty).
+    /// Where it lies in the mosaic (x, y, width, height), both copies; `None`: not placed
+    /// (empty).
     pub slot: Option<(f64, f64, f64, f64)>,
 }
 
@@ -907,9 +912,14 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
     let cols = placed.len().clamp(1, TILES_PER_ROW);
     let rows = placed.len().div_ceil(TILES_PER_ROW).max(1);
     // size at factor 1, in tile units: margins and gaps of one tile height
-    let span_w = |k: f64| {
+    // a slot holds the tile twice, `COPY_GAP` tile heights apart
+    let slot_w = |k: f64| {
         let (tw, th) = (f64::from(cw) * k, f64::from(ch) * k);
-        2.0 * th + cols as f64 * tw + (cols - 1) as f64 * th
+        2.0 * tw + COPY_GAP * th
+    };
+    let span_w = |k: f64| {
+        let th = f64::from(ch) * k;
+        2.0 * th + cols as f64 * slot_w(k) + (cols - 1) as f64 * th
     };
     let span_h = |k: f64| {
         let th = f64::from(ch) * k;
@@ -920,16 +930,16 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
     if big > f64::from(max_dim.max(MOSAIC_MIN)) {
         k *= f64::from(max_dim.max(MOSAIC_MIN)) / big;
     }
-    let (tw, th) = (f64::from(cw) * k, f64::from(ch) * k);
+    let (tw, th, sw) = (f64::from(cw) * k, f64::from(ch) * k, slot_w(k));
     let mw = (span_w(k).floor() as u32).clamp(MOSAIC_MIN, max_dim.max(MOSAIC_MIN));
     let mh = (span_h(k).floor() as u32).clamp(MOSAIC_MIN, max_dim.max(MOSAIC_MIN));
     let mut out = vec![255u8; (mw * mh * 4) as usize];
     for (n, &ti) in placed.iter().enumerate() {
         let (col, row) = (n % TILES_PER_ROW, n / TILES_PER_ROW);
-        let sx = th + col as f64 * (tw + th);
+        let sx = th + col as f64 * (sw + th);
         let sy = th + row as f64 * (th + th);
         let t = &mut tiles[ti];
-        t.slot = Some((sx, sy, tw, th));
+        t.slot = Some((sx, sy, sw, th));
         let (w, hh) = (
             (t.rect.x1 - t.rect.x0) as usize,
             (t.rect.y1 - t.rect.y0) as usize,
@@ -960,13 +970,15 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
                     + at(x0 + 1, y0) * ax * (1.0 - ay)
                     + at(x0, y0 + 1) * (1.0 - ax) * ay
                     + at(x0 + 1, y0 + 1) * ax * ay;
-                let (ox, oy) = (sx as u32 + px, sy as u32 + py);
-                if ox >= mw || oy >= mh {
-                    continue;
-                }
                 let g = (255.0 * (1.0 - v)).round() as u8;
-                let i = ((oy * mw + ox) * 4) as usize;
-                out[i..i + 4].copy_from_slice(&[g, g, g, 255]);
+                for copy in [sx, sx + tw + COPY_GAP * th] {
+                    let (ox, oy) = (copy as u32 + px, sy as u32 + py);
+                    if ox >= mw || oy >= mh {
+                        continue;
+                    }
+                    let i = ((oy * mw + ox) * 4) as usize;
+                    out[i..i + 4].copy_from_slice(&[g, g, g, 255]);
+                }
             }
         }
     }
@@ -1031,28 +1043,69 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
             mine[i].push(w);
         }
     }
-    // the leftmost token of each tile: its leftmost word joined with the words that follow it
+    // the leftmost token of a copy: its leftmost word joined with the words that follow it
     // closely on its line (the engine may split "1779" into four words; a digit leaked from the
     // icon sits further away and is dropped)
+    let token = |mut ws: Vec<&OcrWord>| -> Option<String> {
+        ws.sort_by(|a, b| a.left.total_cmp(&b.left));
+        let mut it = ws.into_iter();
+        let lead = it.next()?;
+        let mut text = lead.text.clone();
+        let mut last = lead;
+        for w in it {
+            let h = last.height.max(w.height).max(1.0);
+            let near = w.left - (last.left + last.width) <= TILE_JOIN * h;
+            let same = (w.centre_y() - last.centre_y()).abs() <= SAME_LINE * h;
+            if !(near && same) {
+                break;
+            }
+            text.push_str(&w.text);
+            last = w;
+        }
+        Some(text)
+    };
+    let digits_of = |t: &str| -> String {
+        normalize(t)
+            .chars()
+            .filter(|c| quantity_digit(*c).is_some())
+            .collect()
+    };
+    // per tile: the reading both copies agree on (one word over both: the same text twice; one
+    // copy read: that one; two different readings: none)
     let first: Vec<Option<String>> = mine
         .into_iter()
-        .map(|mut ws| {
-            ws.sort_by(|a, b| a.left.total_cmp(&b.left));
-            let mut it = ws.into_iter();
-            let lead = it.next()?;
-            let mut text = lead.text.clone();
-            let mut last = lead;
-            for w in it {
-                let h = last.height.max(w.height).max(1.0);
-                let near = w.left - (last.left + last.width) <= TILE_JOIN * h;
-                let same = (w.centre_y() - last.centre_y()).abs() <= SAME_LINE * h;
-                if !(near && same) {
-                    break;
+        .enumerate()
+        .map(|(i, ws)| {
+            let s = mosaic.tiles[i].slot?;
+            let half = (s.2 - COPY_GAP * s.3) / 2.0;
+            let mid = s.0 + half + COPY_GAP * s.3 / 2.0;
+            let (mut a, mut b, mut over) = (Vec::new(), Vec::new(), Vec::new());
+            for w in ws {
+                if w.left < mid && w.left + w.width > mid {
+                    over.push(w);
+                } else if w.left + w.width / 2.0 < mid {
+                    a.push(w);
+                } else {
+                    b.push(w);
                 }
-                text.push_str(&w.text);
-                last = w;
             }
-            Some(text)
+            if !over.is_empty() {
+                let mut all = a;
+                all.extend(over);
+                all.extend(b);
+                let t = digits_of(&token(all)?);
+                let n = t.chars().count();
+                let (l, r) = t.split_at(t.char_indices().nth(n / 2).map_or(t.len(), |x| x.0));
+                return (n % 2 == 0 && l == r).then(|| l.to_string());
+            }
+            match (
+                token(a).map(|t| digits_of(&t)),
+                token(b).map(|t| digits_of(&t)),
+            ) {
+                (Some(x), Some(y)) => (x == y).then_some(x),
+                (Some(x), None) | (None, Some(x)) => Some(x),
+                (None, None) => None,
+            }
         })
         .collect();
     let need = DIGIT_ACCEPT * DIGIT_H * mosaic.h;
@@ -1061,13 +1114,9 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
             if poisoned[i] {
                 return TileRead::default();
             }
-            let Some(w) = &first[i] else {
+            let Some(text) = first[i].clone() else {
                 return TileRead::default();
             };
-            let text: String = normalize(w)
-                .chars()
-                .filter(|c| quantity_digit(*c).is_some())
-                .collect();
             let t = &mosaic.tiles[i];
             let ok = !t.edge && f64::from(t.tallest) >= need;
             TileRead {

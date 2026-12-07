@@ -338,3 +338,12 @@ the **leftmost** word only (a second word, e.g. "8 4" where the icon leaked, is 
 - Smoke (edit 13): the decoy draws 18 px condensed digits (about 0.75 of the 13 px name box measured
   in CI), a gold patch inside the crop, a white tier mark below it and a four-digit cell; geometry
   checked in box-h units by h2_6; the gate requires every quantity from the tile pass.
+- Windows smoke findings (CI runs 47753148254 to 47757063359): with the tiles cut and masked
+  correctly, the engine read "12" and "1779" from the mosaic but **no single-digit tile** (3, 1, 5
+  all missing), and read condensed digits as letters. Two changes: (1) every tile is drawn **twice
+  side by side** in its slot (`COPY_GAP` 0.25 tile height apart), so a single digit is two glyphs;
+  the two readings must agree (one word over both copies must be the same text twice; one copy
+  read alone counts; different readings → unknown); (2) words of one copy closer than half their
+  height join (the engine may split "1779"). Not part of the offline evaluation; the dev command's
+  mosaic shows the doubled tiles, so the owner's re-check with Vision covers it. The decoy's digits
+  are normal-width 16 px Segoe UI.

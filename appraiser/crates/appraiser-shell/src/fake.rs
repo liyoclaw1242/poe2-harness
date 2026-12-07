@@ -186,16 +186,22 @@ impl ScreenReader for FakeReader {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let words = ink_boxes(image)
-            .into_iter()
+        // each tile is drawn twice: two boxes per tile, both read as its text
+        let boxes = ink_boxes(image);
+        let words = boxes
+            .chunks(2)
             .zip(texts)
-            .map(|((l, t, r, b), text)| appraiser_core::reward::OcrWord {
-                text,
-                left: l as f64,
-                top: t as f64,
-                width: (r - l) as f64,
-                height: (b - t) as f64,
-                line: 0,
+            .flat_map(|(pair, text)| {
+                pair.iter()
+                    .map(|&(l, t, r, b)| appraiser_core::reward::OcrWord {
+                        text: text.clone(),
+                        left: l as f64,
+                        top: t as f64,
+                        width: (r - l) as f64,
+                        height: (b - t) as f64,
+                        line: 0,
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
         Ok(appraiser_core::reward::OcrRead {
@@ -414,8 +420,8 @@ impl Platform for FakePlatform {
 }
 
 /// The dark areas of a black-on-white image in reading order: bands of rows with ink, then
-/// within each band runs of columns with ink, runs closer than the band's height joined (the
-/// fake quantity pass: one box per tile).
+/// within each band runs of columns with ink, runs closer than half the band's height
+/// joined (the fake quantity pass: one box per copy of a tile).
 fn ink_boxes(img: &appraiser_core::reward::Image) -> Vec<(u32, u32, u32, u32)> {
     let ink = |x: u32, y: u32| img.bgra[((y * img.width + x) * 4) as usize] < 128;
     let mut out = Vec::new();
@@ -444,7 +450,7 @@ fn ink_boxes(img: &appraiser_core::reward::Image) -> Vec<(u32, u32, u32, u32)> {
                 x += 1;
             }
             match runs.last_mut() {
-                Some(last) if l - last.1 < band => last.1 = x,
+                Some(last) if 2 * (l - last.1) < band => last.1 = x,
                 _ => runs.push((l, x)),
             }
         }
