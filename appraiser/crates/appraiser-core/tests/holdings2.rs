@@ -583,3 +583,36 @@ fn edit11_small_amounts_keep_two_significant_digits() {
         assert_eq!(fmt_amount(v, unit), want, "{v} {unit}");
     }
 }
+
+#[test]
+fn h2_2_digits_split_into_words_join_a_far_word_does_not() {
+    // Windows' engine may give "1779" as four words; a leaked icon digit sits far right ("8 4")
+    let (img, words) = scrolled();
+    let st = holdings_names(&words, &tw());
+    let m = build_mosaic(&img, &st, 1.0, 2600);
+    let word = |i: usize, text: &str, x: f64| {
+        let s = m.tiles[i].slot.unwrap();
+        OcrWord {
+            text: text.into(),
+            left: s.0 + x,
+            top: s.1 + s.3 * 0.2,
+            width: s.3 * 0.25,
+            height: s.3 * 0.6,
+            line: 0,
+        }
+    };
+    let (aug, _) = tile_of(&m, &st, "aug").unwrap();
+    let (chaos, _) = tile_of(&m, &st, "chaos").unwrap();
+    let h = m.tiles[aug].slot.unwrap().3;
+    let ans = vec![
+        word(aug, "I", 4.0),
+        word(aug, "7", 4.0 + 0.3 * h),
+        word(aug, "7", 4.0 + 0.6 * h),
+        word(aug, "9", 4.0 + 0.9 * h),
+        word(chaos, "8", 4.0),
+        word(chaos, "4", 4.0 + 1.2 * h),
+    ];
+    let reads = read_tiles(&m, &ans);
+    assert_eq!(reads[aug].qty, Some(1779), "{:?}", reads[aug]);
+    assert_eq!(reads[chaos].qty, Some(8), "{:?}", reads[chaos]);
+}

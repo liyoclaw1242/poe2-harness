@@ -733,6 +733,8 @@ pub const TILES_PER_ROW: usize = 6;
 pub const MAX_TILES: usize = 60;
 /// The mosaic's smallest side, in pixels (the engine's floor).
 pub const MOSAIC_MIN: u32 = 40;
+/// Words of one tile closer than this share of their height are one token.
+pub const TILE_JOIN: f64 = 0.5;
 
 /// A near-white, low-saturation pixel: the quantity's colour, not the icon's art.
 pub fn near_white(b: u8, g: u8, r: u8) -> bool {
@@ -1011,7 +1013,7 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
         w.left < s.0 + s.2 && w.left + w.width > s.0 && w.top < s.1 + s.3 && w.top + w.height > s.1
     };
     let mut poisoned = vec![false; mosaic.tiles.len()];
-    let mut first: Vec<Option<&OcrWord>> = vec![None; mosaic.tiles.len()];
+    let mut mine: Vec<Vec<&OcrWord>> = vec![Vec::new(); mosaic.tiles.len()];
     for w in words {
         let hit: Vec<usize> = (0..mosaic.tiles.len())
             .filter(|&i| mosaic.tiles[i].slot.is_some_and(|s| overlaps(s, w)))
@@ -1026,21 +1028,43 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
         if let Some(i) = (0..mosaic.tiles.len())
             .find(|&i| mosaic.tiles[i].slot.is_some_and(|s| inside(s, cx, cy)))
         {
-            if first[i].is_none_or(|f| w.left < f.left) {
-                first[i] = Some(w);
-            }
+            mine[i].push(w);
         }
     }
+    // the leftmost token of each tile: its leftmost word joined with the words that follow it
+    // closely on its line (the engine may split "1779" into four words; a digit leaked from the
+    // icon sits further away and is dropped)
+    let first: Vec<Option<String>> = mine
+        .into_iter()
+        .map(|mut ws| {
+            ws.sort_by(|a, b| a.left.total_cmp(&b.left));
+            let mut it = ws.into_iter();
+            let lead = it.next()?;
+            let mut text = lead.text.clone();
+            let mut last = lead;
+            for w in it {
+                let h = last.height.max(w.height).max(1.0);
+                let near = w.left - (last.left + last.width) <= TILE_JOIN * h;
+                let same = (w.centre_y() - last.centre_y()).abs() <= SAME_LINE * h;
+                if !(near && same) {
+                    break;
+                }
+                text.push_str(&w.text);
+                last = w;
+            }
+            Some(text)
+        })
+        .collect();
     let need = DIGIT_ACCEPT * DIGIT_H * mosaic.h;
     (0..mosaic.tiles.len())
         .map(|i| {
             if poisoned[i] {
                 return TileRead::default();
             }
-            let Some(w) = first[i] else {
+            let Some(w) = &first[i] else {
                 return TileRead::default();
             };
-            let text: String = normalize(&w.text)
+            let text: String = normalize(w)
                 .chars()
                 .filter(|c| quantity_digit(*c).is_some())
                 .collect();

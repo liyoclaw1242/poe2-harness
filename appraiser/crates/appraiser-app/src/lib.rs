@@ -1637,6 +1637,7 @@ impl AppState {
         #[cfg(feature = "smoke")]
         {
             r.smoke_words = read.read.words.clone();
+            r.smoke_tiles = read.smoke_tiles.clone();
         }
         let rows = r.read_rows;
         // counts and time only: never a name, a quantity or a total (review edit 12)

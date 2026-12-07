@@ -330,6 +330,12 @@ pub fn holdings_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
             format!("{unmatched} of {} not on the list", r.rows.len()),
         ),
         Check {
+            name: "holdings tiles".into(),
+            pass: true,
+            gating: false,
+            detail: r.smoke_tiles.join("; "),
+        },
+        Check {
             name: "holdings words".into(),
             pass: true,
             gating: false,

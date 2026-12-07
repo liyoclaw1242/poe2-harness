@@ -137,6 +137,7 @@ pub struct Reward {
     /// The last read's word boxes, kept only in a smoke build (the CI decoy's synthetic text,
     /// for the report); always empty in the product.
     pub smoke_words: Vec<OcrWord>,
+    pub smoke_tiles: Vec<String>,
 }
 
 impl Reward {
@@ -155,6 +156,7 @@ impl Reward {
             read_rows: 0,
             in_flight: Vec::new(),
             smoke_words: Vec::new(),
+            smoke_tiles: Vec::new(),
         }
     }
 
@@ -740,6 +742,9 @@ pub struct ScanRead {
     pub tiles: usize,
     pub tile_ms: Option<u64>,
     pub tile_failed: bool,
+    /// The tiles and the quantity pass's words, described for the smoke report; filled only in a
+    /// smoke build (the CI decoy's synthetic text), always empty in the product.
+    pub smoke_tiles: Vec<String>,
     /// Remnant rows must lie left of this: 40% of the game window, in pixels of the prepared
     /// image (the holdings spec, review edit 2).
     pub left_limit: f64,
@@ -853,6 +858,8 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
         // the quantity pass (round-2 review edits 1, 8, 10): from the blanked capture, within the
         // scan's time; a failed read leaves the panel read's result standing
         let (mut tiles, mut tile_ms, mut tile_failed) = (0, None, false);
+        #[allow(unused_mut)]
+        let mut smoke_tiles: Vec<String> = Vec::new();
         let panel = entries.as_deref().map(|es| {
             core::choose_panel(&read, left_limit, es, |stage| {
                 let mosaic = core::build_mosaic(&image, stage, scale, max);
@@ -871,6 +878,23 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
                 let words = reader.read_digits(&mosaic.image, job.tag);
                 tile_ms = Some(t0.elapsed().as_millis() as u64);
                 tiles = placed;
+                #[cfg(feature = "smoke")]
+                {
+                    for t in &mosaic.tiles {
+                        smoke_tiles.push(format!(
+                            "tile {:?} slot {:?} mask {} edge {} tallest {} h {:.1}",
+                            t.rect, t.slot, t.mask_ok, t.edge, t.tallest, mosaic.h
+                        ));
+                    }
+                    if let Ok(r) = &words {
+                        for w in &r.words {
+                            smoke_tiles.push(format!(
+                                "word {}@{:.0},{:.0},{:.0}x{:.0}",
+                                w.text, w.left, w.top, w.width, w.height
+                            ));
+                        }
+                    }
+                }
                 let reads = match words {
                     Ok(r) => core::read_tiles(&mosaic, &r.words),
                     Err(_) => {
@@ -889,6 +913,7 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
             tiles,
             tile_ms,
             tile_failed,
+            smoke_tiles,
             left_limit,
             occluded,
             elapsed_ms: started.elapsed().as_millis() as u64,
