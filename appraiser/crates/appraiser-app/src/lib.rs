@@ -1629,13 +1629,10 @@ impl AppState {
             return;
         };
         r.occluded = read.occluded;
-        let types = r.read_scan(
-            &read.read,
-            read.left_limit,
-            &entries,
-            intl.as_deref().unwrap_or(&[]),
-            prices,
-        );
+        let panel = read.panel.clone().unwrap_or_else(|| {
+            appraiser_core::reward::choose_panel(&read.read, read.left_limit, &entries, |_| None)
+        });
+        let types = r.apply(panel, &entries, intl.as_deref().unwrap_or(&[]), prices);
         // the smoke report's diagnostic (the decoy's own text on a CI runner)
         #[cfg(feature = "smoke")]
         {
@@ -1644,9 +1641,21 @@ impl AppState {
         let rows = r.read_rows;
         // counts and time only: never a name, a quantity or a total (review edit 12)
         if r.panel == reward::Panel::Holdings {
+            let tiles = read.tiles;
+            let pass = match read.tile_ms {
+                Some(ms) if !read.tile_failed => {
+                    format!("; quantity pass: {tiles} tiles in {} ms", ms)
+                }
+                Some(ms) => format!("; quantity pass failed after {ms} ms"),
+                None if read.tile_failed => "; quantity pass failed (out of time)".to_string(),
+                None => String::new(),
+            };
             self.log(
                 LogCategory::Price,
-                &format!("holdings scan: {rows} rows read in {} ms", read.elapsed_ms),
+                &format!(
+                    "holdings scan: {rows} rows read in {} ms{pass}",
+                    read.elapsed_ms
+                ),
             );
         } else {
             self.log(

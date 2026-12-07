@@ -414,14 +414,30 @@ pub enum CellName {
 /// One cell of the "I have" picker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoldingCell {
-    /// `None`: no quantity was read beside a name on the list (shown as "1?", never priced into
-    /// a total).
+    /// `None`: no quantity was read for a cell on the list (shown as "?", never priced into a
+    /// total).
     pub qty: Option<u32>,
     pub name: CellName,
-    /// The cell's words as read, for Details (never logged).
+    /// The cell's words as read in the panel read, for Details (never logged).
     pub raw: String,
     pub left: f64,
     pub top: f64,
+    /// The quantity the panel read paired with the name, if any.
+    pub panel_qty: Option<u32>,
+    /// What the quantity pass read in the cell's tile (digits and confusables only).
+    pub tile_text: Option<String>,
+    /// Where `qty` came from.
+    pub source: QtySource,
+}
+
+/// Where a cell's quantity came from (holdings round 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QtySource {
+    /// The quantity pass over the cell's tile.
+    Tile,
+    /// The panel read (the tile gave nothing).
+    Panel,
+    Unknown,
 }
 
 /// A run of words of one engine line.
@@ -485,13 +501,54 @@ fn parenthesised(text: &str) -> bool {
     text.trim_start().starts_with(['(', '（'])
 }
 
-/// The holdings cells of a read (HP1): quantities paired one to one with the names right of them
-/// and slightly below, names matched exactly on `entries` (wrapped names joined), in row then
-/// column order. Headers and other text carry no quantity and drop out; a quantity with no name
-/// beside it is ignored; a name on the list with no quantity is kept with an unknown quantity
-/// only when it starts at the left edge of a column of paired cells (a cell clipped at the
-/// scroll edge; a centred section header never does).
+/// The holdings cells of a read with no pixels (HP1): the name stage, then the cells without a
+/// quantity pass (a name with no quantity of its own is kept, unknown, when it starts at the left
+/// edge of another matched name on another row; with pixels, `holdings_cells` also asks for
+/// white in its icon's corner).
 pub fn parse_holdings(words: &[OcrWord], entries: &[StaticEntry]) -> Vec<HoldingCell> {
+    holdings_cells(&holdings_names(words, entries), None)
+}
+
+/// One name of the panel read (holdings round 2, review edit 2): its resolved text, its first
+/// line's box (prepared pixels) and the quantity the panel read paired with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NameCell {
+    pub name: CellName,
+    /// The name's words as read (with its continuation), for Details (never logged).
+    pub raw: String,
+    pub left: f64,
+    pub top: f64,
+    pub height: f64,
+    pub panel_qty: Option<u32>,
+    /// The quantity's words as read.
+    pub panel_text: Option<String>,
+}
+
+/// The names of a read and the median height of the matched ones (the one `h` of review edit 5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NameStage {
+    pub cells: Vec<NameCell>,
+    pub h: f64,
+}
+
+impl NameStage {
+    /// Whether `cells[i]` starts at the left edge of another matched name on another row.
+    pub fn aligned(&self, i: usize) -> bool {
+        let c = &self.cells[i];
+        self.cells.iter().enumerate().any(|(j, o)| {
+            j != i
+                && matches!(o.name, CellName::Matched(_))
+                && (o.left - c.left).abs() <= WRAP_LEFT * self.h
+                && (o.top - c.top).abs() > SAME_LINE * self.h
+        })
+    }
+}
+
+/// The name stage (review edit 2): segments, the panel read's quantities paired one to one, wrapped
+/// names joined (continuations consumed before any tile is built), names matched exactly. Keeps
+/// every paired name, every unpaired matched name, and unpaired unrecognised names (a tile may
+/// still give them a quantity at a column's edge); in row then column order.
+pub fn holdings_names(words: &[OcrWord], entries: &[StaticEntry]) -> NameStage {
     // 1. segments of each engine line: split at wide gaps and at a change of text line; a
     //    leading run of digit-like words is the quantity, the rest the name
     let mut by_line: std::collections::BTreeMap<usize, Vec<&OcrWord>> = Default::default();
@@ -543,8 +600,8 @@ pub fn parse_holdings(words: &[OcrWord], entries: &[StaticEntry]) -> Vec<Holding
         }
     }
     names.sort_by(|a, b| a.top.total_cmp(&b.top).then(a.left.total_cmp(&b.left)));
-    // 2. pairing (review edit 5): every (name, quantity) inside the window, nearest first, one
-    //    to one; ties to row-then-column order
+    // 2. pairing (round-1 review edit 5): every (name, quantity) inside the window, nearest
+    //    first, one to one; ties to row-then-column order
     let mut cands: Vec<(f64, usize, usize)> = Vec::new();
     for (ni, n) in names.iter().enumerate() {
         let h = n.height();
@@ -569,7 +626,7 @@ pub fn parse_holdings(words: &[OcrWord], entries: &[StaticEntry]) -> Vec<Holding
             used[qi] = true;
         }
     }
-    // 3. names: wrapped second lines joined (review edit 6), matched on the list
+    // 3. names: wrapped second lines joined (round-1 review edit 6), matched on the list
     let mut consumed = vec![false; names.len()];
     let continuation = |ni: usize, consumed: &[bool]| -> Option<usize> {
         let n = &names[ni];
@@ -604,69 +661,459 @@ pub fn parse_holdings(words: &[OcrWord], entries: &[StaticEntry]) -> Vec<Holding
             None => CellName::Unrecognised(one),
         }
     };
-    let mut cells: Vec<HoldingCell> = Vec::new();
-    let mut paired_lefts: Vec<(f64, f64)> = Vec::new();
-    for ni in 0..names.len() {
-        let Some(qi) = name_qty[ni] else { continue };
-        consumed[ni] = true;
-        let second = continuation(ni, &consumed);
-        if let Some(ci) = second {
-            consumed[ci] = true;
-        }
-        let n = &names[ni];
-        let s = second.map(|ci| &names[ci]);
-        let (q, qty) = &qtys[qi];
-        let raw = match s {
-            Some(s) => format!("{} {} {}", q.text, n.text, s.text),
-            None => format!("{} {}", q.text, n.text),
-        };
-        paired_lefts.push((n.left, n.height()));
-        cells.push(HoldingCell {
-            qty: Some(*qty),
-            name: resolve(n, s),
-            raw,
-            left: n.left,
-            top: n.top,
-        });
-    }
-    // 4. names on the list with no quantity, at a column's left edge
-    for ni in 0..names.len() {
-        if consumed[ni] {
-            continue;
-        }
-        let n = &names[ni];
-        let aligned = paired_lefts
-            .iter()
-            .any(|(l, h)| (n.left - l).abs() <= WRAP_LEFT * h.max(n.height()));
-        if !aligned {
-            continue;
-        }
-        let second = continuation(ni, &consumed);
-        let s = second.map(|ci| &names[ci]);
-        if let CellName::Matched(e) = resolve(n, s) {
+    let mut cells: Vec<NameCell> = Vec::new();
+    // paired names first (they take their continuations), then the rest in row order
+    for pass in [true, false] {
+        for ni in 0..names.len() {
+            if consumed[ni] || name_qty[ni].is_some() != pass {
+                continue;
+            }
             consumed[ni] = true;
+            let second = continuation(ni, &consumed);
             if let Some(ci) = second {
                 consumed[ci] = true;
+            }
+            let n = &names[ni];
+            let s = second.map(|ci| &names[ci]);
+            let name = resolve(n, s);
+            if !pass && matches!(name, CellName::NameOnly(_)) {
+                continue;
             }
             let raw = match s {
                 Some(s) => format!("{} {}", n.text, s.text),
                 None => n.text.clone(),
             };
-            cells.push(HoldingCell {
-                qty: None,
-                name: CellName::Matched(e),
+            let q = name_qty[ni].map(|qi| &qtys[qi]);
+            cells.push(NameCell {
+                name,
                 raw,
                 left: n.left,
                 top: n.top,
+                height: n.height(),
+                panel_qty: q.map(|q| q.1),
+                panel_text: q.map(|q| q.0.text.clone()),
             });
         }
     }
-    // 5. row then column: a row is the cells whose tops lie within half a line height (of the
-    //    paired cells: a tall heading elsewhere does not widen it)
-    cells.sort_by(|a, b| a.top.total_cmp(&b.top));
-    let tol = SAME_LINE * paired_lefts.iter().map(|(_, h)| *h).fold(1.0, f64::max);
+    cells.sort_by(|a, b| a.top.total_cmp(&b.top).then(a.left.total_cmp(&b.left)));
+    let mut hs: Vec<f64> = cells
+        .iter()
+        .filter(|c| matches!(c.name, CellName::Matched(_)))
+        .map(|c| c.height)
+        .collect();
+    hs.sort_by(f64::total_cmp);
+    let h = if hs.is_empty() {
+        cells.iter().map(|c| c.height).fold(1.0, f64::max)
+    } else {
+        hs[hs.len() / 2]
+    };
+    NameStage { cells, h }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The quantity pass (holdings round 2): one tile per name from the same captured image, white
+// digits kept as black on white, all tiles in one mosaic read once more. Settings from the
+// offline evaluation recorded in the spec (macOS Vision on the owner's screenshots; zh-TW).
+
+/// A tile's crop, in name-height units `h` left of the name's left edge…
+pub const TILE_LEFT: f64 = 2.6;
+pub const TILE_RIGHT: f64 = 0.5;
+/// …and around `c = top + h/2` (the median `h`, so a descender does not move it).
+pub const TILE_TOP: f64 = 1.25;
+pub const TILE_BOTTOM: f64 = 0.05;
+/// Mask components shorter than this many `h` are specks (dropped).
+pub const SPECK: f64 = 0.35;
+/// A digit's height in `h` (13 px digits under 17 px names), and the share of it a tile's
+/// tallest component must reach for the tile's quantity to count (review edit 7).
+pub const DIGIT_H: f64 = 0.75;
+pub const DIGIT_ACCEPT: f64 = 0.6;
+/// The upscale of a tile in the mosaic (bilinear), reduced when the mosaic would not fit.
+pub const TILE_SCALE: f64 = 4.0;
+pub const TILES_PER_ROW: usize = 6;
+pub const MAX_TILES: usize = 60;
+/// The mosaic's smallest side, in pixels (the engine's floor).
+pub const MOSAIC_MIN: u32 = 40;
+
+/// A near-white, low-saturation pixel: the quantity's colour, not the icon's art.
+pub fn near_white(b: u8, g: u8, r: u8) -> bool {
+    let (lo, hi) = (b.min(g).min(r), b.max(g).max(r));
+    lo >= 185 && hi - lo <= 40
+}
+
+/// A rectangle of the capture, in its pixels (end exclusive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileRect {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+
+/// The crop of a name's icon corner in the capture (review edit 4): prepared coordinates divided
+/// by the read's scale (the read starts at x = 0), clamped to the capture; `None` when nothing of
+/// it lies in the capture. `h` is the median name height, in prepared pixels.
+pub fn tile_rect(cell: &NameCell, h: f64, scale: f64, width: u32, height: u32) -> Option<TileRect> {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let c = cell.top + h / 2.0;
+    let x0 = ((cell.left - TILE_LEFT * h) / s).max(0.0);
+    let x1 = ((cell.left - TILE_RIGHT * h) / s).min(f64::from(width));
+    let y0 = ((c - TILE_TOP * h) / s).max(0.0);
+    let y1 = ((c - TILE_BOTTOM * h) / s).min(f64::from(height));
+    let r = TileRect {
+        x0: x0 as u32,
+        y0: y0 as u32,
+        x1: x1.max(0.0) as u32,
+        y1: y1.max(0.0) as u32,
+    };
+    (r.x1 > r.x0 && r.y1 > r.y0).then_some(r)
+}
+
+/// One tile of the quantity pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    /// The index of its name in `NameStage::cells`.
+    pub cell: usize,
+    pub rect: TileRect,
+    /// Kept mask pixels (white components at least `SPECK` h tall).
+    pub white: usize,
+    /// The tallest kept component, in capture pixels.
+    pub tallest: u32,
+    /// Some kept component is not a speck: the cell has an icon with a number.
+    pub mask_ok: bool,
+    /// A kept pixel touches the crop's edge: the number may be cut (review edit 6).
+    pub edge: bool,
+    /// Where it lies in the mosaic (x, y, width, height); `None`: not placed (empty).
+    pub slot: Option<(f64, f64, f64, f64)>,
+}
+
+/// The tiles and the mosaic image to read (in memory only; never logged or carried out of the
+/// scan).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mosaic {
+    pub image: Image,
+    pub tiles: Vec<Tile>,
+    /// The upscale used (`TILE_SCALE`, or less to fit).
+    pub factor: f64,
+    /// The median name height in capture pixels.
+    pub h: f64,
+}
+
+/// Whether a name gets a tile: a matched name (never an uncut gem, whose silver icon and level
+/// line give noise), or an unrecognised name at a column's edge (review edit 9).
+fn wants_tile(stage: &NameStage, i: usize) -> bool {
+    match &stage.cells[i].name {
+        CellName::Matched(e) => e.group != "UncutGems",
+        CellName::Unrecognised(_) => stage.aligned(i),
+        CellName::NameOnly(_) => false,
+    }
+}
+
+/// The mask of one crop: near-white pixels in components at least `SPECK` h tall (8-connected).
+fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool) {
+    let (w, hh) = ((r.x1 - r.x0) as usize, (r.y1 - r.y0) as usize);
+    let mut white = vec![false; w * hh];
+    for y in 0..hh {
+        for x in 0..w {
+            let i = (((r.y0 as usize + y) * image.width as usize) + r.x0 as usize + x) * 4;
+            let p = &image.bgra[i..i + 3];
+            white[y * w + x] = near_white(p[0], p[1], p[2]);
+        }
+    }
+    let mut kept = vec![false; w * hh];
+    let mut seen = vec![false; w * hh];
+    let (mut count, mut tallest, mut edge) = (0usize, 0u32, false);
+    for start in 0..w * hh {
+        if !white[start] || seen[start] {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            comp.push(i);
+            let (x, y) = ((i % w) as i64, (i / w) as i64);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= hh as i64 {
+                        continue;
+                    }
+                    let j = ny as usize * w + nx as usize;
+                    if white[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        let top = comp.iter().map(|i| i / w).min().unwrap_or(0);
+        let bottom = comp.iter().map(|i| i / w).max().unwrap_or(0);
+        let tall = (bottom - top + 1) as u32;
+        if f64::from(tall) < SPECK * h {
+            continue;
+        }
+        tallest = tallest.max(tall);
+        for &i in &comp {
+            kept[i] = true;
+            count += 1;
+            let (x, y) = (i % w, i / w);
+            edge |= x == 0 || y == 0 || x == w - 1 || y == hh - 1;
+        }
+    }
+    (kept, count, tallest, edge)
+}
+
+/// The quantity pass's tiles and mosaic (H2-1): a crop per wanted name (at most `MAX_TILES`)
+/// from the capture as blanked, its mask, and the non-empty ones laid out `TILES_PER_ROW` to a
+/// row with gaps of one tile height, black on white, scaled up (bilinear) by `TILE_SCALE` or less
+/// so that both sides fit `max_dim` (and are at least `MOSAIC_MIN`).
+pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) -> Mosaic {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let h = stage.h / s;
+    let mut tiles = Vec::new();
+    let mut masks = Vec::new();
+    for i in 0..stage.cells.len() {
+        if tiles.len() >= MAX_TILES || !wants_tile(stage, i) {
+            continue;
+        }
+        let Some(rect) = tile_rect(&stage.cells[i], stage.h, s, image.width, image.height) else {
+            continue;
+        };
+        let (mask, white, tallest, edge) = tile_mask(image, rect, h);
+        tiles.push(Tile {
+            cell: i,
+            rect,
+            white,
+            tallest,
+            mask_ok: white > 0,
+            edge,
+            slot: None,
+        });
+        masks.push(mask);
+    }
+    let placed: Vec<usize> = (0..tiles.len()).filter(|&i| tiles[i].mask_ok).collect();
+    let cw = tiles
+        .iter()
+        .map(|t| t.rect.x1 - t.rect.x0)
+        .max()
+        .unwrap_or(1);
+    let ch = tiles
+        .iter()
+        .map(|t| t.rect.y1 - t.rect.y0)
+        .max()
+        .unwrap_or(1);
+    let cols = placed.len().clamp(1, TILES_PER_ROW);
+    let rows = placed.len().div_ceil(TILES_PER_ROW).max(1);
+    // size at factor 1, in tile units: margins and gaps of one tile height
+    let span_w = |k: f64| {
+        let (tw, th) = (f64::from(cw) * k, f64::from(ch) * k);
+        2.0 * th + cols as f64 * tw + (cols - 1) as f64 * th
+    };
+    let span_h = |k: f64| {
+        let th = f64::from(ch) * k;
+        2.0 * th + rows as f64 * th + (rows - 1) as f64 * th
+    };
+    let mut k = TILE_SCALE;
+    let big = span_w(k).max(span_h(k));
+    if big > f64::from(max_dim.max(MOSAIC_MIN)) {
+        k *= f64::from(max_dim.max(MOSAIC_MIN)) / big;
+    }
+    let (tw, th) = (f64::from(cw) * k, f64::from(ch) * k);
+    let mw = (span_w(k).floor() as u32).clamp(MOSAIC_MIN, max_dim.max(MOSAIC_MIN));
+    let mh = (span_h(k).floor() as u32).clamp(MOSAIC_MIN, max_dim.max(MOSAIC_MIN));
+    let mut out = vec![255u8; (mw * mh * 4) as usize];
+    for (n, &ti) in placed.iter().enumerate() {
+        let (col, row) = (n % TILES_PER_ROW, n / TILES_PER_ROW);
+        let sx = th + col as f64 * (tw + th);
+        let sy = th + row as f64 * (th + th);
+        let t = &mut tiles[ti];
+        t.slot = Some((sx, sy, tw, th));
+        let (w, hh) = (
+            (t.rect.x1 - t.rect.x0) as usize,
+            (t.rect.y1 - t.rect.y0) as usize,
+        );
+        let m = &masks[ti];
+        let at = |x: i64, y: i64| -> f64 {
+            if x < 0 || y < 0 || x >= w as i64 || y >= hh as i64 {
+                0.0
+            } else if m[y as usize * w + x as usize] {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let (pw, ph) = (
+            (w as f64 * k).floor() as u32,
+            (hh as f64 * k).floor() as u32,
+        );
+        for py in 0..ph {
+            for px in 0..pw {
+                // bilinear over the mask, sampled at pixel centres
+                let fx = (f64::from(px) + 0.5) / k - 0.5;
+                let fy = (f64::from(py) + 0.5) / k - 0.5;
+                let (x0, y0) = (fx.floor(), fy.floor());
+                let (ax, ay) = (fx - x0, fy - y0);
+                let (x0, y0) = (x0 as i64, y0 as i64);
+                let v = at(x0, y0) * (1.0 - ax) * (1.0 - ay)
+                    + at(x0 + 1, y0) * ax * (1.0 - ay)
+                    + at(x0, y0 + 1) * (1.0 - ax) * ay
+                    + at(x0 + 1, y0 + 1) * ax * ay;
+                let (ox, oy) = (sx as u32 + px, sy as u32 + py);
+                if ox >= mw || oy >= mh {
+                    continue;
+                }
+                let g = (255.0 * (1.0 - v)).round() as u8;
+                let i = ((oy * mw + ox) * 4) as usize;
+                out[i..i + 4].copy_from_slice(&[g, g, g, 255]);
+            }
+        }
+    }
+    Mosaic {
+        image: Image {
+            width: mw,
+            height: mh,
+            bgra: out,
+        },
+        tiles,
+        factor: k,
+        h,
+    }
+}
+
+/// What the quantity pass read in one tile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TileRead {
+    /// The tile's leftmost word, digits and confusables only (for Details).
+    pub text: Option<String>,
+    /// Its quantity, when the tile passes the glyph and edge rules.
+    pub qty: Option<u32>,
+}
+
+/// A tile quantity: 1–5 digits, no leading zero; in a tile, which holds nothing but the number,
+/// a lone full-height `l`/`I`/`|` reads as 1 (review edit 7; 7 of 29 sampled cells were "1").
+fn tile_quantity(text: &str) -> Option<u32> {
+    let digits: String = text.chars().filter_map(quantity_digit).collect();
+    if digits.is_empty() || digits.len() > 5 || digits.starts_with('0') {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The mosaic read's words assigned to tiles (H2-2): a word belongs to the tile its centre lies
+/// in; a word whose box reaches into two tiles makes both unknown; words between tiles are
+/// nobody's; per tile only the leftmost word counts. A quantity counts only when the tile's
+/// tallest kept component reaches `DIGIT_ACCEPT` of a digit's height and touches no crop edge.
+pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
+    let inside = |s: (f64, f64, f64, f64), x: f64, y: f64| {
+        x >= s.0 && x < s.0 + s.2 && y >= s.1 && y < s.1 + s.3
+    };
+    let overlaps = |s: (f64, f64, f64, f64), w: &OcrWord| {
+        w.left < s.0 + s.2 && w.left + w.width > s.0 && w.top < s.1 + s.3 && w.top + w.height > s.1
+    };
+    let mut poisoned = vec![false; mosaic.tiles.len()];
+    let mut first: Vec<Option<&OcrWord>> = vec![None; mosaic.tiles.len()];
+    for w in words {
+        let hit: Vec<usize> = (0..mosaic.tiles.len())
+            .filter(|&i| mosaic.tiles[i].slot.is_some_and(|s| overlaps(s, w)))
+            .collect();
+        if hit.len() > 1 {
+            for i in hit {
+                poisoned[i] = true;
+            }
+            continue;
+        }
+        let (cx, cy) = (w.left + w.width / 2.0, w.top + w.height / 2.0);
+        if let Some(i) = (0..mosaic.tiles.len())
+            .find(|&i| mosaic.tiles[i].slot.is_some_and(|s| inside(s, cx, cy)))
+        {
+            if first[i].is_none_or(|f| w.left < f.left) {
+                first[i] = Some(w);
+            }
+        }
+    }
+    let need = DIGIT_ACCEPT * DIGIT_H * mosaic.h;
+    (0..mosaic.tiles.len())
+        .map(|i| {
+            if poisoned[i] {
+                return TileRead::default();
+            }
+            let Some(w) = first[i] else {
+                return TileRead::default();
+            };
+            let text: String = normalize(&w.text)
+                .chars()
+                .filter(|c| quantity_digit(*c).is_some())
+                .collect();
+            let t = &mosaic.tiles[i];
+            let ok = !t.edge && f64::from(t.tallest) >= need;
+            TileRead {
+                qty: tile_quantity(&text).filter(|_| ok),
+                text: (!text.is_empty()).then_some(text),
+            }
+        })
+        .collect()
+}
+
+/// The cells of a read (H2-3, review edit 9): a matched name is a cell when the panel read
+/// paired a quantity with it, its tile gave one, or it starts at another matched name's left
+/// edge on another row and its tile has white digits (`tiles` `None`: no pixels, alignment
+/// alone); an unrecognised name when either read gave it a quantity; a level-qualified name only
+/// with a panel quantity. The tile's quantity wins; the panel's fills a tile that gave nothing; an
+/// uncut gem is never priced from a tile. In row then column order.
+pub fn holdings_cells(
+    stage: &NameStage,
+    tiles: Option<(&Mosaic, &[TileRead])>,
+) -> Vec<HoldingCell> {
+    let mut out = Vec::new();
+    for (i, c) in stage.cells.iter().enumerate() {
+        let tile = tiles.and_then(|(m, reads)| {
+            m.tiles
+                .iter()
+                .position(|t| t.cell == i)
+                .map(|ti| (&m.tiles[ti], reads.get(ti).cloned().unwrap_or_default()))
+        });
+        let uncut = matches!(&c.name, CellName::Matched(e) if e.group == "UncutGems");
+        let tile_qty = tile.as_ref().and_then(|(_, r)| r.qty).filter(|_| !uncut);
+        let (qty, source) = match (tile_qty, c.panel_qty) {
+            (Some(q), _) => (Some(q), QtySource::Tile),
+            (None, Some(q)) => (Some(q), QtySource::Panel),
+            (None, None) => (None, QtySource::Unknown),
+        };
+        let cell = match &c.name {
+            CellName::Matched(_) => {
+                qty.is_some()
+                    || (stage.aligned(i)
+                        && match tiles {
+                            None => true,
+                            Some(_) => tile.as_ref().is_some_and(|(t, _)| t.mask_ok),
+                        })
+            }
+            CellName::Unrecognised(_) => qty.is_some(),
+            CellName::NameOnly(_) => c.panel_qty.is_some(),
+        };
+        if !cell {
+            continue;
+        }
+        let raw = match &c.panel_text {
+            Some(q) => format!("{q} {}", c.raw),
+            None => c.raw.clone(),
+        };
+        out.push(HoldingCell {
+            qty,
+            name: c.name.clone(),
+            raw,
+            left: c.left,
+            top: c.top,
+            panel_qty: c.panel_qty,
+            tile_text: tile.and_then(|(_, r)| r.text),
+            source,
+        });
+    }
+    // row then column: a row is the cells whose tops lie within half the median height
+    let tol = SAME_LINE * stage.h;
+    out.sort_by(|a, b| a.top.total_cmp(&b.top));
     let mut rows: Vec<Vec<HoldingCell>> = Vec::new();
-    for c in cells {
+    for c in out {
         match rows.last_mut() {
             Some(r) if (c.top - r[0].top).abs() <= tol => r.push(c),
             _ => rows.push(vec![c]),
@@ -678,4 +1125,83 @@ pub fn parse_holdings(words: &[OcrWord], entries: &[StaticEntry]) -> Vec<Holding
             r
         })
         .collect()
+}
+
+/// The holdings panel is chosen when a matched cell has a quantity from either read (review
+/// edit 3); aligned names alone never select it.
+pub fn holdings_gate(cells: &[HoldingCell]) -> bool {
+    cells
+        .iter()
+        .any(|c| c.qty.is_some() && matches!(c.name, CellName::Matched(_)))
+}
+
+/// What one press found (decided on the scan's thread; review edit 1).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PanelRead {
+    /// A Remnant row matched the list: these lines (left of the 40% limit, clipped).
+    Remnant(Vec<OcrLine>),
+    Holdings(Vec<HoldingCell>),
+    /// Neither: the clipped lines (Remnant rows that match nothing, or none).
+    Nothing(Vec<OcrLine>),
+}
+
+/// The panel of a read (round-1 review edit 7, round-2 edit 3): Remnant when one of its rows is
+/// on the list; else the holdings cells, with `tiles` (the quantity pass, run by the caller on
+/// the name stage) when given, if the gate passes; else nothing.
+pub fn choose_panel(
+    read: &OcrRead,
+    left_limit: f64,
+    entries: &[StaticEntry],
+    tiles: impl FnOnce(&NameStage) -> Option<(Mosaic, Vec<TileRead>)>,
+) -> PanelRead {
+    let clipped: Vec<OcrLine> = clip_lines(&read.lines, &read.words, left_limit)
+        .into_iter()
+        .filter(|l| l.left + l.width / 2.0 < left_limit)
+        .collect();
+    let matched = parse_rows(&clipped, left_limit)
+        .iter()
+        .any(|r| match_name(&r.name, entries).is_some());
+    if matched {
+        return PanelRead::Remnant(clipped);
+    }
+    let stage = holdings_names(&read.words, entries);
+    let pass = if stage
+        .cells
+        .iter()
+        .any(|c| matches!(c.name, CellName::Matched(_)))
+    {
+        tiles(&stage)
+    } else {
+        None
+    };
+    let cells = holdings_cells(&stage, pass.as_ref().map(|(m, r)| (m, r.as_slice())));
+    if holdings_gate(&cells) {
+        PanelRead::Holdings(cells)
+    } else {
+        PanelRead::Nothing(clipped)
+    }
+}
+
+/// An amount as shown on the reward and holdings paths (round-2 review edit 11): 10 and over as
+/// `ninja::round_unit` shows it; under 10 with at least two significant digits (0.03, 0.42, 2.4),
+/// never fewer decimals than the unit's own rule.
+pub fn fmt_amount(v: f64, unit: &str) -> String {
+    if !v.is_finite() || v == 0.0 {
+        return "0".into();
+    }
+    if v.abs() >= 10.0 {
+        let r = ninja::round_unit(v, unit);
+        if r.abs() >= 10.0 {
+            return format!("{r}");
+        }
+    }
+    let own: i32 = if unit == "divine" { 2 } else { 1 };
+    let sig2 = 1 - v.abs().log10().floor() as i32;
+    let places = own.max(sig2).max(0);
+    let f = 10f64.powi(places);
+    let r = (v * f).round() / f;
+    if r.abs() >= 10.0 && unit != "divine" {
+        return format!("{}", r.round());
+    }
+    format!("{r}")
 }

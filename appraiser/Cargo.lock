@@ -126,6 +126,7 @@ dependencies = [
  "appraiser-data",
  "appraiser-net",
  "clap",
+ "png",
  "serde",
  "serde_json",
 ]

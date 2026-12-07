@@ -16,8 +16,12 @@ appraiser-core = { path = "../appraiser-core" }
 appraiser-data = { path = "../appraiser-data" }
 appraiser-net = { path = "../appraiser-net" }
 clap = { version = "4", features = ["derive"] }
+# holdings round 2: the dev command reads a screenshot and writes the mosaic (already in the
+# workspace through appraiser-app's build; no new crate)
+png = "0.18"
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+png = "0.18"
 appraiser-net = { path = "../appraiser-net", features = ["mock"] }

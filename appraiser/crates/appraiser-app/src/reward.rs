@@ -7,7 +7,9 @@ use crate::i18n;
 use appraiser_core::exchange::StaticEntry;
 use appraiser_core::msg::Msg;
 use appraiser_core::ninja::{self, ExchangeOverview};
-use appraiser_core::reward::{self as core, CellName, OcrLine, OcrRead, OcrWord, RowPrice};
+use appraiser_core::reward::{
+    self as core, CellName, OcrLine, OcrRead, OcrWord, PanelRead, QtySource, RowPrice,
+};
 use appraiser_shell::spirit::Look;
 use serde_json::{json, Value};
 
@@ -37,8 +39,13 @@ pub enum RowState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    /// `None`: a holdings cell whose quantity was not read (shown as "1?", never in a total).
+    /// `None`: a holdings cell whose quantity was not read (shown as "?", never in a total).
     pub qty: Option<u32>,
+    /// Where the quantity came from (the quantity pass, the panel read).
+    pub source: QtySource,
+    /// This press's reads of the quantity for Details: the panel read's, the quantity pass's text
+    /// (digits only).
+    pub reads: Option<(Option<u32>, Option<String>)>,
     /// The name as read (cleaned), or the list's text once matched.
     pub name: String,
     pub raw: String,
@@ -51,11 +58,11 @@ pub struct Row {
 }
 
 impl Row {
-    /// The quantity as shown: `1?` when it was not read.
+    /// The quantity as shown: `?` when it was not read.
     pub fn qty_text(&self) -> String {
         match self.qty {
             Some(q) => q.to_string(),
-            None => "1?".into(),
+            None => "?".into(),
         }
     }
     /// The key a merged press matches on: the static id, or the text of a row on no list.
@@ -220,33 +227,39 @@ impl Reward {
         intl: &[StaticEntry],
         prices: Prices,
     ) -> Vec<&'static str> {
-        let clipped: Vec<OcrLine> = core::clip_lines(&read.lines, &read.words, left_limit)
-            .into_iter()
-            .filter(|l| l.left + l.width / 2.0 < left_limit)
-            .collect();
-        let remnant = core::parse_rows(&clipped, left_limit);
-        let remnant_matched = remnant
-            .iter()
-            .any(|r| core::match_name(&r.name, entries).is_some());
-        if !remnant_matched {
-            let cells = core::parse_holdings(&read.words, entries);
-            let usable = cells
-                .iter()
-                .any(|c| c.qty.is_some() && matches!(c.name, CellName::Matched(_)));
-            if usable {
-                return self.read_holdings(&cells, intl, prices);
+        // no pixels here: the panel read alone (the scan adds the quantity pass)
+        let panel = core::choose_panel(read, left_limit, entries, |_| None);
+        self.apply(panel, entries, intl, prices)
+    }
+
+    /// The scan's decision (round-2 review edit 1, made on the scan's thread): a Remnant list
+    /// replaces anything; holdings cells merge into a carried list; nothing found keeps a carried
+    /// list ("none"), else shows the Remnant's unrecognised rows or "none" as before. Returns the
+    /// exchange types to ask poe.ninja for now.
+    pub fn apply(
+        &mut self,
+        panel: PanelRead,
+        entries: &[StaticEntry],
+        intl: &[StaticEntry],
+        prices: Prices,
+    ) -> Vec<&'static str> {
+        let clipped = match panel {
+            PanelRead::Holdings(cells) => return self.read_holdings(&cells, intl, prices),
+            PanelRead::Remnant(lines) => lines,
+            PanelRead::Nothing(lines) => {
+                // only a Remnant row on the list replaces a carried holdings list: a chat line
+                // or an unknown `N x` line does not
+                if self.panel == Panel::Holdings && !self.rows.is_empty() {
+                    self.read_rows = 0;
+                    self.status = Status::Failed(Msg::new("spirit.line.reward.none"));
+                    return self.ask_pending();
+                }
+                lines
             }
-            // only a Remnant row on the list replaces a carried holdings list: a chat line or
-            // an unknown `N x` line does not
-            if self.panel == Panel::Holdings && !self.rows.is_empty() {
-                self.read_rows = 0;
-                self.status = Status::Failed(Msg::new("spirit.line.reward.none"));
-                return self.ask_pending();
-            }
-        }
+        };
         self.panel = Panel::Remnant;
         self.presses = 1;
-        self.read(&clipped, left_limit, entries, intl, prices);
+        self.read(&clipped, f64::INFINITY, entries, intl, prices);
         self.read_rows = self.rows.len();
         self.in_flight = self.types.clone();
         if prices == Prices::Priced {
@@ -281,6 +294,9 @@ impl Reward {
         self.panel = Panel::Holdings;
         self.presses += 1;
         self.read_rows = cells.len();
+        for r in &mut self.rows {
+            r.reads = None;
+        }
         for c in cells {
             let (name, item, state) = match &c.name {
                 CellName::Matched(e) => {
@@ -300,22 +316,27 @@ impl Reward {
             };
             let row = Row {
                 qty: c.qty,
+                source: c.source,
+                reads: (c.panel_qty.is_some() || c.tile_text.is_some())
+                    .then(|| (c.panel_qty, c.tile_text.clone())),
                 name,
                 raw: c.raw.clone(),
                 item,
                 state,
                 each: None,
             };
-            let unit = self.unit.clone();
             match self.rows.iter_mut().find(|r| r.key() == row.key()) {
                 Some(old) => {
+                    // Details' reads are this press's (review edit 15)
+                    old.reads = row.reads.clone();
                     if let Some(q) = row.qty {
                         old.qty = Some(q);
+                        old.source = row.source;
                         old.raw = row.raw.clone();
-                        if let (RowState::Priced(p), Some(each)) = (old.state, old.each) {
+                        if let (RowState::Priced(_), Some(each)) = (old.state, old.each) {
                             old.state = RowState::Priced(RowPrice {
-                                unit: p.unit,
-                                total: ninja::round_unit(each * f64::from(q), &unit),
+                                unit: each,
+                                total: each * f64::from(q),
                             });
                         }
                     }
@@ -350,6 +371,8 @@ impl Reward {
             .into_iter()
             .map(|r| match core::match_name(&r.name, entries) {
                 None => Row {
+                    source: QtySource::Panel,
+                    reads: None,
                     qty: Some(r.qty),
                     name: r.name,
                     raw: r.raw,
@@ -362,6 +385,8 @@ impl Reward {
                     let kind = core::exchange_type(&e.group);
                     groups.push(e.group.clone());
                     Row {
+                        source: QtySource::Panel,
+                        reads: None,
                         qty: Some(r.qty),
                         each: None,
                         name: e.text.clone(),
@@ -407,13 +432,15 @@ impl Reward {
             if *k != kind || r.state != RowState::Pending {
                 continue;
             }
-            // an unknown quantity is priced as one (shown, never in a total)
+            // unrounded (round-2 review edit 11): rounded only when shown; an unknown quantity
+            // is priced as one (shown, never in a total)
             let qty = r.qty.unwrap_or(1);
-            r.state = match core::price_row(ov, id, english.as_deref(), qty, &unit) {
-                Some(p) => {
-                    r.each = each_of(ov, id, english.as_deref(), &unit);
-                    RowState::Priced(p)
-                }
+            r.each = each_of(ov, id, english.as_deref(), &unit);
+            r.state = match r.each {
+                Some(each) => RowState::Priced(RowPrice {
+                    unit: each,
+                    total: each * f64::from(qty),
+                }),
                 None => RowState::NoPrice,
             };
         }
@@ -472,7 +499,7 @@ impl Reward {
     /// The sum of the holdings totals that count, rounded for the unit.
     pub fn holdings_total(&self) -> Option<f64> {
         let ts: Vec<f64> = self.rows.iter().filter_map(Row::counted).collect();
-        (!ts.is_empty()).then(|| ninja::round_unit(ts.iter().sum(), &self.unit))
+        (!ts.is_empty()).then(|| ts.iter().sum())
     }
 
     /// The spirit's look and sentence (RP4; the holdings spec's `spirit.line.holdings.*`).
@@ -598,7 +625,6 @@ impl Reward {
             .map(|i| &self.rows[i])
             .map(|r| match (r.state, r.qty) {
                 (RowState::Priced(p), None) => Msg::new("holdings.detail_unknown")
-                    .p("qty", r.qty_text())
                     .p("name", &r.name)
                     .p("each", value(lang, p.unit, &self.unit)),
                 (RowState::Priced(p), Some(_)) => Msg::new("reward.detail_row")
@@ -612,6 +638,23 @@ impl Reward {
                     .p("state", row_value(lang, r, &self.unit)),
             })
             .collect();
+        // the quantity pass's reading beside the panel read's (round 2), this press only
+        for r in &self.rows {
+            match &r.reads {
+                Some((Some(p), Some(t))) if p.to_string() != *t => out.push(
+                    Msg::new("holdings.detail_both")
+                        .p("name", &r.name)
+                        .p("tile", t)
+                        .p("panel", p),
+                ),
+                Some((_, Some(t))) => out.push(
+                    Msg::new("holdings.detail_tile")
+                        .p("name", &r.name)
+                        .p("tile", t),
+                ),
+                _ => {}
+            }
+        }
         if !self.raw.is_empty() {
             out.push(Msg::new("reward.raw_title"));
             out.extend(
@@ -630,9 +673,13 @@ fn each_of(ov: &ExchangeOverview, id: &str, english: Option<&str>, unit: &str) -
     Some(q.rate_primary.get() * ninja::units_per_primary(ov, unit)?)
 }
 
-/// A number with its unit's name.
+/// A number with its unit's name (two significant digits under 10, round-2 review edit 11).
 pub fn value(lang: &str, v: f64, unit: &str) -> String {
-    format!("{v} {}", i18n::key(lang, &format!("unit.{unit}")))
+    format!(
+        "{} {}",
+        core::fmt_amount(v, unit),
+        i18n::key(lang, &format!("unit.{unit}"))
+    )
 }
 
 fn row_value(lang: &str, r: &Row, unit: &str) -> String {
@@ -684,8 +731,15 @@ pub struct ScanRead {
     /// The static list of the language read (`None`: missing) and the international one.
     pub entries: Option<Vec<StaticEntry>>,
     pub intl: Option<Vec<StaticEntry>>,
-    /// The lines and words read (never logged).
+    /// The panel read's lines and words (never logged).
     pub read: OcrRead,
+    /// What the press found, decided on the scan's thread with the quantity pass (`None`: the
+    /// lists are missing). Cells and tile texts only; never an image.
+    pub panel: Option<PanelRead>,
+    /// The quantity pass: tiles read, its milliseconds, whether it failed (counts only).
+    pub tiles: usize,
+    pub tile_ms: Option<u64>,
+    pub tile_failed: bool,
     /// Remnant rows must lie left of this: 40% of the game window, in pixels of the prepared
     /// image (the holdings spec, review edit 2).
     pub left_limit: f64,
@@ -742,8 +796,10 @@ pub struct ScanOutcome {
 }
 
 /// The scan (RP5, HP7): exactly one capture of the game window (checked to be the window pressed
-/// over), our own windows blanked, the left 60% prepared and read once, then the realm lists
-/// loaded. No retry, no second capture. Runs on a thread of its own.
+/// over), our own windows blanked, the left 60% prepared and read once, the realm lists loaded,
+/// and the panel decided; for holdings names, one more recognition of a mosaic of digit tiles cut
+/// from the same capture (holdings round 2). No retry, no second capture, at most two reads.
+/// Runs on a thread of its own.
 pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) -> ScanOutcome {
     let started = std::time::Instant::now();
     let result = (|| {
@@ -794,10 +850,45 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
         } else {
             intl.clone()
         };
+        // the quantity pass (round-2 review edits 1, 8, 10): from the blanked capture, within the
+        // scan's time; a failed read leaves the panel read's result standing
+        let (mut tiles, mut tile_ms, mut tile_failed) = (0, None, false);
+        let panel = entries.as_deref().map(|es| {
+            core::choose_panel(&read, left_limit, es, |stage| {
+                let mosaic = core::build_mosaic(&image, stage, scale, max);
+                let placed = mosaic.tiles.iter().filter(|t| t.slot.is_some()).count();
+                if placed == 0 {
+                    // no white digits anywhere (covered, or no icons): no pixel evidence
+                    return None;
+                }
+                let budget = READ_TIMEOUT_MS * 2 / 3;
+                if started.elapsed().as_millis() as u64 > budget {
+                    tile_failed = true;
+                    let none = vec![core::TileRead::default(); mosaic.tiles.len()];
+                    return Some((mosaic, none));
+                }
+                let t0 = std::time::Instant::now();
+                let words = reader.read_digits(&mosaic.image, job.tag);
+                tile_ms = Some(t0.elapsed().as_millis() as u64);
+                tiles = placed;
+                let reads = match words {
+                    Ok(r) => core::read_tiles(&mosaic, &r.words),
+                    Err(_) => {
+                        tile_failed = true;
+                        vec![core::TileRead::default(); mosaic.tiles.len()]
+                    }
+                };
+                Some((mosaic, reads))
+            })
+        });
         Ok(ScanRead {
             entries,
             intl,
             read,
+            panel,
+            tiles,
+            tile_ms,
+            tile_failed,
             left_limit,
             occluded,
             elapsed_ms: started.elapsed().as_millis() as u64,

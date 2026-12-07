@@ -301,7 +301,16 @@ pub struct HoldingsGrid {
     /// The section header and where it is drawn.
     pub header: (String, i32, i32),
     pub square: i32,
+    /// The quantity's font height and average width, and where it is drawn in the cell.
     pub digit_px: i32,
+    pub digit_w: i32,
+    pub digit_dx: i32,
+    pub digit_dy: i32,
+    /// A gold patch (its rectangle in the cell and colour as red, green, blue) and a white tier
+    /// mark, as on the game's icons: neither is a quantity.
+    pub gold: (i32, i32, i32, i32),
+    pub gold_rgb: (u8, u8, u8),
+    pub tier: (i32, i32, i32, i32),
     pub name_px: i32,
     pub name_dx: i32,
     pub name_dy: i32,
@@ -322,11 +331,16 @@ pub fn set_holdings(g: HoldingsGrid) {
 
 /// A font of `size` pixels, Segoe UI (the caller deletes it).
 fn font_of(size: i32) -> HFONT {
+    font_sized(size, 0)
+}
+
+/// A font of `size` pixels and average character `width` (0: the font's own), Segoe UI.
+fn font_sized(size: i32, width: i32) -> HFONT {
     // SAFETY: CreateFontW only creates a font object from these values.
     unsafe {
         CreateFontW(
             size,
-            0,
+            width,
             0,
             0,
             FW_NORMAL.0 as i32,
@@ -361,14 +375,21 @@ fn paint_holdings(h: HWND) {
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(h, &mut ps);
         let square = CreateSolidBrush(COLORREF(0x0030_3030));
+        let (r, gr, b) = g.gold_rgb;
+        let gold = CreateSolidBrush(COLORREF(
+            u32::from(r) | u32::from(gr) << 8 | u32::from(b) << 16,
+        ));
+        let white = CreateSolidBrush(COLORREF(0x00FF_FFFF));
         for (x, y, _, _) in &g.cells {
-            let rc = RECT {
-                left: *x,
-                top: *y,
-                right: x + g.square,
-                bottom: y + g.square,
+            let at = |d: (i32, i32, i32, i32)| RECT {
+                left: x + d.0,
+                top: y + d.1,
+                right: x + d.2,
+                bottom: y + d.3,
             };
-            let _ = FillRect(dc, &rc, square);
+            let _ = FillRect(dc, &at((0, 0, g.square, g.square)), square);
+            let _ = FillRect(dc, &at(g.gold), gold);
+            let _ = FillRect(dc, &at(g.tier), white);
         }
         let _ = SetBkMode(dc, TRANSPARENT);
         let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
@@ -380,15 +401,17 @@ fn paint_holdings(h: HWND) {
                 text_out(dc, x + g.name_dx, y + g.name_dy + g.wrap_step * k as i32, l);
             }
         }
-        let digits = font_of(g.digit_px);
+        let digits = font_sized(g.digit_px, g.digit_w);
         let _ = SelectObject(dc, digits.into());
         for (x, y, q, _) in &g.cells {
-            text_out(dc, x + 4, y - 4, q);
+            text_out(dc, x + g.digit_dx, y + g.digit_dy, q);
         }
         let _ = SelectObject(dc, old);
         let _ = DeleteObject(names.into());
         let _ = DeleteObject(digits.into());
         let _ = DeleteObject(square.into());
+        let _ = DeleteObject(gold.into());
+        let _ = DeleteObject(white.into());
         let _ = EndPaint(h, &ps);
     }
 }

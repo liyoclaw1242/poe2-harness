@@ -332,7 +332,7 @@ fn hp2_a_holdings_screen_reads_as_holdings() {
         texts(&sp)
     );
     assert!(
-        texts(&sp).contains(&"1?x 神聖石".to_string()),
+        texts(&sp).contains(&"?x 神聖石".to_string()),
         "the unknown quantity"
     );
     // the read region is the left 60% (review edit 1): 400 × 0.6, doubled
@@ -870,7 +870,7 @@ fn hp5_every_type_asked_once_through_the_cache_sorted_by_total() {
             "4x 保存良好的顎骨",
             "8x 肉體精髓",
             "2x 赫絲緹菈女士的寒冬符文",
-            "1?x 神聖石",
+            "?x 神聖石",
             "6x 神秘碎片",
         ]
     );
@@ -1202,7 +1202,9 @@ fn hp8_the_smoke_holdings_step_and_its_checks() {
     // that step (the scan blanks it: CI run 47736637080 read "Exal" and "Orb" where it began),
     // clear of the corner spirits; digits at 20 px or more
     let g = HOLDINGS_GRID_AT;
-    assert!(g.digit_px >= 20 && g.name_px > g.digit_px);
+    // round 2 (review edit 13): digits about 0.75 of the name box (holdings2_app h2_6), no
+    // longer 20 px or more
+    assert!(g.name_px > g.digit_px);
     for (col, row, _, lines) in HOLDINGS_GRID {
         let x = g.cols[col];
         let y = g.top + g.row_step * row as i32;
@@ -1249,8 +1251,16 @@ fn hp8_the_smoke_holdings_step_and_its_checks() {
         &intl,
         Prices::NoRealm,
     );
+    // the rows and names pass; the gate also wants every quantity from the quantity pass,
+    // which a panel-only read never gives (round 2: holdings2_app h2_6 covers the pass)
     let cs = holdings_checks(Some(&rw));
-    assert!(passed(&cs), "{cs:?}");
+    for c in cs
+        .iter()
+        .filter(|c| c.gating && c.name != "holdings quantities from the tiles")
+    {
+        assert!(c.pass, "{c:?}");
+    }
+    assert!(!passed(&cs));
     let mut wrong = Reward::scanning(1, "exalted");
     wrong.read_scan(
         &read_of(words[..4].to_vec()),

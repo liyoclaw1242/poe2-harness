@@ -148,6 +148,15 @@ pub trait ScreenReader: Send + Sync {
         image: &appraiser_core::reward::Image,
         lang: &str,
     ) -> Result<appraiser_core::reward::OcrRead, ReadError>;
+    /// The quantity pass of holdings round 2: one more recognition, of the mosaic of digit tiles
+    /// built from the same capture in memory (never a second capture).
+    fn read_digits(
+        &self,
+        image: &appraiser_core::reward::Image,
+        lang: &str,
+    ) -> Result<appraiser_core::reward::OcrRead, ReadError> {
+        self.read_text(image, lang)
+    }
     /// The largest side the recognition takes, in pixels.
     fn max_dimension(&self) -> u32 {
         2600

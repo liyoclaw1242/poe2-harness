@@ -3,6 +3,22 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## Unreleased
+
+「我擁有的」清單的數量改由第二次辨識讀取：同一張畫面中，每一格圖示左上角的白色數字被剪下、拼成一張圖再讀一次，捲動過的畫面也能讀到每一格。
+
+The "I have" list's quantities now come from a second recognition: each cell's white number is cut from its icon's corner in the same capture, laid out in one picture and read again, so scrolled screens read every cell too.
+
+- 每按一次仍只擷取一次畫面，最多做兩次文字辨識；拼圖只在記憶體中，不存檔、不寫進記錄檔。第二次辨識失敗時，第一次的結果照用。
+- 格子的判定改為依名稱的欄位對齊與圖示角落的白色數字，不再需要先讀到數量；置中的分類標題沒有圖示，不算格子。
+- 小於 10 的價格保留兩位有效數字（0.03、0.42、2.4），不再顯示為 0。數量未讀到的格子顯示為「?x」，「詳細」寫「數量未讀到」，並列出數量讀取讀到的數字。
+- 開發：新增 `appraiser dev tiles`，用存下的截圖與文字框重跑名稱與剪圖，比對其他辨識引擎（不讀螢幕、不連網，只寫指定的兩個檔案）。Windows 煙霧測試的格子改用小數字、金色色塊、等級標記與四位數，並要求每一格的數量都來自第二次辨識。
+
+- Still one capture per press and at most two recognitions; the mosaic stays in memory, never saved or logged. If the second read fails, the first read's result stands.
+- A cell is now decided by its name's column alignment and white digits in its icon corner, not by a quantity read first; centred section headers have no icon and are not cells.
+- Prices under 10 keep two significant digits (0.03, 0.42, 2.4) instead of showing 0. A cell whose quantity was not read shows as "?x", Details says "quantity not read" and lists what the quantity pass read.
+- Development: new `appraiser dev tiles` re-runs the name stage and tile builder on a saved screenshot and word boxes to compare other recognition engines (no screen, no network, writes only the two given paths). The Windows smoke grid uses small digits, a gold patch, a tier mark and a four-digit number, and requires every cell's quantity to come from the second recognition.
+
 ## 0.3.3
 
 同一個獎勵清單熱鍵（預設 Ctrl+F4）現在也能為通貨交易的「我擁有的」清單標價：按一次，程式讀出每一格的數量與名稱，精靈說出看到幾項、可估價的合計與最多的一項。

@@ -35,6 +35,12 @@ pub struct FakeReader {
     pub lines: Mutex<Result<Vec<appraiser_core::reward::OcrLine>, ReadError>>,
     /// The words of the lines (the holdings spec); empty for a reader given lines only.
     pub words: Mutex<Vec<appraiser_core::reward::OcrWord>>,
+    /// Holdings round 2: what the quantity pass reads, one text per non-empty tile of the mosaic
+    /// in reading order (found by the mosaic's white gaps), or this error.
+    pub digit_texts: Mutex<Vec<String>>,
+    pub digit_error: Mutex<Option<ReadError>>,
+    /// Quantity-pass reads (also counted in `reads`).
+    pub digit_reads: std::sync::atomic::AtomicUsize,
     pub captures: std::sync::atomic::AtomicUsize,
     pub reads: std::sync::atomic::AtomicUsize,
     pub last_read: Mutex<Option<(appraiser_core::reward::Image, String)>>,
@@ -63,6 +69,9 @@ impl FakeReader {
             origin: Point { x: 0, y: 0 },
             lines: Mutex::new(Ok(lines)),
             words: Mutex::new(Vec::new()),
+            digit_texts: Mutex::new(Vec::new()),
+            digit_error: Mutex::new(None),
+            digit_reads: Default::default(),
             captures: Default::default(),
             reads: Default::default(),
             last_read: Mutex::new(None),
@@ -153,6 +162,46 @@ impl ScreenReader for FakeReader {
             .clone()?;
         let words = self.words.lock().unwrap_or_else(|e| e.into_inner()).clone();
         Ok(appraiser_core::reward::OcrRead { lines, words })
+    }
+    fn read_digits(
+        &self,
+        image: &appraiser_core::reward::Image,
+        lang: &str,
+    ) -> Result<appraiser_core::reward::OcrRead, ReadError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.digit_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.last_read.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((image.clone(), lang.to_string()));
+        if let Some(e) = self
+            .digit_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(e);
+        }
+        let texts = self
+            .digit_texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let words = ink_boxes(image)
+            .into_iter()
+            .zip(texts)
+            .map(|((l, t, r, b), text)| appraiser_core::reward::OcrWord {
+                text,
+                left: l as f64,
+                top: t as f64,
+                width: (r - l) as f64,
+                height: (b - t) as f64,
+                line: 0,
+            })
+            .collect();
+        Ok(appraiser_core::reward::OcrRead {
+            lines: Vec::new(),
+            words,
+        })
     }
 }
 
@@ -362,4 +411,44 @@ impl Platform for FakePlatform {
     fn screen_reader(&self) -> Option<Arc<dyn ScreenReader>> {
         self.reader.clone().map(|r| r as Arc<dyn ScreenReader>)
     }
+}
+
+/// The dark areas of a black-on-white image in reading order: bands of rows with ink, then
+/// within each band runs of columns with ink, runs closer than the band's height joined (the
+/// fake quantity pass: one box per tile).
+fn ink_boxes(img: &appraiser_core::reward::Image) -> Vec<(u32, u32, u32, u32)> {
+    let ink = |x: u32, y: u32| img.bgra[((y * img.width + x) * 4) as usize] < 128;
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y < img.height {
+        if !(0..img.width).any(|x| ink(x, y)) {
+            y += 1;
+            continue;
+        }
+        let top = y;
+        while y < img.height && (0..img.width).any(|x| ink(x, y)) {
+            y += 1;
+        }
+        let bottom = y;
+        let band = bottom - top;
+        let col = |x: u32| (top..bottom).any(|yy| ink(x, yy));
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        let mut x = 0;
+        while x < img.width {
+            if !col(x) {
+                x += 1;
+                continue;
+            }
+            let l = x;
+            while x < img.width && col(x) {
+                x += 1;
+            }
+            match runs.last_mut() {
+                Some(last) if l - last.1 < band => last.1 = x,
+                _ => runs.push((l, x)),
+            }
+        }
+        out.extend(runs.into_iter().map(|(l, r)| (l, top, r, bottom)));
+    }
+    out
 }

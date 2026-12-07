@@ -488,11 +488,17 @@ The same key prices the currency exchange's item picker with its "I have" (æˆ‘æ“
 - The one copy per press now reads the **left 60%** of the game window (the picker sits in the
   centre, ending at about 56% of the width); the Remnant list is still read only from the left
   40%, at the same scale as before at 1080p, 1440p and 4K (wider than 16:9 is not checked).
-- If a Remnant row is on screen, the press is a Remnant list as before. Otherwise each cell's small
-  quantity (over the icon's top-left corner) is paired with the name beside it; names are matched
-  exactly on the realm's item list (wrapped names joined; an uncut gem with its level is shown
-  without a price). A name on the list whose quantity was not read shows as `1?` and is left out
-  of the total; text that pairs with nothing (headers, chat, inventory numbers) is ignored.
+- If a Remnant row is on screen, the press is a Remnant list as before. Otherwise names are
+  matched exactly on the realm's item list (wrapped names joined; an uncut gem with its level is
+  shown without a price), and each cell's small quantity (white, over the icon's top-left corner)
+  is read in a **quantity pass** (round 2): one capture, at most two recognitions. The app cuts the
+  icon corner of every name from the same capture in memory, keeps only near-white pixels (black on
+  white, specks dropped), lays the tiles out in one picture and reads that once more; the tile's
+  number wins over what the first read saw beside the name, which fills in when a tile gives
+  nothing. A name counts as a cell when a quantity was read for it, or when it starts at another
+  name's column edge and its icon corner shows white digits (section headers have no icon). A cell
+  whose quantity was not read shows as `?` and is left out of the total. If the second read fails,
+  the first read's result stands.
 - **The quantities are small text read by text recognition and may be misread, so the totals are
   approximate.** Details shows the text read for each row so you can check it.
 - The bubble lists the rows by total, highest first (at most 12; the rest in Details with unit
@@ -504,8 +510,13 @@ The same key prices the currency exchange's item picker with its "I have" (æˆ‘æ“
 - Prices: every exchange type present is asked of poe.ninja once (up to 14 types), through the
   30-minute cache, so the first press can take a few seconds and later ones are immediate. The
   Taiwan realm shows names and quantities without prices.
-- Names, quantities and totals are never written to the log (it says only how many rows were read
-  and how long it took), to any file, or into a report link.
+- Prices under 10 keep two significant digits (0.03, 0.42, 2.4) instead of rounding to 0.
+- Names, quantities and totals are never written to the log (it says only how many rows were read,
+  how many tiles the quantity pass read and how long each read took), to any file, or into a report
+  link; the mosaic is never stored or logged.
+- Development: `appraiser dev tiles <png> <words.json> <out-mosaic.png> <out-rects.json>` runs the
+  same name stage and tile builder on a saved screenshot and word boxes (no screen, no network;
+  writes only the two given paths), to re-check the quantity pass with another recognition engine.
 
 Owner's checks in the game (this round):
 

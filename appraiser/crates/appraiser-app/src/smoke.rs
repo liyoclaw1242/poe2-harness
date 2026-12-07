@@ -191,9 +191,9 @@ pub fn reward_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
 pub const HOLDINGS_GRID: [(usize, usize, u32, &[&str]); 5] = [
     (0, 0, 3, &["Chaos Orb"]),
     (1, 0, 12, &["Exalted Orb"]),
-    (0, 1, 2, &["Regal Orb"]),
+    (0, 1, 1, &["Regal Orb"]),
     (1, 1, 5, &["Orb of", "Alchemy"]),
-    (0, 2, 7, &["Divine Orb"]),
+    (0, 2, 1779, &["Divine Orb"]),
 ];
 /// The grid's section header, centred over it.
 pub const HOLDINGS_HEADER: &str = "Currency";
@@ -207,15 +207,35 @@ pub struct GridAt {
     pub row_step: i32,
     /// The square under the quantity.
     pub square: i32,
-    /// Font heights: the quantity's (20 px or more: the smoke proves the pipeline, not
-    /// legibility) and the name's.
+    /// The quantity's font: height and average width (condensed, so four digits fit the tile),
+    /// and the name's font height.
     pub digit_px: i32,
+    pub digit_w: i32,
     pub name_px: i32,
     /// The name's offset from the cell's top-left, and a wrapped line's step.
     pub name_dx: i32,
     pub name_dy: i32,
     pub wrap_step: i32,
+    /// The recognition's box of a name drawn there, measured in CI (run 47740717919): left and
+    /// top offset from where it is drawn, and its height (`h`, the tile unit).
+    pub box_dx: i32,
+    pub box_dy: i32,
+    pub box_h: i32,
+    /// Where the quantity is drawn (from the cell's top-left), the drawn digits' top below that
+    /// point, their glyph height (about 0.75 h) and advance.
+    pub digit_dx: i32,
+    pub digit_dy: i32,
+    pub digit_top: i32,
+    pub digit_glyph: i32,
+    pub digit_adv: i32,
+    /// A gold patch inside the tile's crop (fails the white mask) and a white tier mark below it,
+    /// from the cell's top-left (x0, y0, x1, y1).
+    pub gold: (i32, i32, i32, i32),
+    pub tier: (i32, i32, i32, i32),
 }
+
+/// The gold patch's colour (red, green, blue).
+pub const HOLDINGS_GOLD: (u8, u8, u8) = (0xE0, 0xB0, 0x40);
 
 /// The spirit window's left edge while the holdings step runs (the right-middle anchor with its
 /// bubble open, 1024×768 runner, observed in CI): the grid ends left of it, or the scan blanks it.
@@ -226,11 +246,22 @@ pub const HOLDINGS_GRID_AT: GridAt = GridAt {
     top: 300,
     row_step: 80,
     square: 36,
-    digit_px: 20,
+    digit_px: 18,
+    digit_w: 5,
     name_px: 24,
     name_dx: 44,
     name_dy: 8,
     wrap_step: 18,
+    box_dx: 1,
+    box_dy: 5,
+    box_h: 13,
+    digit_dx: 14,
+    digit_dy: 1,
+    digit_top: 4,
+    digit_glyph: 10,
+    digit_adv: 5,
+    gold: (35, 6, 38, 12),
+    tier: (28, 24, 33, 32),
 };
 
 /// The file beside the decoy that switches it to the holdings grid, and its answer once painted.
@@ -268,9 +299,21 @@ pub fn holdings_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
         .map(|x| format!("{:?}", x.state))
         .collect::<Vec<_>>()
         .join(", ");
+    // round 2 (review edit 13): every quantity from the quantity pass
+    let sources = r
+        .rows
+        .iter()
+        .map(|x| format!("{}: {:?} {:?}", x.name, x.source, x.reads))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let tiled = !r.rows.is_empty()
+        && r.rows
+            .iter()
+            .all(|x| x.source == appraiser_core::reward::QtySource::Tile);
     vec![
         // the raw text goes into smoke.json: the decoy's own synthetic grid on a CI runner,
         // never a player's screen (the product never logs it)
+        Check::gate("holdings quantities from the tiles", tiled, sources),
         Check::gate(
             "holdings panel",
             r.panel == crate::reward::Panel::Holdings,

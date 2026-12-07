@@ -302,3 +302,39 @@ the **leftmost** word only (a second word, e.g. "8 4" where the icon leaked, is 
 - Implementation must add a dev-only command that takes a PNG and a word-box JSON and writes the mosaic and the
   tile rectangles (no screen access, no network, writes only the given path), so this evaluation can be re-run on
   the Rust code with the private screenshots kept outside the repo.
+
+### Round 2 implementation notes (branch review/holdings2)
+- Pipeline (edits 1–3): `scan()` reads the panel, loads the lists, then `core::choose_panel` runs
+  on the scan's thread: Remnant if a row matches; else the name stage (`holdings_names`,
+  continuations consumed first), the tiles from the blanked capture (`build_mosaic`), one
+  `read_digits` of the mosaic, `read_tiles`, `holdings_cells`, and the gate (a matched cell with a
+  quantity from either read). `ScanRead` carries the decision (cells, tile texts), never an image.
+- Tile settings as evaluated: crop x [left − 2.6h, left − 0.5h], y [c − 1.25h, c − 0.05h] with the
+  median matched-name height `h` and **c = top + h/2** (not the box centre: an English descender
+  moves the box centre by about 2 px at 1080p); near-white mask min ≥ 185, max − min ≤ 40;
+  8-connected components shorter than 0.35h dropped; **bilinear** ×4 (reduced to fit
+  `max_dimension`, sides at least 40 px); 6 per row, margins and gaps of one tile height; leftmost
+  word per tile; a word overlapping two tiles makes both unknown.
+- Edge rule (edit 6): a kept pixel on any crop edge makes that tile's quantity unknown (the panel
+  read's is used). The dev command's `rects.json` reports `edge` per tile so the owner's
+  screenshots can show whether −2.6h cuts real four-digit numbers.
+- Glyph rule (edit 7): the 0.35h component filter is the speck rule; the 0.6 × expected-digit
+  (0.75h) = 0.45h acceptance is also applied. Measured on the synthetic tests: bars of 0.5h to 0.8h
+  are accepted, 0.4h (a digit cut at the scroll edge) is rejected; the 0.75h digits of the fixtures
+  all pass. A lone full-height `l`/`I`/`|` in a tile reads as 1.
+- No placed tile at all (no white digits anywhere, e.g. the picker under the spirit's bubble): no
+  second read, and the cell rule falls back to alignment alone (round 1's evidence), as without
+  pixels. Uncut gems get no tile and are never priced from one.
+- Time (edit 10): the second read is skipped when the scan has already used two thirds of
+  `READ_TIMEOUT_MS`; a failed or skipped second read leaves the panel read's result; the log line
+  adds "quantity pass: N tiles in T ms" (counts and time only).
+- Small prices (edit 11): every reward and holdings price is stored unrounded and rounded only when
+  shown (`fmt_amount`). Remnant output changes only for values whose display had fewer than two
+  significant digits; no RP assertion changed.
+- Tests changed (edit 12): `holdings_app.rs` hp2 and hp5 ("1?x" → "?x"), hp8 (digits about 0.75h
+  instead of 20 px, and the gate now requires tile-sourced quantities, covered by
+  `holdings2_app.rs` h2_6); the fake reader gains `read_digits` (answers per non-empty tile, found
+  by the mosaic's white gaps). RP assertions unchanged.
+- Smoke (edit 13): the decoy draws 18 px condensed digits (about 0.75 of the 13 px name box measured
+  in CI), a gold patch inside the crop, a white tier mark below it and a four-digit cell; geometry
+  checked in box-h units by h2_6; the gate requires every quantity from the tile pass.
