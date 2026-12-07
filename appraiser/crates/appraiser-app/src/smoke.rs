@@ -234,6 +234,13 @@ pub struct GridAt {
     pub tier: (i32, i32, i32, i32),
 }
 
+/// Where a cell's quantity is drawn below the cell's top: a wrapped name's digits sit by the
+/// whole name, as in the game, half a wrap step lower.
+pub fn holdings_digit_dy(lines: usize) -> i32 {
+    let g = HOLDINGS_GRID_AT;
+    g.digit_dy + if lines > 1 { g.wrap_step / 2 } else { 0 }
+}
+
 /// The gold patch's colour (red, green, blue).
 pub const HOLDINGS_GOLD: (u8, u8, u8) = (0xE0, 0xB0, 0x40);
 
@@ -261,7 +268,7 @@ pub const HOLDINGS_GRID_AT: GridAt = GridAt {
     digit_glyph: 9,
     digit_adv: 6,
     gold: (35, 6, 38, 12),
-    tier: (28, 24, 33, 32),
+    tier: (28, 26, 33, 34),
 };
 
 /// The file beside the decoy that switches it to the holdings grid, and its answer once painted.

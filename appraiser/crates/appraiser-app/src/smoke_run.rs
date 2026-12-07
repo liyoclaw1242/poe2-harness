@@ -132,6 +132,7 @@ mod win {
                         g.top + g.row_step * *row as i32,
                         q.to_string(),
                         lines.iter().map(|l| l.to_string()).collect(),
+                        smoke::holdings_digit_dy(lines.len()),
                     )
                 })
                 .collect(),
@@ -144,7 +145,6 @@ mod win {
             digit_px: g.digit_px,
             digit_w: g.digit_w,
             digit_dx: g.digit_dx,
-            digit_dy: g.digit_dy,
             gold: g.gold,
             gold_rgb: smoke::HOLDINGS_GOLD,
             tier: g.tier,

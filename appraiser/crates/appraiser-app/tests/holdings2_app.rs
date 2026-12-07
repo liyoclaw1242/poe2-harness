@@ -566,35 +566,46 @@ fn h2_6_the_smoke_gates_on_tile_quantities_and_the_decoy_geometry() {
         HOLDINGS_GRID.iter().any(|c| c.2 >= 1000),
         "a four-digit cell"
     );
-    for (col, row, q, _) in HOLDINGS_GRID {
+    for (col, row, q, lines) in HOLDINGS_GRID {
         let (x, y) = (g.cols[col], g.top + g.row_step * row as i32);
+        let wrapped = lines.len() > 1;
         let left = f64::from(x + g.name_dx + g.box_dx);
         let top = f64::from(y + g.name_dy + g.box_dy);
-        let c = top + h / 2.0;
+        // a wrapped name's digits sit by the whole name (as in the game): half a wrap lower
+        let last_top = top + if wrapped { f64::from(g.wrap_step) } else { 0.0 };
+        let c = (top + last_top + h) / 2.0;
         let crop = (left - 2.6 * h, c - 1.25 * h, left - 0.3 * h, c - 0.05 * h);
         let digits = q.to_string().len() as i32;
+        let dy = holdings_digit_dy(lines.len());
+        assert_eq!(dy, g.digit_dy + if wrapped { g.wrap_step / 2 } else { 0 });
         let d = (
             f64::from(x + g.digit_dx),
-            f64::from(y + g.digit_dy + g.digit_top),
+            f64::from(y + dy + g.digit_top),
             f64::from(x + g.digit_dx + g.digit_adv * digits),
-            f64::from(y + g.digit_dy + g.digit_top + g.digit_glyph),
+            f64::from(y + dy + g.digit_top + g.digit_glyph),
         );
         assert!(
-            d.0 >= crop.0 + 1.0
-                && d.2 <= crop.2 - 1.0
-                && d.1 >= crop.1 + 1.0
-                && d.3 <= crop.3 - 1.0,
-            "{q}: digits {d:?} inside the crop {crop:?}"
+            d.0 >= crop.0 + 1.5
+                && d.2 <= crop.2 - 1.5
+                && d.1 >= crop.1 + 1.5
+                && d.3 <= crop.3 - 1.5,
+            "{q}: digits {d:?} inside the crop {crop:?}, clear of the edge rule"
         );
-        // the gold patch inside the crop (it must fail the mask), the tier mark below it
+        // the gold patch inside a one-line cell's crop (it must fail the mask); the tier mark
+        // below the digits, reaching below the crop (below it, or cut by its bottom: dropped)
         let gold = (x + g.gold.0, y + g.gold.1, x + g.gold.2, y + g.gold.3);
+        if !wrapped {
+            assert!(
+                f64::from(gold.0) > crop.0
+                    && f64::from(gold.3) < crop.3
+                    && f64::from(gold.1) > crop.1
+            );
+        }
         assert!(
-            f64::from(gold.0) > crop.0 && f64::from(gold.3) < crop.3 && f64::from(gold.1) > crop.1
+            f64::from(y + g.tier.3) > crop.3 + 1.0,
+            "the tier mark reaches below the crop"
         );
-        assert!(
-            f64::from(y + g.tier.1) > crop.3 + 1.0,
-            "the tier mark below the crop"
-        );
+        assert!(f64::from(y + g.tier.1) > d.3, "below the digits");
     }
     assert!(
         HOLDINGS_GOLD.0 >= 0x80 && HOLDINGS_GOLD.2 < 0x80,

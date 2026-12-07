@@ -296,16 +296,17 @@ pub fn set_panel(lines: Vec<String>, at: (i32, i32, i32, i32)) {
 /// in a system font over plain squares; no game art.
 #[derive(Clone, Debug)]
 pub struct HoldingsGrid {
-    /// Each cell's top-left corner, quantity and name lines.
-    pub cells: Vec<(i32, i32, String, Vec<String>)>,
+    /// Each cell's top-left corner, quantity, name lines, and where its quantity is drawn below
+    /// the corner.
+    pub cells: Vec<(i32, i32, String, Vec<String>, i32)>,
     /// The section header and where it is drawn.
     pub header: (String, i32, i32),
     pub square: i32,
-    /// The quantity's font height and average width, and where it is drawn in the cell.
+    /// The quantity's font height and average width, and how far right of the cell's left it is
+    /// drawn.
     pub digit_px: i32,
     pub digit_w: i32,
     pub digit_dx: i32,
-    pub digit_dy: i32,
     /// A gold patch (its rectangle in the cell and colour as red, green, blue) and a white tier
     /// mark, as on the game's icons: neither is a quantity.
     pub gold: (i32, i32, i32, i32),
@@ -380,7 +381,7 @@ fn paint_holdings(h: HWND) {
             u32::from(r) | u32::from(gr) << 8 | u32::from(b) << 16,
         ));
         let white = CreateSolidBrush(COLORREF(0x00FF_FFFF));
-        for (x, y, _, _) in &g.cells {
+        for (x, y, _, _, _) in &g.cells {
             let at = |d: (i32, i32, i32, i32)| RECT {
                 left: x + d.0,
                 top: y + d.1,
@@ -396,15 +397,15 @@ fn paint_holdings(h: HWND) {
         let names = font_of(g.name_px);
         let old = SelectObject(dc, names.into());
         text_out(dc, g.header.1, g.header.2, &g.header.0);
-        for (x, y, _, lines) in &g.cells {
+        for (x, y, _, lines, _) in &g.cells {
             for (k, l) in lines.iter().enumerate() {
                 text_out(dc, x + g.name_dx, y + g.name_dy + g.wrap_step * k as i32, l);
             }
         }
         let digits = font_sized(g.digit_px, g.digit_w);
         let _ = SelectObject(dc, digits.into());
-        for (x, y, q, _) in &g.cells {
-            text_out(dc, x + g.digit_dx, y + g.digit_dy, q);
+        for (x, y, q, _, dy) in &g.cells {
+            text_out(dc, x + g.digit_dx, y + dy, q);
         }
         let _ = SelectObject(dc, old);
         let _ = DeleteObject(names.into());
