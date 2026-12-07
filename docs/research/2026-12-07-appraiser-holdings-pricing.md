@@ -207,7 +207,7 @@ Scope cuts for round 1: uncut-gem level prices, ultrawide, on-screen labels, and
 - Offline prototype on the screenshot (same capture, no new read of the screen): crop per matched name the region
   x ∈ [name.left − 3.3h, name.left − 1.2h], y ∈ [name.top − 0.95h, name.top + 0.35h]; keep only near-white,
   low-saturation pixels (min(R,G,B) ≥ 185 and max − min ≤ 40) as black on white; upscale ×4 (nearest); tile all crops
-  into one mosaic with white gaps. All 33 quantities of the first screen came out as clean black digits (56 18 42 29
+  into one mosaic with white gaps. All 29 sampled cells of the first screen came out as clean black digits (56 18 42 29
   21 2 69 15 9 11 5 5 19 7 1 1 1 1 8 8 27 20 6 1 10 13 3 3 1), stray specks only.
 
 ### Behaviour changes
