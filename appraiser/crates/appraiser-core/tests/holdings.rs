@@ -581,3 +581,25 @@ fn hp3_holdings_names_resolve_through_the_test_pack() {
     assert_eq!(types_up_to(groups, HOLDINGS_MAX_TYPES).len(), 7);
     assert_eq!(HOLDINGS_MAX_TYPES, 14);
 }
+
+#[test]
+fn fix7_a_tall_unpaired_text_does_not_merge_rows() {
+    let tw = testpack::static_entries("tw");
+    let mut words = zh_screen(Grouping::Cell);
+    let n = words.iter().map(|w| w.line).max().unwrap() + 1;
+    // a very tall heading far to the right, paired with nothing
+    words.push(OcrWord {
+        text: "標".into(),
+        left: 2200.0,
+        top: 100.0,
+        width: 200.0,
+        height: 260.0,
+        line: n,
+    });
+    let ids: Vec<(Option<u32>, String)> = shown(&parse_holdings(&words, &tw));
+    assert_eq!(
+        ids,
+        shown(&parse_holdings(&zh_screen(Grouping::Cell), &tw)),
+        "row order kept"
+    );
+}

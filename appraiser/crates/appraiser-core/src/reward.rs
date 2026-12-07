@@ -661,11 +661,12 @@ pub fn parse_holdings(words: &[OcrWord], entries: &[StaticEntry]) -> Vec<Holding
             });
         }
     }
-    // 5. row then column: a row is the cells whose tops lie within half a line height
+    // 5. row then column: a row is the cells whose tops lie within half a line height (of the
+    //    paired cells: a tall heading elsewhere does not widen it)
     cells.sort_by(|a, b| a.top.total_cmp(&b.top));
+    let tol = SAME_LINE * paired_lefts.iter().map(|(_, h)| *h).fold(1.0, f64::max);
     let mut rows: Vec<Vec<HoldingCell>> = Vec::new();
     for c in cells {
-        let tol = SAME_LINE * names.iter().map(Segment::height).fold(1.0, f64::max);
         match rows.last_mut() {
             Some(r) if (c.top - r[0].top).abs() <= tol => r.push(c),
             _ => rows.push(vec![c]),

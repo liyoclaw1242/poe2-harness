@@ -29,6 +29,8 @@ pub enum RowState {
     NoLeague,
     Pending,
     Priced(RowPrice),
+    /// poe.ninja failed for its type: asked again on the next merged press.
+    Failed,
     /// poe.ninja answered without a line for it, or failed.
     NoPrice,
 }
@@ -123,6 +125,8 @@ pub struct Reward {
     pub context: String,
     /// Rows the last read found (for the log: a count only).
     pub read_rows: usize,
+    /// Types asked of poe.ninja under this session and not answered yet.
+    pub in_flight: Vec<&'static str>,
 }
 
 impl Reward {
@@ -139,6 +143,7 @@ impl Reward {
             presses: 0,
             context: String::new(),
             read_rows: 0,
+            in_flight: Vec::new(),
         }
     }
 
@@ -148,8 +153,10 @@ impl Reward {
     }
 
     /// Carries the holdings list of the previous press into this one (review edit 8): its rows,
-    /// raw text and press count; the types still waiting for poe.ninja are returned, to be asked
-    /// again under this session (answered from the cache once fetched).
+    /// raw text and press count. Returns the types still waiting for poe.ninja; nothing is in
+    /// flight under this session yet: they are asked again once the read says which panel it is
+    /// (`read_scan`), or at once when the press fails (`ask_pending`), answered from the cache
+    /// once fetched. The occluded note is about each press's own read.
     pub fn carry(&mut self, prev: Reward) -> Vec<&'static str> {
         if prev.panel != Panel::Holdings || prev.rows.is_empty() {
             return Vec::new();
@@ -159,9 +166,27 @@ impl Reward {
         self.rows = prev.rows;
         self.raw = prev.raw;
         self.presses = prev.presses;
-        self.occluded = prev.occluded;
-        self.types = pending.clone();
+        self.types.clear();
+        self.in_flight.clear();
         pending
+    }
+
+    /// The pending types not in flight under this session (at most every exchange type), now
+    /// counted as in flight: the caller asks poe.ninja for them.
+    pub fn ask_pending(&mut self) -> Vec<&'static str> {
+        let wanted: Vec<&str> = self
+            .pending_types()
+            .into_iter()
+            .filter(|k| !self.in_flight.contains(k))
+            .collect();
+        let new = core::types_up_to(wanted, core::HOLDINGS_MAX_TYPES);
+        for k in &new {
+            self.in_flight.push(k);
+            if !self.types.contains(k) {
+                self.types.push(k);
+            }
+        }
+        new
     }
 
     /// The exchange types rows still wait for.
@@ -207,16 +232,19 @@ impl Reward {
             if usable {
                 return self.read_holdings(&cells, intl, prices);
             }
-            if remnant.is_empty() && self.panel == Panel::Holdings && !self.rows.is_empty() {
+            // only a Remnant row on the list replaces a carried holdings list: a chat line or
+            // an unknown `N x` line does not
+            if self.panel == Panel::Holdings && !self.rows.is_empty() {
                 self.read_rows = 0;
                 self.status = Status::Failed(Msg::new("spirit.line.reward.none"));
-                return Vec::new();
+                return self.ask_pending();
             }
         }
         self.panel = Panel::Remnant;
         self.presses = 1;
         self.read(&clipped, left_limit, entries, intl, prices);
         self.read_rows = self.rows.len();
+        self.in_flight = self.types.clone();
         if prices == Prices::Priced {
             self.types.clone()
         } else {
@@ -234,9 +262,17 @@ impl Reward {
     ) -> Vec<&'static str> {
         if self.panel != Panel::Holdings {
             self.rows.clear();
-            self.raw.clear();
             self.types.clear();
+            self.in_flight.clear();
             self.presses = 0;
+        }
+        // a type that failed is asked again on this press
+        if prices == Prices::Priced {
+            for r in &mut self.rows {
+                if r.state == RowState::Failed {
+                    r.state = RowState::Pending;
+                }
+            }
         }
         self.panel = Panel::Holdings;
         self.presses += 1;
@@ -282,23 +318,14 @@ impl Reward {
                 }
                 None => self.rows.push(row),
             }
-            if !self.raw.contains(&c.raw) {
-                self.raw.push(c.raw.clone());
-            }
         }
+        // Details: each row's text as last read
+        self.raw = self.rows.iter().map(|r| r.raw.clone()).collect();
         self.status = Status::Read;
         if prices != Prices::Priced {
             return Vec::new();
         }
-        let wanted = self.pending_types();
-        let groups: Vec<&str> = wanted
-            .iter()
-            .copied()
-            .filter(|k| !self.types.contains(k))
-            .collect();
-        let new = core::types_up_to(groups, core::HOLDINGS_MAX_TYPES);
-        self.types.extend(new.iter().copied());
-        new
+        self.ask_pending()
     }
 
     /// The rows of the read lines, matched on `entries` (the static list of the language read);
@@ -367,6 +394,7 @@ impl Reward {
 
     /// poe.ninja's overview of one type arrived: its rows are priced (or have no price).
     pub fn overview(&mut self, kind: &str, ov: &ExchangeOverview) {
+        self.in_flight.retain(|k| *k != kind);
         let unit = self.unit.clone();
         for r in &mut self.rows {
             let Some((id, english, Some(k))) = &r.item else {
@@ -389,9 +417,10 @@ impl Reward {
 
     /// poe.ninja failed for one type: its rows have no price.
     pub fn type_failed(&mut self, kind: &str) {
+        self.in_flight.retain(|k| *k != kind);
         for r in &mut self.rows {
             if r.state == RowState::Pending && r.item.as_ref().and_then(|i| i.2) == Some(kind) {
-                r.state = RowState::NoPrice;
+                r.state = RowState::Failed;
             }
         }
     }
@@ -606,7 +635,9 @@ fn row_value(lang: &str, r: &Row, unit: &str) -> String {
     match r.state {
         RowState::Priced(p) => value(lang, p.total, unit),
         RowState::Unrecognised => i18n::key(lang, "reward.row.unrecognised"),
-        RowState::NoType | RowState::NoPrice => i18n::key(lang, "reward.row.no_price"),
+        RowState::NoType | RowState::NoPrice | RowState::Failed => {
+            i18n::key(lang, "reward.row.no_price")
+        }
         RowState::NoPriceYet => i18n::key(lang, "reward.row.no_price_yet"),
         RowState::NoRealm => i18n::key(lang, "reward.row.no_price_realm"),
         RowState::NoLeague => i18n::key(lang, "reward.row.no_league"),

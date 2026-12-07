@@ -99,7 +99,7 @@ fn loopback() -> TransportFactory {
 
 /// One overview body for every type: 1 divine = 400 exalted.
 const PRICES: &str = r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},"items":[]},
- "lines":[{"id":"chaos","primaryValue":0.0025},{"id":"aug","primaryValue":0.00025},
+ "lines":[{"id":"chaos","primaryValue":0.0025},{"id":"exalted","primaryValue":0.0025},{"id":"aug","primaryValue":0.00025},
  {"id":"divine","primaryValue":1.0},{"id":"runic-alloy","primaryValue":0.5},
  {"id":"verisium","primaryValue":0.05},{"id":"lady-hestras-rune-of-winter","primaryValue":0.01},
  {"id":"omen-of-refreshment","primaryValue":0.02},{"id":"essence-of-the-body","primaryValue":0.005},
@@ -553,19 +553,203 @@ fn hp4_a_press_while_types_are_pending_carries_them_over() {
     let ov = appraiser_core::ninja::parse_exchange_overview(PRICES).unwrap();
     a.overview("Currency", &ov);
     let mut b = Reward::scanning(2, "exalted");
-    let mut resubmit = b.carry(a);
-    resubmit.sort();
+    let mut waiting = b.carry(a);
+    waiting.sort();
     assert_eq!(
-        resubmit,
+        waiting,
         vec!["Abyss", "Essences", "Ritual", "Runes", "Verisium"],
-        "still-pending types asked again under the new session"
+        "the types still waiting"
     );
     assert!(b
         .rows
         .iter()
         .any(|x| x.name == "混沌石" && matches!(x.state, RowState::Priced(_))));
-    let asked = b.read_scan(&read_of(screen1()), 160.0, &tw, &[], Prices::Priced);
-    assert!(asked.is_empty(), "nothing asked twice: {asked:?}");
+    // asked again under the new session once the read says which panel it is (fix 9)
+    let mut asked = b.read_scan(&read_of(screen1()), 160.0, &tw, &[], Prices::Priced);
+    asked.sort();
+    assert_eq!(asked, waiting);
+    let again = b.read_scan(&read_of(screen1()), 160.0, &tw, &[], Prices::Priced);
+    assert!(
+        again.is_empty(),
+        "nothing asked twice while in flight: {again:?}"
+    );
+}
+
+#[test]
+fn fix1_a_new_item_of_a_type_answered_before_the_read_is_asked_for() {
+    let tw = tw();
+    let ov = appraiser_core::ninja::parse_exchange_overview(PRICES).unwrap();
+    let mut a = Reward::scanning(1, "exalted");
+    a.read_scan(&read_of(screen1()), 160.0, &tw, &[], Prices::Priced);
+    let mut b = Reward::scanning(2, "exalted");
+    b.carry(a);
+    // a Currency answer for the new session lands before the read
+    b.overview("Currency", &ov);
+    let mut cells = vec![(0, 0, Some("4"), "崇高石")];
+    cells.push((1, 0, Some("56"), "混沌石"));
+    let asked = b.read_scan(&read_of(grid(&cells)), 160.0, &tw, &[], Prices::Priced);
+    assert!(asked.contains(&"Currency"), "{asked:?}");
+}
+
+#[test]
+fn fix1_through_the_app_no_row_stays_pending() {
+    let n = ninja_with_delay(100);
+    let mut reader = FakeReader::with_words(400, 300, screen1());
+    reader.delay_ms = 400;
+    let mut r = rig("fix1", reader, Some(&n), |_| {});
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    scanned(&mut r.app);
+    let mut s2 = screen2();
+    let more = grid(&[(2, 2, Some("4"), "崇高石")]);
+    let base = s2.iter().map(|x| x.line).max().unwrap() + 1;
+    s2.extend(more.into_iter().map(|mut x| {
+        x.line += base;
+        x
+    }));
+    r.reader.set_words(s2);
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    let rw = r.app.reward().unwrap();
+    assert!(
+        rw.rows.iter().all(|x| x.state != RowState::Pending),
+        "{:?}",
+        rw.rows
+    );
+    let ex = rw.rows.iter().find(|x| x.name == "崇高石").unwrap();
+    assert!(matches!(ex.state, RowState::Priced(_)), "{ex:?}");
+}
+
+#[test]
+fn fix2_a_failed_type_is_asked_again_on_the_next_press() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c2 = calls.clone();
+    let n = MockServer::start(move |q, _| {
+        if q.path.contains("type=Verisium")
+            && c2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        {
+            MockResponse::json(500, "{}")
+        } else {
+            MockResponse::json(200, PRICES)
+        }
+    });
+    let mut r = rig(
+        "fix2",
+        FakeReader::with_words(400, 300, screen1()),
+        Some(&n),
+        |_| {},
+    );
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    let alloy = |a: &AppState| {
+        a.reward()
+            .unwrap()
+            .rows
+            .iter()
+            .find(|x| x.name == "符文合金")
+            .unwrap()
+            .state
+    };
+    assert!(!matches!(alloy(&r.app), RowState::Priced(_)));
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    assert!(
+        matches!(alloy(&r.app), RowState::Priced(p) if p.total == 600.0),
+        "{:?}",
+        alloy(&r.app)
+    );
+}
+
+#[test]
+fn fix3_an_unmatched_remnant_shaped_line_keeps_the_holdings() {
+    let tw = tw();
+    let mut a = Reward::scanning(1, "exalted");
+    a.read_scan(&read_of(screen1()), 160.0, &tw, &[], Prices::NoRealm);
+    let mut b = Reward::scanning(2, "exalted");
+    b.carry(a);
+    b.read_scan(
+        &OcrRead {
+            lines: vec![OcrLine {
+                text: "3x 神秘碎片".into(),
+                left: 40.0,
+                top: 60.0,
+                width: 100.0,
+                height: 24.0,
+            }],
+            words: vec![],
+        },
+        160.0,
+        &tw,
+        &[],
+        Prices::NoRealm,
+    );
+    assert_eq!(b.panel, Panel::Holdings);
+    assert_eq!(b.rows.len(), 9);
+    assert_eq!(b.decide("en").1.key, "spirit.line.reward.none");
+}
+
+#[test]
+fn fix5_6_details_raw_follows_the_rows_and_occluded_is_per_press() {
+    let tw = tw();
+    let mut a = Reward::scanning(1, "exalted");
+    a.read_scan(&read_of(screen1()), 160.0, &tw, &[], Prices::NoRealm);
+    a.occluded = true;
+    let mut b = Reward::scanning(2, "exalted");
+    b.carry(a);
+    assert!(!b.occluded, "the note is about this press's read");
+    b.read_scan(&read_of(screen2()), 160.0, &tw, &[], Prices::NoRealm);
+    assert!(
+        b.raw
+            .iter()
+            .any(|x| x.starts_with("9 ") && x.contains("肉體精髓")),
+        "{:?}",
+        b.raw
+    );
+    assert!(
+        !b.raw
+            .iter()
+            .any(|x| x.starts_with("8 ") && x.contains("肉體精髓")),
+        "{:?}",
+        b.raw
+    );
+    assert_eq!(b.raw.len(), b.rows.len());
+}
+
+#[test]
+fn fix9_a_remnant_after_pending_holdings_asks_only_its_own_types() {
+    let n = ninja_with_delay(200);
+    let mut r = rig(
+        "fix9",
+        FakeReader::with_words(400, 300, screen1()),
+        Some(&n),
+        |_| {},
+    );
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    scanned(&mut r.app);
+    *r.reader.lines.lock().unwrap() = Ok(vec![
+        OcrLine {
+            text: "3x 點金石".into(),
+            left: 40.0,
+            top: 60.0,
+            width: 100.0,
+            height: 24.0,
+        },
+        OcrLine {
+            text: "1x 氣旋合金".into(),
+            left: 40.0,
+            top: 100.0,
+            width: 100.0,
+            height: 24.0,
+        },
+    ]);
+    *r.reader.words.lock().unwrap() = vec![];
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    assert_eq!(r.app.reward().unwrap().panel, Panel::Remnant);
+    let paths: Vec<String> = n.requests().iter().map(|q| q.path.clone()).collect();
+    assert!(
+        paths.len() <= 3,
+        "the one in flight and the Remnant's two: {paths:?}"
+    );
 }
 
 #[test]
@@ -595,6 +779,11 @@ fn hp4_merge_through_the_app_close_resets_and_remnant_never_merges() {
         spirit(&r.app)["line"],
         i18n::key("en", "spirit.line.reward.capture_failed")
     );
+    // HP7 on this path: one capture per press (the failed one too), one read per capture
+    // that gave a picture
+    let reads = || r.reader.reads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(r.reader.captures(), 3);
+    assert_eq!(reads(), 2);
     // closing the bubble starts afresh
     bridge::act(&mut r.app, json!({"action": "close"})).unwrap();
     *r.reader.image.lock().unwrap() = FakeReader::new(400, 300, vec![])

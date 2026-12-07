@@ -1460,11 +1460,14 @@ impl AppState {
         let session = self.session_id;
         let mut r = reward::Reward::scanning(session, &self.settings.display_currency);
         r.context = context;
-        let resubmit = carried.map(|c| r.carry(c)).unwrap_or_default();
+        if let Some(c) = carried {
+            r.carry(c);
+        }
         let Some(reader) = self.reader.clone() else {
             r.fail(Msg::new("spirit.line.reward.no_reader"));
+            let types = r.ask_pending();
             self.open_reward(r);
-            self.ask_reward_types(session, &resubmit);
+            self.ask_reward_types(session, &types);
             return;
         };
         let Some(game) = game else {
@@ -1473,13 +1476,14 @@ impl AppState {
                 LogCategory::Hotkey,
                 "Reward hotkey: the game is not in front",
             );
+            let types = r.ask_pending();
             self.open_reward(r);
-            self.ask_reward_types(session, &resubmit);
+            self.ask_reward_types(session, &types);
             return;
         };
         self.reward_lang = lang;
+        // a carried list's waiting types are asked once the read says which panel it is
         self.open_reward(r);
-        self.ask_reward_types(session, &resubmit);
         own.extend(self.overlay.rect().or_else(|| {
             (self.presenter == Presenter::Spirit).then(|| self.spirit_window_rect(false))
         }));
@@ -1553,9 +1557,12 @@ impl AppState {
         if let Some((session, started)) = self.reward_scan {
             if now.saturating_sub(started) > reward::READ_TIMEOUT_MS {
                 self.reward_scan = None;
+                let mut types = Vec::new();
                 if let Some(r) = self.reward.as_mut().filter(|r| r.session == session) {
                     r.fail(Msg::new("spirit.line.reward.timeout"));
+                    types = r.ask_pending();
                 }
+                self.ask_reward_types(session, &types);
                 self.log(LogCategory::Error, "reward scan: no answer in time");
                 self.reward_changed();
             }
@@ -1571,9 +1578,12 @@ impl AppState {
                     &format!("reward scan failed: {}", f.log_text()),
                 );
                 let m = f.msg(self.language());
+                let mut types = Vec::new();
                 if let Some(r) = self.reward.as_mut() {
                     r.fail(m);
+                    types = r.ask_pending();
                 }
+                self.ask_reward_types(out.session, &types);
                 self.reward_changed();
                 return;
             }
@@ -1596,9 +1606,12 @@ impl AppState {
             } else {
                 Msg::new("spirit.line.reward.no_lists")
             };
+            let mut types = Vec::new();
             if let Some(r) = self.reward.as_mut() {
                 r.fail(m);
+                types = r.ask_pending();
             }
+            self.ask_reward_types(out.session, &types);
             self.reward_changed();
             return;
         };
@@ -1615,7 +1628,7 @@ impl AppState {
         let Some(r) = self.reward.as_mut() else {
             return;
         };
-        r.occluded |= read.occluded;
+        r.occluded = read.occluded;
         let types = r.read_scan(
             &read.read,
             read.left_limit,

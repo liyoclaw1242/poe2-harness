@@ -165,3 +165,20 @@ Scope cuts for round 1: uncut-gem level prices, ultrawide, on-screen labels, and
   sits above the name's line).
 - Defaults used: D3 highest total first, D4 merge while the bubble is open, D6 the existing
   `spirit_linger_s` (no new linger).
+- Code review fixes (2026-12-07): types in flight are tracked per session and cleared by each
+  answer or failure, so a new item of an already answered type is still asked for; a type that
+  failed is asked again on the next merged press; only a Remnant row that matches the list replaces
+  a carried holdings list (a chat line or an unknown `N x` line gives "none" and keeps it); Details
+  is rebuilt from the rows (each row's latest text); the occluded note is per press; rows are
+  grouped with the paired cells' line height. A carried list's waiting types are asked only once
+  the read says which panel it is (or at once when the press fails), so a following Remnant result
+  stays within its three types.
+- Known: rows on no list are keyed by their cleaned text, so a misread of the same cell on two
+  presses gives two "not recognised" rows (no fuzzy merge, as for names).
+- Test change outside the fake reader: `reward_app.rs` rp3 expects the prepared width 480 instead of
+  320 (follows edit 1: the read is the left 60%, not 40%). `spirit_app.rs` sp1 leaves
+  `spirit.line.holdings.*` to holdings_app.rs hp6, as it does for `spirit.line.reward.*`.
+- The merge context includes the display currency (with realm, league and reading language): a
+  change of unit starts afresh.
+- Before release: measure the pairing ratios on the owner's first-run screenshots (edit 15) and
+  record them here; change the constants only from that data.
