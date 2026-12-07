@@ -217,8 +217,12 @@ pub struct GridAt {
     pub wrap_step: i32,
 }
 
+/// The spirit window's left edge while the holdings step runs (the right-middle anchor with its
+/// bubble open, 1024×768 runner, observed in CI): the grid ends left of it, or the scan blanks it.
+pub const SPIRIT_LEFT_AT_HOLDINGS: i32 = 460;
+
 pub const HOLDINGS_GRID_AT: GridAt = GridAt {
-    cols: [180, 380],
+    cols: [24, 200],
     top: 300,
     row_step: 80,
     square: 36,

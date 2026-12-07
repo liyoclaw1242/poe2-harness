@@ -1198,17 +1198,19 @@ fn hp8_the_smoke_holdings_step_and_its_checks() {
     assert!(i > r + 1);
     assert_eq!(s[i + 1], "holdings-close");
     assert!(deadline_ms("holdings") > STEP_MS);
-    // the grid lies in the left 60% of a 1024×768 runner, clear of every anchor's spirit;
-    // digits at 20 px or more
+    // the grid lies in the left 60% of a 1024×768 runner, left of the spirit's own window at
+    // that step (the scan blanks it: CI run 47736637080 read "Exal" and "Orb" where it began),
+    // clear of the corner spirits; digits at 20 px or more
     let g = HOLDINGS_GRID_AT;
     assert!(g.digit_px >= 20 && g.name_px > g.digit_px);
     for (col, row, _, lines) in HOLDINGS_GRID {
         let x = g.cols[col];
         let y = g.top + g.row_step * row as i32;
         assert!(
-            x > 16 + 120 + 12 && f64::from(x + g.name_dx + 180) < 1024.0 * 0.6,
+            x >= 16 && x + g.name_dx + 180 < SPIRIT_LEFT_AT_HOLDINGS,
             "{lines:?}"
         );
+        assert!(f64::from(x + g.name_dx + 180) < 1024.0 * 0.6);
         assert!(
             y > 16 + 150 + 12 && y + g.row_step < 768 - 16 - 150 - 12,
             "{lines:?}"
