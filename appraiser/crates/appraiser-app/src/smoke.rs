@@ -207,8 +207,8 @@ pub struct GridAt {
     pub row_step: i32,
     /// The square under the quantity.
     pub square: i32,
-    /// The quantity's font: height and average width (condensed, so four digits fit the tile),
-    /// and the name's font height.
+    /// The quantity's font: height and average width (0: the font's own; a condensed Segoe UI
+    /// read as letters in CI run 47755454493), and the name's font height.
     pub digit_px: i32,
     pub digit_w: i32,
     pub name_px: i32,
@@ -246,8 +246,8 @@ pub const HOLDINGS_GRID_AT: GridAt = GridAt {
     top: 300,
     row_step: 80,
     square: 36,
-    digit_px: 18,
-    digit_w: 5,
+    digit_px: 16,
+    digit_w: 0,
     name_px: 24,
     name_dx: 44,
     name_dy: 8,
@@ -255,11 +255,11 @@ pub const HOLDINGS_GRID_AT: GridAt = GridAt {
     box_dx: 1,
     box_dy: 5,
     box_h: 13,
-    digit_dx: 14,
-    digit_dy: 1,
+    digit_dx: 13,
+    digit_dy: 2,
     digit_top: 4,
-    digit_glyph: 10,
-    digit_adv: 5,
+    digit_glyph: 9,
+    digit_adv: 6,
     gold: (35, 6, 38, 12),
     tier: (28, 24, 33, 32),
 };
