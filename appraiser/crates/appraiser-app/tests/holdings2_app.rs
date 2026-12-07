@@ -574,7 +574,7 @@ fn h2_6_the_smoke_gates_on_tile_quantities_and_the_decoy_geometry() {
         // a wrapped name's digits sit by the whole name (as in the game): half a wrap lower
         let last_top = top + if wrapped { f64::from(g.wrap_step) } else { 0.0 };
         let c = (top + last_top + h) / 2.0;
-        let crop = (left - 2.6 * h, c - 1.25 * h, left - 0.3 * h, c - 0.05 * h);
+        let crop = (left - 2.6 * h, c - 1.25 * h, left - 0.2 * h, c - 0.05 * h);
         let digits = q.to_string().len() as i32;
         let dy = holdings_digit_dy(lines.len());
         assert_eq!(dy, g.digit_dy + if wrapped { g.wrap_step / 2 } else { 0 });

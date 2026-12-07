@@ -358,3 +358,12 @@ the **leftmost** word only (a second word, e.g. "8 4" where the icon leaked, is 
   last line's top + h (wrapped names' digits sit at c − 0.8h … c − 0.4h of the whole name); (3) a
   line beginning with an opening parenthesis is never paired and never a name or tile of its own
   (it only continues a name).
+- Re-eval of 99570bb: (A) the crop's right edge moved again to **left − 0.2h** (a whole "1779"
+  ending 0.43h before its name sat inside the 0.1h edge band through its anti-aliased end; the
+  tier mark it lets in reaches the bottom edge and is dropped); (B) **leftmost run**: after the
+  speck and tier-mark filters, the mask keeps the leftmost component and each next one no more
+  than `LEAK_GAP` **0.25h** after the run so far; anything after a wider gap (an icon sparkle,
+  about 0.25h–0.3h after the number) is dropped, not made unknown. Measured on the synthetic
+  tests: digits 0.05h and 0.1h apart and a gap of exactly 0.25h are kept, a blob 0.3h on is
+  dropped. The game's digit spacing is 0.05h–0.1h, so 0.25h leaves room; a sparkle closer than
+  0.25h would still join the number (owner eval).

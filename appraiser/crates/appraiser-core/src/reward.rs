@@ -724,8 +724,10 @@ pub fn holdings_names(words: &[OcrWord], entries: &[StaticEntry]) -> NameStage {
 
 /// A tile's crop, in name-height units `h` left of the name's left edge…
 pub const TILE_LEFT: f64 = 2.6;
-/// (0.3h, not the evaluation's 0.5h: a four-digit number may end 0.43h before the name.)
-pub const TILE_RIGHT: f64 = 0.3;
+/// (0.2h, not the evaluation's 0.5h: a four-digit number may end 0.43h before the name, and the
+/// edge band must clear its anti-aliased end; the tier mark this lets in is cut by the bottom
+/// edge and dropped.)
+pub const TILE_RIGHT: f64 = 0.2;
 /// …and around the name's centre `c` = (first line's top + last line's top + h) / 2 (the median
 /// `h`, so a descender does not move it; a wrapped name's whole height counts).
 pub const TILE_TOP: f64 = 1.25;
@@ -737,6 +739,9 @@ pub const SPECK: f64 = 0.35;
 /// the icon's tier mark (digits sit above): dropped. Anti-aliased glyph ends are not near-white,
 /// so a cut digit's mask can stop just short of the edge.
 pub const EDGE_NEAR: f64 = 0.1;
+/// Components of a number lie at most this many `h` apart (the game's digits 0.05h–0.1h); a
+/// component after a wider gap (an icon sparkle, about 0.25h–0.3h on) is dropped.
+pub const LEAK_GAP: f64 = 0.25;
 /// A digit's height in `h` (13 px digits under 17 px names), and the share of it a tile's
 /// tallest component must reach for the tile's quantity to count (review edit 7).
 pub const DIGIT_H: f64 = 0.75;
@@ -849,6 +854,9 @@ fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool
     let mut kept = vec![false; w * hh];
     let mut seen = vec![false; w * hh];
     let (mut count, mut tallest, mut edge) = (0usize, 0u32, false);
+    let near = ((EDGE_NEAR * h).round() as usize).max(1);
+    // components that may be digits: (left, right, top, pixels)
+    let mut comps: Vec<(usize, usize, usize, Vec<usize>)> = Vec::new();
     for start in 0..w * hh {
         if !white[start] || seen[start] {
             continue;
@@ -879,7 +887,6 @@ fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool
         if f64::from(tall) < SPECK * h {
             continue;
         }
-        let near = ((EDGE_NEAR * h).round() as usize).max(1);
         // at most `near` columns or rows between the component and the edge
         if bottom + near + 1 >= hh {
             // the tier mark, cut by the crop's bottom
@@ -887,8 +894,23 @@ fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool
         }
         let left = comp.iter().map(|i| i % w).min().unwrap_or(0);
         let right = comp.iter().map(|i| i % w).max().unwrap_or(0);
+        comps.push((left, right, top, comp));
+    }
+    // the number is the leftmost run: components no more than `LEAK_GAP` h apart; anything after
+    // a wider gap is the icon's art (a sparkle), dropped
+    comps.sort_by_key(|c| c.0);
+    let mut run_right: Option<usize> = None;
+    for (left, right, top, comp) in comps {
+        if let Some(r) = run_right {
+            let gap = left.saturating_sub(r + 1);
+            if gap as f64 > LEAK_GAP * h {
+                break;
+            }
+        }
+        run_right = Some(run_right.map_or(right, |r| r.max(right)));
+        let bottom = comp.iter().map(|i| i / w).max().unwrap_or(0);
         edge |= left <= near || top <= near || right + near + 1 >= w;
-        tallest = tallest.max(tall);
+        tallest = tallest.max((bottom - top + 1) as u32);
         for &i in &comp {
             kept[i] = true;
             count += 1;

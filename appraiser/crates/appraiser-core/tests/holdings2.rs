@@ -197,7 +197,7 @@ fn h2_1_crops_mask_scale_and_layout() {
         (
             (l - 2.6 * H) as u32,
             (c - 1.25 * H) as u32,
-            (l - 0.3 * H) as u32,
+            (l - 0.2 * H) as u32,
             (c - 0.05 * H) as u32
         )
     );
@@ -327,7 +327,7 @@ fn edit4_tile_rects_in_capture_pixels_at_each_scale() {
             (
                 (700.0 - 2.6 * 17.0) as u32,
                 (408.5 - 1.25 * 17.0) as u32,
-                (700.0 - 0.3 * 17.0) as u32,
+                (700.0 - 0.2 * 17.0) as u32,
                 (408.5 - 0.05 * 17.0) as u32
             ),
             "{w}x{h}"
@@ -686,21 +686,28 @@ fn one_cell(draw: impl Fn(&mut Image, f64, f64)) -> (NameStage, Mosaic) {
 
 #[test]
 fn fix1_a_four_digit_number_ending_043h_before_the_name_is_whole() {
-    assert_eq!(TILE_RIGHT, 0.3, "the crop ends 0.3h before the name");
-    let (st, m) = one_cell(|img, l, t| {
+    assert_eq!(TILE_RIGHT, 0.2, "the crop ends 0.2h before the name");
+    // four digits with the game's spacing, the last ending 0.43h before the name, with an
+    // anti-aliased (grey) end column as the engine's font draws it
+    let (_, m) = one_cell(|img, l, t| {
         for k in 0..4 {
             let x = l - 2.03 * H + 0.45 * H * k as f64;
             fill(img, x, t - 0.55 * H, x + 0.25 * H, t + 0.2 * H, WHITE);
         }
+        let end = l - 2.03 * H + 0.45 * H * 3.0 + 0.25 * H;
+        fill(
+            img,
+            end,
+            t - 0.55 * H,
+            end + 1.0,
+            t + 0.2 * H,
+            [0x90, 0x90, 0x90],
+        );
     });
     let tile = &m.tiles[0];
-    assert_eq!(
-        tile.rect.x1,
-        (COLS[0] - 0.3 * H) as u32 + (300 - COLS[0] as u32)
-    );
-    assert!(!tile.edge, "{tile:?}");
-    assert_eq!(tile.white, 4 * 5 * 15, "all four digits, the last not cut");
-    let _ = st;
+    assert_eq!(tile.rect.x1, (300.0 - 0.2 * H) as u32);
+    assert!(!tile.edge, "whole and clear of the edge band: {tile:?}");
+    assert_eq!(tile.white, 4 * 5 * 15, "all four digits");
 }
 
 #[test]
@@ -810,4 +817,42 @@ fn fix3_a_parenthesised_line_is_never_a_name_of_its_own() {
     let m = build_mosaic(&img, &st, 1.0, 2600);
     let cells = holdings_cells(&st, Some((&m, &read_tiles(&m, &[]))));
     assert!(!cells.iter().any(|c| c.raw.contains('（')));
+}
+
+#[test]
+fn fix_b_a_leaked_icon_blob_after_a_wide_gap_is_dropped() {
+    assert_eq!(LEAK_GAP, 0.25);
+    // the game's digits are 0.05h–0.1h apart; the icon's sparkle sits about 0.25h–0.3h after the
+    // number. Measured here: digits at 0.05h and 0.1h gaps stay; a blob at 0.3h goes.
+    let digit = |img: &mut Image, x: f64, t: f64, w: f64| {
+        fill(img, x, t - 0.55 * H, x + w * H, t + 0.2 * H, WHITE);
+    };
+    // "8" then a blob 0.3h on
+    let (_, m) = one_cell(|img, l, t| {
+        let x = l - 2.3 * H;
+        digit(img, x, t, 0.4);
+        let bx = x + 0.4 * H + 0.3 * H;
+        fill(img, bx, t - 0.45 * H, bx + 0.4 * H, t + 0.05 * H, WHITE);
+    });
+    assert_eq!(m.tiles[0].white, 8 * 15, "the digit only: {:?}", m.tiles[0]);
+    assert!(!m.tiles[0].edge);
+    // "1779": four digits 0.05h apart (1 px), all kept
+    let (_, m) = one_cell(|img, l, t| {
+        for k in 0..4 {
+            digit(img, l - 2.3 * H + 0.45 * H * k as f64, t, 0.4);
+        }
+    });
+    assert_eq!(m.tiles[0].white, 4 * 8 * 15);
+    // "11": two thin strokes 0.1h apart (2 px), both kept
+    let (_, m) = one_cell(|img, l, t| {
+        digit(img, l - 2.3 * H, t, 0.15);
+        digit(img, l - 2.3 * H + 0.25 * H, t, 0.15);
+    });
+    assert_eq!(m.tiles[0].white, 2 * 3 * 15);
+    // a gap of exactly 0.25h (5 px) still joins
+    let (_, m) = one_cell(|img, l, t| {
+        digit(img, l - 2.3 * H, t, 0.25);
+        digit(img, l - 2.3 * H + 0.5 * H, t, 0.25);
+    });
+    assert_eq!(m.tiles[0].white, 2 * 5 * 15);
 }
