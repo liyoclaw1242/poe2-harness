@@ -3,7 +3,7 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
-## Unreleased
+## 0.3.3
 
 同一個獎勵清單熱鍵（預設 Ctrl+F4）現在也能為通貨交易的「我擁有的」清單標價：按一次，程式讀出每一格的數量與名稱，精靈說出看到幾項、可估價的合計與最多的一項。
 
