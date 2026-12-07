@@ -1505,7 +1505,7 @@ impl AppState {
         self.reward_scan = Some((session, self.now()));
         self.log(LogCategory::Hotkey, "Reward hotkey: scan started");
         std::thread::spawn(move || {
-            let _ = tx.send(reward::scan(&*reader, job));
+            let _ = tx.send(reward::scan(&reader, job));
         });
     }
 

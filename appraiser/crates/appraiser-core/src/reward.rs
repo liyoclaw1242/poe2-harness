@@ -185,7 +185,8 @@ pub struct RowPrice {
 }
 
 /// Quantity × poe.ninja's value of the item (by the static id, then the English name), in the
-/// display unit; `None` when poe.ninja has no line for it or no rate for the unit.
+/// display unit, rounded; `None` when poe.ninja has no line for it or no rate for the unit. The
+/// app no longer uses it (it prices unrounded, holdings round 2); kept for the core RP3 tests.
 pub fn price_row(
     ov: &ExchangeOverview,
     id: &str,
@@ -742,6 +743,11 @@ pub const EDGE_NEAR: f64 = 0.1;
 /// Components of a number lie at most this many `h` apart (the game's digits 0.05h–0.1h); a
 /// component after a wider gap (an icon sparkle, about 0.25h–0.3h on) is dropped.
 pub const LEAK_GAP: f64 = 0.25;
+/// A kept component taller than this many `h` is no digit (art): the tile is unknown.
+pub const MAX_GLYPH: f64 = 1.1 * DIGIT_H;
+/// The tier mark starts at or below `c − TIER_TOP·h`; a component reaching the bottom band from
+/// higher up is a digit joined to art (unknown), never dropped.
+pub const TIER_TOP: f64 = 0.45;
 /// A digit's height in `h` (13 px digits under 17 px names), and the share of it a tile's
 /// tallest component must reach for the tile's quantity to count (review edit 7).
 pub const DIGIT_H: f64 = 0.75;
@@ -857,6 +863,11 @@ fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool
     let near = ((EDGE_NEAR * h).round() as usize).max(1);
     // components that may be digits: (left, right, top, pixels)
     let mut comps: Vec<(usize, usize, usize, Vec<usize>)> = Vec::new();
+    // components dropped as tier marks: (left, right, height); a digit-height one beside the
+    // number means a digit was lost (review 1)
+    let mut dropped: Vec<(usize, usize, usize)> = Vec::new();
+    // the first crop row of the tier zone (c − TIER_TOP·h; the crop starts at c − TILE_TOP·h)
+    let tier_row = ((TILE_TOP - TIER_TOP) * h).floor() as usize;
     for start in 0..w * hh {
         if !white[start] || seen[start] {
             continue;
@@ -887,34 +898,50 @@ fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool
         if f64::from(tall) < SPECK * h {
             continue;
         }
-        // at most `near` columns or rows between the component and the edge
-        if bottom + near + 1 >= hh {
-            // the tier mark, cut by the crop's bottom
-            continue;
-        }
         let left = comp.iter().map(|i| i % w).min().unwrap_or(0);
         let right = comp.iter().map(|i| i % w).max().unwrap_or(0);
+        // at most `near` columns or rows between the component and the edge
+        if bottom + near + 1 >= hh {
+            if top >= tier_row {
+                // the tier mark, cut by the crop's bottom
+                dropped.push((left, right, bottom - top + 1));
+            } else {
+                // reaching the bottom from the digits' rows: a digit joined to art
+                edge = true;
+            }
+            continue;
+        }
         comps.push((left, right, top, comp));
     }
     // the number is the leftmost run: components no more than `LEAK_GAP` h apart; anything after
     // a wider gap is the icon's art (a sparkle), dropped
     comps.sort_by_key(|c| c.0);
-    let mut run_right: Option<usize> = None;
+    let mut run: Option<(usize, usize)> = None;
     for (left, right, top, comp) in comps {
-        if let Some(r) = run_right {
+        if let Some((_, r)) = run {
             let gap = left.saturating_sub(r + 1);
             if gap as f64 > LEAK_GAP * h {
                 break;
             }
         }
-        run_right = Some(run_right.map_or(right, |r| r.max(right)));
+        run = Some(run.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
         let bottom = comp.iter().map(|i| i / w).max().unwrap_or(0);
+        let tall = (bottom - top + 1) as u32;
         edge |= left <= near || top <= near || right + near + 1 >= w;
-        tallest = tallest.max((bottom - top + 1) as u32);
+        // taller than any digit: art
+        edge |= f64::from(tall) > MAX_GLYPH * h;
+        tallest = tallest.max(tall);
         for &i in &comp {
             kept[i] = true;
             count += 1;
         }
+    }
+    // a digit-height component dropped inside or right after the number: a digit was lost
+    if let Some((l, r)) = run {
+        let reach = (LEAK_GAP * h).ceil() as usize;
+        edge |= dropped.iter().any(|&(dl, dr, dh)| {
+            dh as f64 >= DIGIT_ACCEPT * DIGIT_H * h && dl <= r + reach && dr + reach >= l
+        });
     }
     (kept, count, tallest, edge)
 }
@@ -1064,11 +1091,14 @@ pub struct TileRead {
     pub text: Option<String>,
     /// Its quantity, when the tile passes the glyph and edge rules.
     pub qty: Option<u32>,
+    /// Only one of the tile's two copies was read (review 2: against a different panel
+    /// quantity it counts for nothing).
+    pub single: bool,
 }
 
 /// A tile quantity: 1–5 digits, no leading zero; in a tile, which holds nothing but the number,
 /// a lone full-height `l`/`I`/`|` reads as 1 (review edit 7; 7 of 29 sampled cells were "1").
-fn tile_quantity(text: &str) -> Option<u32> {
+pub fn tile_quantity(text: &str) -> Option<u32> {
     let digits: String = text.chars().filter_map(quantity_digit).collect();
     if digits.is_empty() || digits.len() > 5 || digits.starts_with('0') {
         return None;
@@ -1080,7 +1110,7 @@ fn tile_quantity(text: &str) -> Option<u32> {
 /// in; a word whose box reaches into two tiles makes both unknown; words between tiles are
 /// nobody's; per tile only the leftmost word counts. A quantity counts only when the tile's
 /// tallest kept component reaches `DIGIT_ACCEPT` of a digit's height and touches no crop edge.
-pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
+pub fn read_tiles<'a>(mosaic: &Mosaic, words: &'a [OcrWord]) -> Vec<TileRead> {
     let inside = |s: (f64, f64, f64, f64), x: f64, y: f64| {
         x >= s.0 && x < s.0 + s.2 && y >= s.1 && y < s.1 + s.3
     };
@@ -1109,11 +1139,13 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
     // the leftmost token of a copy: its leftmost word joined with the words that follow it
     // closely on its line (the engine may split "1779" into four words; a digit leaked from the
     // icon sits further away and is dropped)
-    let token = |mut ws: Vec<&OcrWord>| -> Option<String> {
+    // the token and the words it took
+    let token_of = |mut ws: Vec<&'a OcrWord>| -> Option<(String, Vec<&'a OcrWord>)> {
         ws.sort_by(|a, b| a.left.total_cmp(&b.left));
         let mut it = ws.into_iter();
         let lead = it.next()?;
         let mut text = lead.text.clone();
+        let mut took = vec![lead];
         let mut last = lead;
         for w in it {
             let h = last.height.max(w.height).max(1.0);
@@ -1123,10 +1155,12 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
                 break;
             }
             text.push_str(&w.text);
+            took.push(w);
             last = w;
         }
-        Some(text)
+        Some((text, took))
     };
+    let token = |ws: Vec<&'a OcrWord>| token_of(ws).map(|t| t.0);
     let digits_of = |t: &str| -> String {
         normalize(t)
             .chars()
@@ -1135,7 +1169,7 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
     };
     // per tile: the reading both copies agree on (one word over both: the same text twice; one
     // copy read: that one; two different readings: none)
-    let first: Vec<Option<String>> = mine
+    let first: Vec<Option<(String, bool)>> = mine
         .into_iter()
         .enumerate()
         .map(|(i, ws)| {
@@ -1153,19 +1187,27 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
             }
             if !over.is_empty() {
                 let mut all = a;
-                all.extend(over);
+                all.extend(over.iter().copied());
                 all.extend(b);
-                let t = digits_of(&token(all)?);
+                // the token must take the word over the line (review 4)
+                let (text, took) = token_of(all)?;
+                if !took
+                    .iter()
+                    .any(|w| over.iter().any(|o| std::ptr::eq(*o, *w)))
+                {
+                    return None;
+                }
+                let t = digits_of(&text);
                 let n = t.chars().count();
                 let (l, r) = t.split_at(t.char_indices().nth(n / 2).map_or(t.len(), |x| x.0));
-                return (n % 2 == 0 && l == r).then(|| l.to_string());
+                return (n % 2 == 0 && l == r).then(|| (l.to_string(), false));
             }
             match (
                 token(a).map(|t| digits_of(&t)),
                 token(b).map(|t| digits_of(&t)),
             ) {
-                (Some(x), Some(y)) => (x == y).then_some(x),
-                (Some(x), None) | (None, Some(x)) => Some(x),
+                (Some(x), Some(y)) => (x == y).then_some((x, false)),
+                (Some(x), None) | (None, Some(x)) => Some((x, true)),
                 (None, None) => None,
             }
         })
@@ -1176,7 +1218,7 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
             if poisoned[i] {
                 return TileRead::default();
             }
-            let Some(text) = first[i].clone() else {
+            let Some((text, single)) = first[i].clone() else {
                 return TileRead::default();
             };
             let t = &mosaic.tiles[i];
@@ -1184,6 +1226,7 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
             TileRead {
                 qty: tile_quantity(&text).filter(|_| ok),
                 text: (!text.is_empty()).then_some(text),
+                single,
             }
         })
         .collect()
@@ -1209,7 +1252,12 @@ pub fn holdings_cells(
         });
         let uncut = matches!(&c.name, CellName::Matched(e) if e.group == "UncutGems");
         let tile_qty = tile.as_ref().and_then(|(_, r)| r.qty).filter(|_| !uncut);
+        // one copy read, against a different panel quantity: neither is trusted (review 2)
+        let single = tile.as_ref().is_some_and(|(_, r)| r.single);
+        let clash =
+            single && tile_qty.is_some() && c.panel_qty.is_some() && tile_qty != c.panel_qty;
         let (qty, source) = match (tile_qty, c.panel_qty) {
+            _ if clash => (None, QtySource::Unknown),
             (Some(q), _) => (Some(q), QtySource::Tile),
             (None, Some(q)) => (Some(q), QtySource::Panel),
             (None, None) => (None, QtySource::Unknown),

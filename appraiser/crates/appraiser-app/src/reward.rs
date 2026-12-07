@@ -498,7 +498,7 @@ impl Reward {
         idx
     }
 
-    /// The sum of the holdings totals that count, rounded for the unit.
+    /// The sum of the holdings totals that count, unrounded (rounded only when shown).
     pub fn holdings_total(&self) -> Option<f64> {
         let ts: Vec<f64> = self.rows.iter().filter_map(Row::counted).collect();
         (!ts.is_empty()).then(|| ts.iter().sum())
@@ -643,7 +643,7 @@ impl Reward {
         // the quantity pass's reading beside the panel read's (round 2), this press only
         for r in &self.rows {
             match &r.reads {
-                Some((Some(p), Some(t))) if p.to_string() != *t => out.push(
+                Some((Some(p), Some(t))) if core::tile_quantity(t) != Some(*p) => out.push(
                     Msg::new("holdings.detail_both")
                         .p("name", &r.name)
                         .p("tile", t)
@@ -705,6 +705,9 @@ pub fn ocr_tag(setting: &str, detected: &str) -> (&'static str, &'static str) {
         _ => ("en", "en-US"),
     }
 }
+
+/// What the scan keeps of its time for loading the lists and answering after the quantity pass.
+pub const SCAN_MARGIN_MS: u64 = 250;
 
 /// Height under which the image is doubled for the recognition (small text reads better).
 pub const SMALL_HEIGHT: u32 = 1200;
@@ -805,7 +808,10 @@ pub struct ScanOutcome {
 /// and the panel decided; for holdings names, one more recognition of a mosaic of digit tiles cut
 /// from the same capture (holdings round 2). No retry, no second capture, at most two reads.
 /// Runs on a thread of its own.
-pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) -> ScanOutcome {
+pub fn scan(
+    reader: &std::sync::Arc<dyn appraiser_shell::platform::ScreenReader>,
+    job: ScanJob,
+) -> ScanOutcome {
     let started = std::time::Instant::now();
     let result = (|| {
         let (mut image, origin) = reader.capture_game(job.game).map_err(ScanFail::Capture)?;
@@ -874,8 +880,27 @@ pub fn scan(reader: &dyn appraiser_shell::platform::ScreenReader, job: ScanJob) 
                     let none = vec![core::TileRead::default(); mosaic.tiles.len()];
                     return Some((mosaic, none));
                 }
+                // on a thread of its own, waited for only until the scan's time is nearly up: a
+                // slow read leaves the panel read's result (review 3); the late answer is dropped
                 let t0 = std::time::Instant::now();
-                let words = reader.read_digits(&mosaic.image, job.tag);
+                let left_ms = READ_TIMEOUT_MS
+                    .saturating_sub(started.elapsed().as_millis() as u64)
+                    .saturating_sub(SCAN_MARGIN_MS);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let image = mosaic.image.clone();
+                let tag = job.tag;
+                {
+                    let reader = reader.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(reader.read_digits(&image, tag));
+                    });
+                }
+                let words = match rx.recv_timeout(std::time::Duration::from_millis(left_ms)) {
+                    Ok(r) => r,
+                    Err(_) => Err(appraiser_shell::platform::ReadError::Failed(
+                        "the quantity pass ran out of time".into(),
+                    )),
+                };
                 tile_ms = Some(t0.elapsed().as_millis() as u64);
                 tiles = placed;
                 #[cfg(feature = "smoke")]

@@ -171,6 +171,9 @@ impl ScreenReader for FakeReader {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.digit_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
+        }
         *self.last_read.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((image.clone(), lang.to_string()));
         if let Some(e) = self

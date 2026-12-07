@@ -1,6 +1,8 @@
 //! Holdings round 2, the evaluation's dev command: `appraiser dev tiles <png> <words.json>
 //! <out-mosaic.png> <out-rects.json>` runs the core name stage and tile builder on a saved
-//! screenshot and word boxes; no screen, no network, writes only the two given paths.
+//! screenshot and word boxes; no screen, no network, writes only the two given paths. Feature
+//! `dev-tools` only (`cargo test -p appraiser-cli --features dev-tools --test dev_tiles`).
+#![cfg(feature = "dev-tools")]
 
 use appraiser_cli::{run, Env};
 use appraiser_net::{FakeClock, Transport};

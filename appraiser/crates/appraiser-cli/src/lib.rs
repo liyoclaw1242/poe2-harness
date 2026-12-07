@@ -92,17 +92,20 @@ enum Cmd {
     Candidates(CandidatesArgs),
     /// Reference data from the official trade endpoints
     Data(DataArgs),
-    /// Development tools (no network)
+    /// Development tools (no network; feature `dev-tools`)
+    #[cfg(feature = "dev-tools")]
     #[command(hide = true)]
     Dev(DevArgs),
 }
 
+#[cfg(feature = "dev-tools")]
 #[derive(Args)]
 struct DevArgs {
     #[command(subcommand)]
     cmd: DevCmd,
 }
 
+#[cfg(feature = "dev-tools")]
 #[derive(Subcommand)]
 enum DevCmd {
     /// Holdings round 2: the quantity pass's tiles for a saved screenshot and its word boxes
@@ -110,6 +113,7 @@ enum DevCmd {
     Tiles(TilesArgs),
 }
 
+#[cfg(feature = "dev-tools")]
 #[derive(Args)]
 struct TilesArgs {
     /// The screenshot (PNG), in the pixels the word boxes are given in
@@ -369,6 +373,7 @@ pub fn run(
         Cmd::Data(a) => match a.cmd {
             DataCmd::Refresh(r) => cmd_refresh(r, &mut io, env),
         },
+        #[cfg(feature = "dev-tools")]
         Cmd::Dev(a) => match a.cmd {
             DevCmd::Tiles(t) => cmd_dev_tiles(t, &mut io, env),
         },
@@ -2600,150 +2605,161 @@ fn cmd_refresh(a: RefreshArgs, io: &mut Io, env: &Env) -> i32 {
 }
 
 // ---------------------------------------------------------------- dev tiles (holdings round 2)
+// Feature `dev-tools` only: `cargo build -p appraiser-cli --features dev-tools`.
 
-/// `appraiser dev tiles`: the same core name stage and tile builder as the app's scan, on a saved
-/// screenshot (scale 1: the word boxes are in its pixels). Reads the two inputs and the cached
-/// static list; writes the mosaic and the rectangles, nothing else.
-fn cmd_dev_tiles(a: TilesArgs, io: &mut Io, env: &Env) -> i32 {
-    let fail = |io: &mut Io, m: String| {
-        say!(io.err, "error: {m}");
-        exit::USAGE
-    };
-    let Some(cache) = cache_dir(env) else {
-        return fail(io, "no cache folder".into());
-    };
-    let entries = match appraiser_data::refresh::load_static(&cache, &a.realm, env.clock.now_ms()).0
-    {
-        Some(l) => l.value,
-        None => {
-            return fail(
-                io,
-                format!(
+#[cfg(feature = "dev-tools")]
+mod dev {
+    use super::*;
+
+    /// `appraiser dev tiles`: the same core name stage and tile builder as the app's scan, on a saved
+    /// screenshot (scale 1: the word boxes are in its pixels). Reads the two inputs and the cached
+    /// static list; writes the mosaic and the rectangles, nothing else.
+    pub(super) fn cmd_dev_tiles(a: TilesArgs, io: &mut Io, env: &Env) -> i32 {
+        let fail = |io: &mut Io, m: String| {
+            say!(io.err, "error: {m}");
+            exit::USAGE
+        };
+        let Some(cache) = cache_dir(env) else {
+            return fail(io, "no cache folder".into());
+        };
+        let entries =
+            match appraiser_data::refresh::load_static(&cache, &a.realm, env.clock.now_ms()).0 {
+                Some(l) => l.value,
+                None => {
+                    return fail(
+                        io,
+                        format!(
                     "no static list for {} in the cache: run `appraiser data refresh --realm {}`",
                     a.realm, a.realm
                 ),
-            )
-        }
-    };
-    let image = match read_png(&a.png) {
-        Ok(i) => i,
-        Err(e) => return fail(io, format!("{}: {e}", a.png.display())),
-    };
-    let words: Vec<serde_json::Value> = match std::fs::read_to_string(&a.words)
-        .map_err(|e| e.to_string())
-        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-    {
-        Ok(w) => w,
-        Err(e) => return fail(io, format!("{}: {e}", a.words.display())),
-    };
-    let num = |v: &serde_json::Value, k: &str| v[k].as_f64().unwrap_or(0.0);
-    let words: Vec<appraiser_core::reward::OcrWord> = words
-        .iter()
-        .enumerate()
-        .map(|(i, w)| appraiser_core::reward::OcrWord {
-            text: w["text"].as_str().unwrap_or_default().to_string(),
-            left: num(w, "left"),
-            top: num(w, "top"),
-            width: num(w, "width"),
-            height: num(w, "height"),
-            line: w["line"].as_u64().map(|l| l as usize).unwrap_or(i),
-        })
-        .collect();
-    let stage = appraiser_core::reward::holdings_names(&words, &entries);
-    let mosaic = appraiser_core::reward::build_mosaic(&image, &stage, 1.0, a.max_dim);
-    let tiles: Vec<serde_json::Value> = mosaic
-        .tiles
-        .iter()
-        .map(|t| {
-            let c = &stage.cells[t.cell];
-            let (name, id) = match &c.name {
-                appraiser_core::reward::CellName::Matched(e) => {
-                    (e.text.clone(), Some(e.id.clone()))
+                    )
                 }
-                appraiser_core::reward::CellName::NameOnly(n)
-                | appraiser_core::reward::CellName::Unrecognised(n) => (n.clone(), None),
             };
-            serde_json::json!({
-                "name": name,
-                "id": id,
-                "panel_qty": c.panel_qty,
-                "rect": [t.rect.x0, t.rect.y0, t.rect.x1, t.rect.y1],
-                "slot": t.slot.map(|s| [s.0, s.1, s.2, s.3]),
-                "mask_ok": t.mask_ok,
-                "edge": t.edge,
-                "tallest": t.tallest,
-                "white": t.white,
+        let image = match read_png(&a.png) {
+            Ok(i) => i,
+            Err(e) => return fail(io, format!("{}: {e}", a.png.display())),
+        };
+        let words: Vec<serde_json::Value> = match std::fs::read_to_string(&a.words)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+        {
+            Ok(w) => w,
+            Err(e) => return fail(io, format!("{}: {e}", a.words.display())),
+        };
+        let num = |v: &serde_json::Value, k: &str| v[k].as_f64().unwrap_or(0.0);
+        let words: Vec<appraiser_core::reward::OcrWord> = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| appraiser_core::reward::OcrWord {
+                text: w["text"].as_str().unwrap_or_default().to_string(),
+                left: num(w, "left"),
+                top: num(w, "top"),
+                width: num(w, "width"),
+                height: num(w, "height"),
+                line: w["line"].as_u64().map(|l| l as usize).unwrap_or(i),
             })
-        })
-        .collect();
-    let rects = serde_json::json!({
-        "h": stage.h,
-        "factor": mosaic.factor,
-        "mosaic": {"width": mosaic.image.width, "height": mosaic.image.height},
-        "digit_min": appraiser_core::reward::DIGIT_ACCEPT * appraiser_core::reward::DIGIT_H * mosaic.h,
-        "tiles": tiles,
-    });
-    if let Err(e) = write_grey_png(&a.out_mosaic, &mosaic.image) {
-        return fail(io, format!("{}: {e}", a.out_mosaic.display()));
-    }
-    let text = serde_json::to_string_pretty(&rects).unwrap_or_default();
-    if let Err(e) = std::fs::write(&a.out_rects, text) {
-        return fail(io, format!("{}: {e}", a.out_rects.display()));
-    }
-    say!(
-        io.out,
-        "{} tiles ({} placed), mosaic {}x{}",
-        mosaic.tiles.len(),
-        mosaic.tiles.iter().filter(|t| t.slot.is_some()).count(),
-        mosaic.image.width,
-        mosaic.image.height
-    );
-    exit::OK
-}
-
-/// A PNG as BGRA pixels (any colour type, 8 or 16 bits).
-fn read_png(p: &std::path::Path) -> Result<appraiser_core::reward::Image, String> {
-    let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
-    let mut dec = png::Decoder::new(std::io::BufReader::new(f));
-    dec.set_transformations(png::Transformations::normalize_to_color8());
-    let mut r = dec.read_info().map_err(|e| e.to_string())?;
-    let mut buf = vec![0; r.output_buffer_size().ok_or("too large")?];
-    let info = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    let (w, h) = (info.width, info.height);
-    let n = match info.color_type {
-        png::ColorType::Rgba => 4,
-        png::ColorType::Rgb => 3,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Grayscale => 1,
-        png::ColorType::Indexed => return Err("indexed colour after expansion".into()),
-    };
-    let mut bgra = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h as usize {
-        let row = &buf[y * info.line_size..];
-        for x in 0..w as usize {
-            let p = &row[x * n..x * n + n];
-            let (r, g, b) = if n >= 3 {
-                (p[0], p[1], p[2])
-            } else {
-                (p[0], p[0], p[0])
-            };
-            bgra.extend_from_slice(&[b, g, r, 255]);
+            .collect();
+        let stage = appraiser_core::reward::holdings_names(&words, &entries);
+        let mosaic = appraiser_core::reward::build_mosaic(&image, &stage, 1.0, a.max_dim);
+        let tiles: Vec<serde_json::Value> = mosaic
+            .tiles
+            .iter()
+            .map(|t| {
+                let c = &stage.cells[t.cell];
+                let (name, id) = match &c.name {
+                    appraiser_core::reward::CellName::Matched(e) => {
+                        (e.text.clone(), Some(e.id.clone()))
+                    }
+                    appraiser_core::reward::CellName::NameOnly(n)
+                    | appraiser_core::reward::CellName::Unrecognised(n) => (n.clone(), None),
+                };
+                serde_json::json!({
+                    "name": name,
+                    "id": id,
+                    "panel_qty": c.panel_qty,
+                    "rect": [t.rect.x0, t.rect.y0, t.rect.x1, t.rect.y1],
+                    "slot": t.slot.map(|s| [s.0, s.1, s.2, s.3]),
+                    "mask_ok": t.mask_ok,
+                    "edge": t.edge,
+                    "tallest": t.tallest,
+                    "white": t.white,
+                })
+            })
+            .collect();
+        let rects = serde_json::json!({
+            "h": stage.h,
+            "factor": mosaic.factor,
+            "mosaic": {"width": mosaic.image.width, "height": mosaic.image.height},
+            "digit_min": appraiser_core::reward::DIGIT_ACCEPT * appraiser_core::reward::DIGIT_H * mosaic.h,
+            "tiles": tiles,
+        });
+        if let Err(e) = write_grey_png(&a.out_mosaic, &mosaic.image) {
+            return fail(io, format!("{}: {e}", a.out_mosaic.display()));
         }
+        let text = serde_json::to_string_pretty(&rects).unwrap_or_default();
+        if let Err(e) = std::fs::write(&a.out_rects, text) {
+            return fail(io, format!("{}: {e}", a.out_rects.display()));
+        }
+        say!(
+            io.out,
+            "{} tiles ({} placed), mosaic {}x{}",
+            mosaic.tiles.len(),
+            mosaic.tiles.iter().filter(|t| t.slot.is_some()).count(),
+            mosaic.image.width,
+            mosaic.image.height
+        );
+        exit::OK
     }
-    Ok(appraiser_core::reward::Image {
-        width: w,
-        height: h,
-        bgra,
-    })
-}
 
-fn write_grey_png(p: &std::path::Path, img: &appraiser_core::reward::Image) -> Result<(), String> {
-    let f = std::fs::File::create(p).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width, img.height);
-    enc.set_color(png::ColorType::Grayscale);
-    enc.set_depth(png::BitDepth::Eight);
-    let grey: Vec<u8> = img.bgra.chunks_exact(4).map(|p| p[0]).collect();
-    enc.write_header()
-        .and_then(|mut w| w.write_image_data(&grey))
-        .map_err(|e| e.to_string())
+    /// A PNG as BGRA pixels (any colour type, 8 or 16 bits).
+    fn read_png(p: &std::path::Path) -> Result<appraiser_core::reward::Image, String> {
+        let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+        let mut dec = png::Decoder::new(std::io::BufReader::new(f));
+        dec.set_transformations(png::Transformations::normalize_to_color8());
+        let mut r = dec.read_info().map_err(|e| e.to_string())?;
+        let mut buf = vec![0; r.output_buffer_size().ok_or("too large")?];
+        let info = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        let (w, h) = (info.width, info.height);
+        let n = match info.color_type {
+            png::ColorType::Rgba => 4,
+            png::ColorType::Rgb => 3,
+            png::ColorType::GrayscaleAlpha => 2,
+            png::ColorType::Grayscale => 1,
+            png::ColorType::Indexed => return Err("indexed colour after expansion".into()),
+        };
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h as usize {
+            let row = &buf[y * info.line_size..];
+            for x in 0..w as usize {
+                let p = &row[x * n..x * n + n];
+                let (r, g, b) = if n >= 3 {
+                    (p[0], p[1], p[2])
+                } else {
+                    (p[0], p[0], p[0])
+                };
+                bgra.extend_from_slice(&[b, g, r, 255]);
+            }
+        }
+        Ok(appraiser_core::reward::Image {
+            width: w,
+            height: h,
+            bgra,
+        })
+    }
+
+    fn write_grey_png(
+        p: &std::path::Path,
+        img: &appraiser_core::reward::Image,
+    ) -> Result<(), String> {
+        let f = std::fs::File::create(p).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width, img.height);
+        enc.set_color(png::ColorType::Grayscale);
+        enc.set_depth(png::BitDepth::Eight);
+        let grey: Vec<u8> = img.bgra.chunks_exact(4).map(|p| p[0]).collect();
+        enc.write_header()
+            .and_then(|mut w| w.write_image_data(&grey))
+            .map_err(|e| e.to_string())
+    }
 }
+#[cfg(feature = "dev-tools")]
+use dev::cmd_dev_tiles;

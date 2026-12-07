@@ -646,3 +646,140 @@ fn h2_6_the_smoke_gates_on_tile_quantities_and_the_decoy_geometry() {
     assert!(!passed(&cs), "a panel-sourced quantity fails the gate");
     assert!(cs.iter().any(|c| c.detail.contains("Panel")), "{cs:?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Code review (Fable) of 5b9b068
+
+#[test]
+fn review3_a_slow_panel_read_skips_the_quantity_pass() {
+    let (img, words) = picker(&GRID, true, &[(0, 0, "56")]);
+    let mut reader = reader_for(img, words, &["56", "1779", "3", "5"]);
+    reader.delay_ms = 2_100;
+    let mut r = rig("slowpanel", reader);
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    let rw = r.app.reward().unwrap();
+    assert_eq!(rw.status, appraiser_app::reward::Status::Read);
+    assert_eq!(r.reader.reads.load(Ordering::SeqCst), 1, "no second read");
+    assert!(rows(&r.app).contains(&(Some(56), "混沌石".into(), QtySource::Panel)));
+}
+
+#[test]
+fn review3_a_quantity_pass_overrunning_the_scan_time_keeps_the_panel_result() {
+    let (img, words) = picker(&GRID, true, &[(0, 0, "56")]);
+    let mut reader = reader_for(img, words, &["56", "1779", "3", "5"]);
+    reader.delay_ms = 1_600;
+    let mut r = rig("overrun", reader);
+    let t0 = Instant::now();
+    r.app.hotkey_slot_pressed(HotkeySlot::Reward);
+    settle(&mut r.app);
+    assert!(
+        t0.elapsed()
+            < Duration::from_millis(u64::from(appraiser_app::reward::READ_TIMEOUT_MS as u32)),
+        "answered within the scan's time: {:?}",
+        t0.elapsed()
+    );
+    let rw = r.app.reward().unwrap();
+    assert_eq!(
+        rw.status,
+        appraiser_app::reward::Status::Read,
+        "the press does not fail"
+    );
+    assert_eq!(rw.panel, Panel::Holdings);
+    assert_eq!(
+        r.reader.digit_reads.load(Ordering::SeqCst),
+        1,
+        "the second read was started"
+    );
+    let got = rows(&r.app);
+    assert!(
+        got.contains(&(Some(56), "混沌石".into(), QtySource::Panel)),
+        "{got:?}"
+    );
+    let log = std::fs::read_to_string(r.settings_dir.join("tray.log")).unwrap_or_default();
+    assert!(log.contains("quantity pass failed"), "{log}");
+}
+
+#[test]
+fn review2_7_details_both_by_quantity_not_text() {
+    let mut r = Reward::scanning(1, "exalted");
+    r.apply(
+        PanelRead::Holdings(vec![
+            cellq(
+                Some(1),
+                "chaos",
+                "混沌石",
+                "Currency",
+                QtySource::Tile,
+                Some("l"),
+                Some(1),
+            ),
+            cellq(
+                None,
+                "aug",
+                "增幅石",
+                "Currency",
+                QtySource::Unknown,
+                Some("56"),
+                Some(50),
+            ),
+        ]),
+        &[],
+        &[],
+        Prices::NoRealm,
+    );
+    let notes: Vec<String> = r
+        .detail_notes("en")
+        .iter()
+        .map(|m| i18n::text("en", m).0)
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n == "混沌石: the quantity pass read l"),
+        "{notes:?}"
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|n| n.contains("混沌石: the quantity pass read l; the screen")),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n == "增幅石: the quantity pass read 56; the screen read 50"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn review6_remnant_best_compares_unrounded_totals() {
+    // two rows whose totals both show as "10 exalted": the larger unrounded one is the best
+    const TENS: &str = r#"{"core":{"primary":"divine","rates":{"exalted":400},"items":[]},
+     "lines":[{"id":"regal","primaryValue":0.02575},{"id":"alch","primaryValue":0.026}]}"#;
+    let tw = appraiser_data::testpack::static_entries("tw");
+    let line = |text: &str, top: f64| OcrLine {
+        text: text.into(),
+        left: 40.0,
+        top,
+        width: 100.0,
+        height: 24.0,
+    };
+    let mut r = Reward::scanning(1, "exalted");
+    r.read(
+        &[line("1x 富豪石", 60.0), line("1x 點金石", 100.0)],
+        999.0,
+        &tw,
+        &[],
+        Prices::Priced,
+    );
+    r.overview(
+        "Currency",
+        &appraiser_core::ninja::parse_exchange_overview(TENS).unwrap(),
+    );
+    let v = r.view_json("en");
+    assert_eq!(v["rows"][0]["value"], "10 exalted");
+    assert_eq!(v["rows"][1]["value"], "10 exalted");
+    assert_eq!(r.best(), Some(1), "10.4 over 10.3, not the first on screen");
+}

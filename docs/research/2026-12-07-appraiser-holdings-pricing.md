@@ -367,3 +367,17 @@ the **leftmost** word only (a second word, e.g. "8 4" where the icon leaked, is 
   tests: digits 0.05h and 0.1h apart and a gap of exactly 0.25h are kept, a blob 0.3h on is
   dropped. The game's digit spacing is 0.05h–0.1h, so 0.25h leaves room; a sparkle closer than
   0.25h would still join the number (owner eval).
+- Code review (Fable) of 5b9b068, fixes: (1) a component reaching the bottom band counts as the
+  tier mark only when its top is in the tier zone (at or below c − 0.45h); one reaching it from
+  the digits' rows is a digit joined to art and makes the tile unknown, as does a digit-height
+  dropped component inside or within 0.25h of the number, and a kept component taller than
+  1.1 × 0.75h; (2) one copy read alone, against a different panel quantity → unknown (Details
+  shows both); (3) the second read runs on its own thread and is waited for only until the scan's
+  time is nearly up (`READ_TIMEOUT_MS` less 250 ms); a slow read leaves the panel result, the late
+  answer is dropped; (4) a word over both copies counts only when it is in the token; (6) Remnant
+  `best()` now compares unrounded totals (two rows both shown as "10 exalted": the larger
+  unrounded is the best, pinned by `review6_remnant_best_compares_unrounded_totals`; on screen
+  order before); (7) `core::price_row` kept for the core RP3 tests only, Details compares the
+  two readings by quantity; (8) `appraiser dev tiles` and its png dependency are behind
+  appraiser-cli's `dev-tools` feature (`cargo build -p appraiser-cli --features dev-tools`); the CI
+  check job lints and tests it, release builds do not enable it.

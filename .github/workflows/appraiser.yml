@@ -109,6 +109,12 @@ jobs:
           --skip ti9_d8_production_local_rule_agrees_with_d7
           --skip cf2_bases_export_sub_type_and_quarterstaves_map
           --skip d10_luajit_pack_equals_the_lua54_hashes
+      # holdings round 2: the evaluation's dev command, behind appraiser-cli's `dev-tools` feature
+      # (no release build enables it)
+      - name: Dev tools
+        run: |
+          cargo clippy -p appraiser-cli --features dev-tools --all-targets -- -D warnings
+          cargo test -p appraiser-cli --features dev-tools --test dev_tiles
       - name: Self-test
         run: cargo run -p appraiser-app --bin appraiser-tray -- --self-test
 

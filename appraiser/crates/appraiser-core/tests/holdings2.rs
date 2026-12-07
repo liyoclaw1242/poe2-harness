@@ -178,6 +178,24 @@ fn answer(m: &Mosaic, st: &NameStage, texts: &[(&str, &str)]) -> Vec<OcrWord> {
         .collect()
 }
 
+/// As `answer`, read in both copies of each tile.
+fn answer_both(m: &Mosaic, st: &NameStage, texts: &[(&str, &str)]) -> Vec<OcrWord> {
+    let mut out = answer(m, st, texts);
+    let second: Vec<OcrWord> = texts
+        .iter()
+        .zip(out.iter())
+        .map(|((id, _), w)| {
+            let (_, t) = tile_of(m, st, id).unwrap();
+            OcrWord {
+                left: w.left + t.copy_dx,
+                ..w.clone()
+            }
+        })
+        .collect();
+    out.extend(second);
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // H2-1
 
@@ -537,7 +555,9 @@ fn h2_3_the_tile_wins_over_the_panel_read_and_the_panel_read_fills_a_gap() {
     }
     let st = holdings_names(&words, &tw());
     let m = build_mosaic(&img, &st, 1.0, 2600);
-    let reads = read_tiles(&m, &answer(&m, &st, &[("chaos", "56")]));
+    // both copies read "56" (one copy alone against "50" would be unknown: review 2)
+    let ans = answer_both(&m, &st, &[("chaos", "56")]);
+    let reads = read_tiles(&m, &ans);
     let cells = holdings_cells(&st, Some((&m, &reads)));
     let chaos = &cells[0];
     assert_eq!((chaos.qty, chaos.source), (Some(56), QtySource::Tile));
@@ -855,4 +875,144 @@ fn fix_b_a_leaked_icon_blob_after_a_wide_gap_is_dropped() {
         digit(img, l - 2.3 * H + 0.5 * H, t, 0.25);
     });
     assert_eq!(m.tiles[0].white, 2 * 5 * 15);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Code review (Fable) of 5b9b068
+
+#[test]
+fn review1_a_digit_merged_with_art_into_the_bottom_band_makes_the_tile_unknown() {
+    // "27": the 7 joined to near-white art running down into the bottom band; dropping it as a
+    // tier mark would read "2"
+    let (_, m) = one_cell(|img, l, t| {
+        for k in 0..2 {
+            let x = l - 2.4 * H + 0.45 * H * k as f64;
+            fill(img, x, t - 0.55 * H, x + 0.25 * H, t + 0.2 * H, WHITE);
+        }
+        let x = l - 2.4 * H + 0.45 * H;
+        fill(img, x, t + 0.2 * H, x + 0.1 * H, t + 0.6 * H, WHITE);
+    });
+    assert!(
+        m.tiles[0].edge,
+        "unknown, never a shorter number: {:?}",
+        m.tiles[0]
+    );
+}
+
+#[test]
+fn review1_a_dropped_middle_digit_makes_the_tile_unknown() {
+    // "1779" whose second digit is joined to art reaching the bottom: never "1"
+    let (_, m) = one_cell(|img, l, t| {
+        for k in 0..4 {
+            let x = l - 2.03 * H + 0.45 * H * k as f64;
+            fill(img, x, t - 0.55 * H, x + 0.25 * H, t + 0.2 * H, WHITE);
+        }
+        let x = l - 2.03 * H + 0.45 * H;
+        fill(img, x, t + 0.2 * H, x + 0.1 * H, t + 0.6 * H, WHITE);
+    });
+    assert!(m.tiles[0].edge, "{:?}", m.tiles[0]);
+}
+
+#[test]
+fn review1_the_tier_mark_still_drops_and_a_too_tall_component_is_unknown() {
+    // the tier mark of a high-tier icon (from c − 0.33h down) beside a 2-digit and a 1-digit number
+    for digits in [2usize, 1] {
+        let (_, m) = one_cell(|img, l, t| {
+            for k in 0..digits {
+                let x = l - 2.4 * H + 0.45 * H * k as f64;
+                fill(img, x, t - 0.55 * H, x + 0.25 * H, t + 0.2 * H, WHITE);
+            }
+            let c = t + H / 2.0;
+            for x in [l - 0.55 * H, l - 0.37 * H] {
+                fill(img, x, c - 0.33 * H, x + 0.1 * H, c + 0.6 * H, WHITE);
+            }
+        });
+        assert!(
+            !m.tiles[0].edge && m.tiles[0].white == digits * 5 * 15,
+            "{digits}"
+        );
+    }
+    // a white stroke taller than 1.1 digit heights is no digit
+    assert!((MAX_GLYPH - 1.1 * DIGIT_H).abs() < 1e-9);
+    let (_, m) = one_cell(|img, l, t| {
+        let x = l - 2.4 * H;
+        fill(img, x, t - 0.7 * H, x + 0.25 * H, t + 0.25 * H, WHITE);
+    });
+    assert!(m.tiles[0].edge, "{:?}", m.tiles[0]);
+}
+
+#[test]
+fn review2_one_copy_read_against_a_different_panel_quantity_is_unknown() {
+    let (img, mut words) = scrolled();
+    // the panel read saw "50" beside the chaos orbs
+    let line = words.iter().map(|w| w.line + 1).max().unwrap();
+    words.push(OcrWord {
+        text: "50".into(),
+        left: COLS[0] - 2.4 * H,
+        top: ROWS[0] - 0.55 * H,
+        width: 0.9 * H,
+        height: 0.75 * H,
+        line,
+    });
+    let st = holdings_names(&words, &tw());
+    let m = build_mosaic(&img, &st, 1.0, 2600);
+    // only the first copy read, as "56"
+    let reads = read_tiles(&m, &answer(&m, &st, &[("chaos", "56")]));
+    let cells = holdings_cells(&st, Some((&m, &reads)));
+    let chaos = &cells[0];
+    assert_eq!((chaos.qty, chaos.source), (None, QtySource::Unknown));
+    assert_eq!(
+        (chaos.panel_qty, chaos.tile_text.as_deref()),
+        (Some(50), Some("56")),
+        "both for Details"
+    );
+    // both copies read "56": the tile wins
+    let (i, t) = tile_of(&m, &st, "chaos").unwrap();
+    let mut two = answer(&m, &st, &[("chaos", "56")]);
+    let mut b = two[0].clone();
+    b.left += t.copy_dx;
+    two.push(b);
+    let reads = read_tiles(&m, &two);
+    assert!(!reads[i].single);
+    let cells = holdings_cells(&st, Some((&m, &reads)));
+    assert_eq!((cells[0].qty, cells[0].source), (Some(56), QtySource::Tile));
+    // one copy read and no panel quantity: the reading stands
+    let st2 = holdings_names(&scrolled().1, &tw());
+    let m2 = build_mosaic(&img, &st2, 1.0, 2600);
+    let reads = read_tiles(&m2, &answer(&m2, &st2, &[("chaos", "56")]));
+    assert!(reads[tile_of(&m2, &st2, "chaos").unwrap().0].single);
+    let cells = holdings_cells(&st2, Some((&m2, &reads)));
+    assert_eq!(cells[0].qty, Some(56));
+}
+
+#[test]
+fn review4_a_word_over_both_copies_counts_only_inside_the_token() {
+    let (img, words) = scrolled();
+    let st = holdings_names(&words, &tw());
+    let m = build_mosaic(&img, &st, 1.0, 2600);
+    let (i, t) = tile_of(&m, &st, "aug").unwrap();
+    let s = t.slot.unwrap();
+    let h = s.3 * 0.6;
+    let w = |text: &str, left: f64, width: f64| OcrWord {
+        text: text.into(),
+        left,
+        top: s.1 + s.3 * 0.2,
+        width,
+        height: h,
+        line: 0,
+    };
+    // the token is "44" (two close words left of the line); the word over the line, "77", lies
+    // after a wide gap and is not in it: the token says nothing about both copies
+    let ws = vec![
+        w("4", s.0 + 2.0, 0.3 * h),
+        w("4", s.0 + 2.0 + 0.35 * h, 0.3 * h),
+        w("77", t.mid - 0.2 * h, 0.4 * h),
+    ];
+    assert_eq!(read_tiles(&m, &ws)[i].qty, None);
+}
+
+#[test]
+fn review7_details_compares_by_quantity() {
+    assert_eq!(tile_quantity("l2"), Some(12));
+    assert_eq!(tile_quantity("05"), None);
 }
