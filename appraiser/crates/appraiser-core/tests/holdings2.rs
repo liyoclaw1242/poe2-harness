@@ -165,11 +165,12 @@ fn answer(m: &Mosaic, st: &NameStage, texts: &[(&str, &str)]) -> Vec<OcrWord> {
         .map(|(id, text)| {
             let (_, t) = tile_of(m, st, id).unwrap_or_else(|| panic!("no tile for {id}"));
             let s = t.slot.unwrap_or_else(|| panic!("{id} not placed"));
+            // inside the first copy (left of the line between the copies)
             OcrWord {
                 text: text.to_string(),
-                left: s.0 + s.2 * 0.05,
+                left: s.0 + 2.0,
                 top: s.1 + s.3 * 0.2,
-                width: s.2 * 0.3,
+                width: t.mid - s.0 - 4.0,
                 height: s.3 * 0.6,
                 line: 0,
             }
@@ -209,10 +210,15 @@ fn h2_1_crops_mask_scale_and_layout() {
     let (cw, ch) = (t.rect.x1 - t.rect.x0, t.rect.y1 - t.rect.y0);
     assert_eq!(m.factor, 4.0);
     let s = t.slot.unwrap();
-    // each tile twice, side by side (Windows' engine skips a lone glyph; CI run 47757063359)
+    // each tile twice: the second copy right after the first's ink, half a glyph height on
+    // (Windows' engine skips a lone glyph, CI runs 47757063359 and 47760455514)
     let tw = f64::from(cw) * 4.0;
     let th = f64::from(ch) * 4.0;
     assert_eq!((s.2, s.3), (2.0 * tw + COPY_GAP * th, th));
+    // the chaos tile's ink: two bars over crop x 4 to 17 (14 px), 15 px tall
+    let glyph = 15.0 * 4.0;
+    assert_eq!(t.copy_dx, 14.0 * 4.0 + COPY_GAP * glyph);
+    assert_eq!(t.mid, s.0 + 18.0 * 4.0 + COPY_GAP * glyph / 2.0);
     let placed: Vec<&Tile> = m.tiles.iter().filter(|t| t.slot.is_some()).collect();
     assert!(placed.len() >= 7, "{}", placed.len());
     let gap = s.3;
@@ -232,12 +238,8 @@ fn h2_1_crops_mask_scale_and_layout() {
     let bx = s.0 + ((l - 2.4 * H) - f64::from(t.rect.x0) + 2.0) * 4.0;
     let by = s.1 + ((top - 0.55 * H) - f64::from(t.rect.y0) + 5.0) * 4.0;
     assert_eq!(px(bx, by), 0, "the digit: black");
-    assert_eq!(px(bx + tw + COPY_GAP * th, by), 0, "the second copy");
-    assert_eq!(
-        px(s.0 + tw + COPY_GAP * th / 2.0, by),
-        255,
-        "white between the copies"
-    );
+    assert_eq!(px(bx + t.copy_dx, by), 0, "the second copy");
+    assert_eq!(px(t.mid, by), 255, "white between the copies");
     assert!(m.image.width <= 4000 && m.image.height <= 4000);
     // tiles: matched names (never an uncut gem) and the unknown name at a column's edge; the
     // centred header gets none
@@ -367,22 +369,13 @@ fn h2_2_tile_words_to_quantities() {
             ("chaos", "56"),
             ("aug", "1779"),
             ("divine", "l"),
-            ("runic-alloy", "3 8"),
+            ("runic-alloy", "3"),
             ("omen-of-refreshment", "4"),
             ("essence-of-the-body", "12"),
             ("神秘碎片", "4"),
             ("preserved-jawbone", "05"),
         ],
     );
-    // "3 8": two words in one tile, the leftmost counts
-    let i = ans.iter().position(|w| w.text == "3 8").unwrap();
-    let mut second = ans[i].clone();
-    ans[i].text = "3".into();
-    ans[i].width /= 3.0;
-    second.text = "8".into();
-    second.left += second.width * 0.7;
-    second.width /= 3.0;
-    ans.push(second);
     // a word between two tiles is nobody's
     ans.push(OcrWord {
         text: "99".into(),
@@ -404,7 +397,7 @@ fn h2_2_tile_words_to_quantities() {
         Some(1),
         "a lone full-height l in a tile is 1"
     );
-    assert_eq!(q("runic-alloy").0, Some(3), "the leftmost word only");
+    assert_eq!(q("runic-alloy").0, Some(3));
     assert_eq!(
         q("omen-of-refreshment").0,
         None,
@@ -596,35 +589,44 @@ fn edit11_small_amounts_keep_two_significant_digits() {
 
 #[test]
 fn h2_2_digits_split_into_words_join_a_far_word_does_not() {
-    // Windows' engine may give "1779" as four words; a leaked icon digit sits far right ("8 4")
+    // Windows' engine may give "1779" as four words; a digit leaked from the icon sits further
+    // right ("8 4"); each read in both copies, as the engine sees them
     let (img, words) = scrolled();
     let st = holdings_names(&words, &tw());
     let m = build_mosaic(&img, &st, 1.0, 2600);
-    let word = |i: usize, text: &str, x: f64| {
-        let s = m.tiles[i].slot.unwrap();
-        OcrWord {
-            text: text.into(),
-            left: s.0 + x,
-            top: s.1 + s.3 * 0.2,
-            width: s.3 * 0.25,
-            height: s.3 * 0.6,
-            line: 0,
+    let (aug, t) = tile_of(&m, &st, "aug").unwrap();
+    let s = t.slot.unwrap();
+    let h = s.3 * 0.6;
+    let both = |parts: &[(&str, f64)]| -> Vec<OcrWord> {
+        let mut out = Vec::new();
+        for dx in [0.0, t.copy_dx] {
+            for (text, x) in parts {
+                out.push(OcrWord {
+                    text: text.to_string(),
+                    left: s.0 + dx + x,
+                    top: s.1 + s.3 * 0.2,
+                    width: h * 0.4,
+                    height: h,
+                    line: 0,
+                });
+            }
         }
+        out
     };
-    let (aug, _) = tile_of(&m, &st, "aug").unwrap();
-    let (chaos, _) = tile_of(&m, &st, "chaos").unwrap();
-    let h = m.tiles[aug].slot.unwrap().3;
-    let ans = vec![
-        word(aug, "I", 4.0),
-        word(aug, "7", 4.0 + 0.3 * h),
-        word(aug, "7", 4.0 + 0.6 * h),
-        word(aug, "9", 4.0 + 0.9 * h),
-        word(chaos, "8", 4.0),
-        word(chaos, "4", 4.0 + 1.2 * h),
-    ];
-    let reads = read_tiles(&m, &ans);
-    assert_eq!(reads[aug].qty, Some(1779), "{:?}", reads[aug]);
-    assert_eq!(reads[chaos].qty, Some(8), "{:?}", reads[chaos]);
+    let split = both(&[
+        ("I", 4.0),
+        ("7", 4.0 + 0.5 * h),
+        ("7", 4.0 + h),
+        ("9", 4.0 + 1.5 * h),
+    ]);
+    assert!(
+        split.iter().take(4).all(|w| w.left + w.width < t.mid),
+        "inside the first copy"
+    );
+    assert_eq!(read_tiles(&m, &split)[aug].qty, Some(1779));
+    let leak = both(&[("8", 4.0), ("4", 4.0 + 1.2 * h)]);
+    assert!(leak[1].left + leak[1].width < t.mid);
+    assert_eq!(read_tiles(&m, &leak)[aug].qty, Some(8));
 }
 
 #[test]
@@ -634,7 +636,7 @@ fn h2_2_the_two_copies_of_a_tile_must_agree() {
     let m = build_mosaic(&img, &st, 1.0, 2600);
     let (i, t) = tile_of(&m, &st, "chaos").unwrap();
     let s = t.slot.unwrap();
-    let half = (s.2 - COPY_GAP * s.3) / 2.0;
+    let half = t.mid - s.0;
     let w = |text: &str, left: f64, width: f64| OcrWord {
         text: text.into(),
         left,
@@ -644,15 +646,15 @@ fn h2_2_the_two_copies_of_a_tile_must_agree() {
         line: 0,
     };
     let a = |text: &str| w(text, s.0 + 4.0, half * 0.4);
-    let b = |text: &str| w(text, s.0 + half + COPY_GAP * s.3 + 4.0, half * 0.4);
+    let b = |text: &str| w(text, t.mid + 4.0, half * 0.4);
     let q = |ws: Vec<OcrWord>| read_tiles(&m, &ws)[i].qty;
     assert_eq!(q(vec![a("3"), b("3")]), Some(3), "both copies agree");
     assert_eq!(q(vec![b("3")]), Some(3), "only the second copy read");
     assert_eq!(q(vec![a("3"), b("8")]), None, "the copies disagree");
     // one word over both copies: the same text twice, or nothing
-    assert_eq!(q(vec![w("33", s.0 + 4.0, s.2 * 0.9)]), Some(3));
-    assert_eq!(q(vec![w("3 3", s.0 + 4.0, s.2 * 0.9)]), Some(3));
-    assert_eq!(q(vec![w("1212", s.0 + 4.0, s.2 * 0.9)]), Some(12));
-    assert_eq!(q(vec![w("38", s.0 + 4.0, s.2 * 0.9)]), None);
-    assert_eq!(COPY_GAP, 0.25);
+    assert_eq!(q(vec![w("33", s.0 + 4.0, 2.0 * half)]), Some(3));
+    assert_eq!(q(vec![w("3 3", s.0 + 4.0, 2.0 * half)]), Some(3));
+    assert_eq!(q(vec![w("1212", s.0 + 4.0, 2.0 * half)]), Some(12));
+    assert_eq!(q(vec![w("38", s.0 + 4.0, 2.0 * half)]), None);
+    assert_eq!(COPY_GAP, 0.5);
 }

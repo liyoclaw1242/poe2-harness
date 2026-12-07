@@ -420,7 +420,7 @@ impl Platform for FakePlatform {
 }
 
 /// The dark areas of a black-on-white image in reading order: bands of rows with ink, then
-/// within each band runs of columns with ink, runs closer than half the band's height
+/// within each band runs of columns with ink, runs closer than 0.4 of the band's height
 /// joined (the fake quantity pass: one box per copy of a tile).
 fn ink_boxes(img: &appraiser_core::reward::Image) -> Vec<(u32, u32, u32, u32)> {
     let ink = |x: u32, y: u32| img.bgra[((y * img.width + x) * 4) as usize] < 128;
@@ -450,7 +450,7 @@ fn ink_boxes(img: &appraiser_core::reward::Image) -> Vec<(u32, u32, u32, u32)> {
                 x += 1;
             }
             match runs.last_mut() {
-                Some(last) if 2 * (l - last.1) < band => last.1 = x,
+                Some(last) if 5 * (l - last.1) < 2 * band => last.1 = x,
                 _ => runs.push((l, x)),
             }
         }

@@ -735,10 +735,12 @@ pub const MAX_TILES: usize = 60;
 pub const MOSAIC_MIN: u32 = 40;
 /// Words of one tile closer than this share of their height are one token.
 pub const TILE_JOIN: f64 = 0.5;
-/// Each tile is drawn twice side by side, this share of a tile's height apart: Windows' engine
-/// skips a lone glyph (CI run 47757063359 read "12" and "1779" but no single digit), and a
-/// single digit drawn twice is two glyphs. The two readings must agree.
-pub const COPY_GAP: f64 = 0.25;
+/// Each tile is drawn twice, the second copy this many glyph heights after the first's ink:
+/// Windows' engine skips a lone glyph (CI runs 47757063359 and 47760455514 read "12" and "1779"
+/// but no single digit, even with the copy a crop's width away), and a single digit with its copy
+/// close by is two neighbouring glyphs. The two readings must agree. The slot reserves this many
+/// tile heights between the copies.
+pub const COPY_GAP: f64 = 0.5;
 
 /// A near-white, low-saturation pixel: the quantity's colour, not the icon's art.
 pub fn near_white(b: u8, g: u8, r: u8) -> bool {
@@ -791,6 +793,10 @@ pub struct Tile {
     /// Where it lies in the mosaic (x, y, width, height), both copies; `None`: not placed
     /// (empty).
     pub slot: Option<(f64, f64, f64, f64)>,
+    /// The second copy's offset from the first, and the line between the two copies' ink, in
+    /// mosaic pixels (0 when not placed).
+    pub copy_dx: f64,
+    pub mid: f64,
 }
 
 /// The tiles and the mosaic image to read (in memory only; never logged or carried out of the
@@ -895,6 +901,8 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
             mask_ok: white > 0,
             edge,
             slot: None,
+            copy_dx: 0.0,
+            mid: 0.0,
         });
         masks.push(mask);
     }
@@ -930,7 +938,7 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
     if big > f64::from(max_dim.max(MOSAIC_MIN)) {
         k *= f64::from(max_dim.max(MOSAIC_MIN)) / big;
     }
-    let (tw, th, sw) = (f64::from(cw) * k, f64::from(ch) * k, slot_w(k));
+    let (th, sw) = (f64::from(ch) * k, slot_w(k));
     let mw = (span_w(k).floor() as u32).clamp(MOSAIC_MIN, max_dim.max(MOSAIC_MIN));
     let mh = (span_h(k).floor() as u32).clamp(MOSAIC_MIN, max_dim.max(MOSAIC_MIN));
     let mut out = vec![255u8; (mw * mh * 4) as usize];
@@ -945,6 +953,16 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
             (t.rect.y1 - t.rect.y0) as usize,
         );
         let m = &masks[ti];
+        // the ink's columns: the copy follows the first copy's ink
+        let cols_ink: Vec<usize> = (0..w).filter(|&x| (0..hh).any(|y| m[y * w + x])).collect();
+        let (ix0, ix1) = (
+            *cols_ink.first().unwrap_or(&0),
+            *cols_ink.last().unwrap_or(&0),
+        );
+        let gap = COPY_GAP * f64::from(t.tallest) * k;
+        t.copy_dx = (ix1 + 1 - ix0) as f64 * k + gap;
+        t.mid = sx + (ix1 + 1) as f64 * k + gap / 2.0;
+        let copy_dx = t.copy_dx;
         let at = |x: i64, y: i64| -> f64 {
             if x < 0 || y < 0 || x >= w as i64 || y >= hh as i64 {
                 0.0
@@ -971,13 +989,15 @@ pub fn build_mosaic(image: &Image, stage: &NameStage, scale: f64, max_dim: u32) 
                     + at(x0, y0 + 1) * (1.0 - ax) * ay
                     + at(x0 + 1, y0 + 1) * ax * ay;
                 let g = (255.0 * (1.0 - v)).round() as u8;
-                for copy in [sx, sx + tw + COPY_GAP * th] {
+                // the copies overlap in white only: the darker pixel wins
+                for copy in [sx, sx + copy_dx] {
                     let (ox, oy) = (copy as u32 + px, sy as u32 + py);
                     if ox >= mw || oy >= mh {
                         continue;
                     }
                     let i = ((oy * mw + ox) * 4) as usize;
-                    out[i..i + 4].copy_from_slice(&[g, g, g, 255]);
+                    let v = out[i].min(g);
+                    out[i..i + 4].copy_from_slice(&[v, v, v, 255]);
                 }
             }
         }
@@ -1076,9 +1096,8 @@ pub fn read_tiles(mosaic: &Mosaic, words: &[OcrWord]) -> Vec<TileRead> {
         .into_iter()
         .enumerate()
         .map(|(i, ws)| {
-            let s = mosaic.tiles[i].slot?;
-            let half = (s.2 - COPY_GAP * s.3) / 2.0;
-            let mid = s.0 + half + COPY_GAP * s.3 / 2.0;
+            mosaic.tiles[i].slot?;
+            let mid = mosaic.tiles[i].mid;
             let (mut a, mut b, mut over) = (Vec::new(), Vec::new(), Vec::new());
             for w in ws {
                 if w.left < mid && w.left + w.width > mid {
