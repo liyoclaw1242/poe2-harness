@@ -518,6 +518,8 @@ pub struct NameCell {
     pub raw: String,
     pub left: f64,
     pub top: f64,
+    /// The top of the name's last line (its own top when it has one line).
+    pub last_top: f64,
     pub height: f64,
     pub panel_qty: Option<u32>,
     /// The quantity's words as read.
@@ -604,6 +606,10 @@ pub fn holdings_names(words: &[OcrWord], entries: &[StaticEntry]) -> NameStage {
     //    first, one to one; ties to row-then-column order
     let mut cands: Vec<(f64, usize, usize)> = Vec::new();
     for (ni, n) in names.iter().enumerate() {
+        // a level line ("（等級 4）") only ever continues a name
+        if parenthesised(&n.text) {
+            continue;
+        }
         let h = n.height();
         for (qi, (q, _)) in qtys.iter().enumerate() {
             let qc = q.centre_y();
@@ -665,7 +671,7 @@ pub fn holdings_names(words: &[OcrWord], entries: &[StaticEntry]) -> NameStage {
     // paired names first (they take their continuations), then the rest in row order
     for pass in [true, false] {
         for ni in 0..names.len() {
-            if consumed[ni] || name_qty[ni].is_some() != pass {
+            if consumed[ni] || name_qty[ni].is_some() != pass || parenthesised(&names[ni].text) {
                 continue;
             }
             consumed[ni] = true;
@@ -689,6 +695,7 @@ pub fn holdings_names(words: &[OcrWord], entries: &[StaticEntry]) -> NameStage {
                 raw,
                 left: n.left,
                 top: n.top,
+                last_top: s.map_or(n.top, |s| s.top),
                 height: n.height(),
                 panel_qty: q.map(|q| q.1),
                 panel_text: q.map(|q| q.0.text.clone()),
@@ -717,12 +724,19 @@ pub fn holdings_names(words: &[OcrWord], entries: &[StaticEntry]) -> NameStage {
 
 /// A tile's crop, in name-height units `h` left of the name's left edge…
 pub const TILE_LEFT: f64 = 2.6;
-pub const TILE_RIGHT: f64 = 0.5;
-/// …and around `c = top + h/2` (the median `h`, so a descender does not move it).
+/// (0.3h, not the evaluation's 0.5h: a four-digit number may end 0.43h before the name.)
+pub const TILE_RIGHT: f64 = 0.3;
+/// …and around the name's centre `c` = (first line's top + last line's top + h) / 2 (the median
+/// `h`, so a descender does not move it; a wrapped name's whole height counts).
 pub const TILE_TOP: f64 = 1.25;
 pub const TILE_BOTTOM: f64 = 0.05;
 /// Mask components shorter than this many `h` are specks (dropped).
 pub const SPECK: f64 = 0.35;
+/// A kept component within this many `h` (at least a pixel) of the crop's left, right or top
+/// edge may be a cut number: the tile's quantity is unknown. One within it of the bottom edge is
+/// the icon's tier mark (digits sit above): dropped. Anti-aliased glyph ends are not near-white,
+/// so a cut digit's mask can stop just short of the edge.
+pub const EDGE_NEAR: f64 = 0.1;
 /// A digit's height in `h` (13 px digits under 17 px names), and the share of it a tile's
 /// tallest component must reach for the tile's quantity to count (review edit 7).
 pub const DIGIT_H: f64 = 0.75;
@@ -762,7 +776,7 @@ pub struct TileRect {
 /// it lies in the capture. `h` is the median name height, in prepared pixels.
 pub fn tile_rect(cell: &NameCell, h: f64, scale: f64, width: u32, height: u32) -> Option<TileRect> {
     let s = if scale > 0.0 { scale } else { 1.0 };
-    let c = cell.top + h / 2.0;
+    let c = (cell.top + cell.last_top + h) / 2.0;
     let x0 = ((cell.left - TILE_LEFT * h) / s).max(0.0);
     let x1 = ((cell.left - TILE_RIGHT * h) / s).min(f64::from(width));
     let y0 = ((c - TILE_TOP * h) / s).max(0.0);
@@ -865,12 +879,19 @@ fn tile_mask(image: &Image, r: TileRect, h: f64) -> (Vec<bool>, usize, u32, bool
         if f64::from(tall) < SPECK * h {
             continue;
         }
+        let near = ((EDGE_NEAR * h).round() as usize).max(1);
+        // at most `near` columns or rows between the component and the edge
+        if bottom + near + 1 >= hh {
+            // the tier mark, cut by the crop's bottom
+            continue;
+        }
+        let left = comp.iter().map(|i| i % w).min().unwrap_or(0);
+        let right = comp.iter().map(|i| i % w).max().unwrap_or(0);
+        edge |= left <= near || top <= near || right + near + 1 >= w;
         tallest = tallest.max(tall);
         for &i in &comp {
             kept[i] = true;
             count += 1;
-            let (x, y) = (i % w, i / w);
-            edge |= x == 0 || y == 0 || x == w - 1 || y == hh - 1;
         }
     }
     (kept, count, tallest, edge)

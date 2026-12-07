@@ -197,7 +197,7 @@ fn h2_1_crops_mask_scale_and_layout() {
         (
             (l - 2.6 * H) as u32,
             (c - 1.25 * H) as u32,
-            (l - 0.5 * H) as u32,
+            (l - 0.3 * H) as u32,
             (c - 0.05 * H) as u32
         )
     );
@@ -316,6 +316,7 @@ fn edit4_tile_rects_in_capture_pixels_at_each_scale() {
             raw: "x".into(),
             left: 700.0 * scale,
             top: 400.0 * scale,
+            last_top: 400.0 * scale,
             height: 17.0 * scale,
             panel_qty: None,
             panel_text: None,
@@ -326,7 +327,7 @@ fn edit4_tile_rects_in_capture_pixels_at_each_scale() {
             (
                 (700.0 - 2.6 * 17.0) as u32,
                 (408.5 - 1.25 * 17.0) as u32,
-                (700.0 - 0.5 * 17.0) as u32,
+                (700.0 - 0.3 * 17.0) as u32,
                 (408.5 - 0.05 * 17.0) as u32
             ),
             "{w}x{h}"
@@ -338,6 +339,7 @@ fn edit4_tile_rects_in_capture_pixels_at_each_scale() {
         raw: "x".into(),
         left: 20.0,
         top: 5.0,
+        last_top: 5.0,
         height: 17.0,
         panel_qty: None,
         panel_text: None,
@@ -657,4 +659,155 @@ fn h2_2_the_two_copies_of_a_tile_must_agree() {
     assert_eq!(q(vec![w("1212", s.0 + 4.0, 2.0 * half)]), Some(12));
     assert_eq!(q(vec![w("38", s.0 + 4.0, 2.0 * half)]), None);
     assert_eq!(COPY_GAP, 0.5);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The owner's screenshots, through `dev tiles` and macOS Vision (coordinator's eval of 73b6e39)
+
+/// One cell on its own canvas: the name's words, the picture, its stage and mosaic.
+fn one_cell(draw: impl Fn(&mut Image, f64, f64)) -> (NameStage, Mosaic) {
+    let mut img = canvas(500, 300);
+    let (l, t) = (300.0, 120.0);
+    fill(
+        &mut img,
+        l - 3.0 * H,
+        t - H,
+        l - 0.2 * H,
+        t + 1.5 * H,
+        SQUARE,
+    );
+    draw(&mut img, l, t);
+    let mut words = Vec::new();
+    name_words(&mut words, "混沌石", l, t, 1.0);
+    let st = holdings_names(&words, &tw());
+    let m = build_mosaic(&img, &st, 1.0, 2600);
+    (st, m)
+}
+
+#[test]
+fn fix1_a_four_digit_number_ending_043h_before_the_name_is_whole() {
+    assert_eq!(TILE_RIGHT, 0.3, "the crop ends 0.3h before the name");
+    let (st, m) = one_cell(|img, l, t| {
+        for k in 0..4 {
+            let x = l - 2.03 * H + 0.45 * H * k as f64;
+            fill(img, x, t - 0.55 * H, x + 0.25 * H, t + 0.2 * H, WHITE);
+        }
+    });
+    let tile = &m.tiles[0];
+    assert_eq!(
+        tile.rect.x1,
+        (COLS[0] - 0.3 * H) as u32 + (300 - COLS[0] as u32)
+    );
+    assert!(!tile.edge, "{tile:?}");
+    assert_eq!(tile.white, 4 * 5 * 15, "all four digits, the last not cut");
+    let _ = st;
+}
+
+#[test]
+fn fix1_a_digit_fading_out_near_the_side_edge_makes_the_tile_unknown() {
+    // the anti-aliased end of a cut "9": white up to two pixels before the crop's right edge,
+    // then grey
+    let cellp = NameCell {
+        name: CellName::Unrecognised("x".into()),
+        raw: "x".into(),
+        left: 300.0,
+        top: 120.0,
+        last_top: 120.0,
+        height: H,
+        panel_qty: None,
+        panel_text: None,
+    };
+    let r = tile_rect(&cellp, H, 1.0, 500, 300).unwrap();
+    let (_, m) = one_cell(|img, _, t| {
+        let x1 = f64::from(r.x1);
+        fill(img, x1 - 8.0, t - 0.55 * H, x1 - 2.0, t + 0.2 * H, WHITE);
+        fill(
+            img,
+            x1 - 2.0,
+            t - 0.55 * H,
+            x1,
+            t + 0.2 * H,
+            [0x90, 0x90, 0x90],
+        );
+    });
+    assert!(m.tiles[0].edge, "within 0.1h of the right edge: unknown");
+}
+
+#[test]
+fn fix1_the_tier_mark_cut_by_the_bottom_edge_is_dropped_not_read() {
+    for digits in [1usize, 2] {
+        let (st, m) = one_cell(|img, l, t| {
+            for k in 0..digits {
+                let x = l - 2.4 * H + 0.45 * H * k as f64;
+                fill(img, x, t - 0.55 * H, x + 0.25 * H, t + 0.2 * H, WHITE);
+            }
+            // "II" from c − 0.33h downward, at left − 0.55h … − 0.27h
+            let c = t + H / 2.0;
+            for x in [l - 0.55 * H, l - 0.37 * H] {
+                fill(img, x, c - 0.33 * H, x + 0.1 * H, c + 0.6 * H, WHITE);
+            }
+        });
+        let t = &m.tiles[0];
+        assert!(!t.edge, "{digits}: the tier mark is not a cut digit: {t:?}");
+        assert_eq!(t.white, digits * 5 * 15, "{digits}: digits only");
+        // the copy follows the digits' ink, not the tier mark's
+        let ink = (0.45 * H * (digits - 1) as f64 + 0.25 * H) * m.factor;
+        assert_eq!(t.copy_dx, ink + COPY_GAP * 15.0 * m.factor, "{digits}");
+        let _ = &st;
+    }
+}
+
+#[test]
+fn fix2_a_wrapped_name_takes_its_tile_from_the_whole_name() {
+    // lines at t and t + 1.5h; the digits at c − 0.8h … c − 0.4h of the whole name
+    let mut img = canvas(500, 300);
+    let (l, t) = (300.0, 120.0);
+    fill(
+        &mut img,
+        l - 3.0 * H,
+        t - H,
+        l - 0.2 * H,
+        t + 2.5 * H,
+        SQUARE,
+    );
+    let c = (t + t + 1.5 * H + H) / 2.0;
+    for k in 0..2 {
+        let x = l - 2.4 * H + 0.45 * H * k as f64;
+        fill(
+            &mut img,
+            x,
+            c - 0.8 * H,
+            x + 0.25 * H,
+            c - 0.4 * H + 0.2 * H,
+            WHITE,
+        );
+    }
+    let mut words = Vec::new();
+    name_words(&mut words, "赫絲緹菈女士的寒冬", l, t, 1.0);
+    name_words(&mut words, "符文", l, t + 1.5 * H, 1.0);
+    let st = holdings_names(&words, &tw());
+    assert_eq!(st.cells.len(), 1, "one name, joined");
+    let m = build_mosaic(&img, &st, 1.0, 2600);
+    let tile = &m.tiles[0];
+    assert!(tile.mask_ok && !tile.edge, "{tile:?}");
+    assert_eq!(tile.white, 2 * 5 * 12);
+}
+
+#[test]
+fn fix3_a_parenthesised_line_is_never_a_name_of_its_own() {
+    // the level line too far below its first line to be joined, at the column's edge, with white
+    // under its corner: no cell, no tile
+    let (mut img, mut words) = scrolled();
+    let (l, t) = (COLS[0], 470.0);
+    cell(&mut img, l, t, Corner::Digits(2, 2.4));
+    name_words(&mut words, "（等級", l, t, 1.0);
+    let st = holdings_names(&words, &tw());
+    assert!(
+        !st.cells.iter().any(|c| c.raw.starts_with('（')),
+        "{:?}",
+        st.cells.iter().map(|c| c.raw.clone()).collect::<Vec<_>>()
+    );
+    let m = build_mosaic(&img, &st, 1.0, 2600);
+    let cells = holdings_cells(&st, Some((&m, &read_tiles(&m, &[]))));
+    assert!(!cells.iter().any(|c| c.raw.contains('（')));
 }

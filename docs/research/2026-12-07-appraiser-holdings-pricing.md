@@ -349,3 +349,12 @@ the **leftmost** word only (a second word, e.g. "8 4" where the icon leaked, is 
   height join (the engine may split "1779"). Not part of the offline evaluation; the dev command's
   mosaic shows the doubled tiles, so the owner's re-check with Vision covers it. The decoy's digits
   are normal-width 16 px Segoe UI.
+- Owner-screenshot eval of 73b6e39 (`dev tiles` + macOS Vision), fixes: (1) the crop's right
+  edge moved to **left − 0.3h** (a 1779 ended 0.43h before the name and was read "177"); the edge
+  rule now looks **0.1h** in from the edge (an anti-aliased glyph end is not near-white, so the cut
+  "9" stopped short of the edge) and is direction-aware: a component near the left, right or top
+  edge makes the tile unknown, one near the **bottom** edge is the tier mark ("II", from about
+  c − 0.33h down) and is dropped; (2) c is the centre of the **whole** name, first line's top to
+  last line's top + h (wrapped names' digits sit at c − 0.8h … c − 0.4h of the whole name); (3) a
+  line beginning with an opening parenthesis is never paired and never a name or tile of its own
+  (it only continues a name).

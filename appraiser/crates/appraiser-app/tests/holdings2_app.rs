@@ -571,7 +571,7 @@ fn h2_6_the_smoke_gates_on_tile_quantities_and_the_decoy_geometry() {
         let left = f64::from(x + g.name_dx + g.box_dx);
         let top = f64::from(y + g.name_dy + g.box_dy);
         let c = top + h / 2.0;
-        let crop = (left - 2.6 * h, c - 1.25 * h, left - 0.5 * h, c - 0.05 * h);
+        let crop = (left - 2.6 * h, c - 1.25 * h, left - 0.3 * h, c - 0.05 * h);
         let digits = q.to_string().len() as i32;
         let d = (
             f64::from(x + g.digit_dx),

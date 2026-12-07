@@ -134,7 +134,7 @@ fn dev_tiles_writes_the_mosaic_and_the_rects_and_nothing_else() {
     let t = &tiles[0];
     assert_eq!(t["name"], "混沌石");
     assert_eq!(t["id"], "chaos");
-    assert_eq!(t["rect"], json!([148, 85, 190, 109]));
+    assert_eq!(t["rect"], json!([148, 85, 194, 109]));
     assert_eq!(t["mask_ok"], true);
     assert_eq!(t["edge"], false);
     assert!(t["slot"].is_array());
