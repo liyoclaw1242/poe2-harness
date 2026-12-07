@@ -149,3 +149,19 @@ Not verified here (no Windows machine): how the zh-Hant engine groups words and 
 15. **Recorded after the owner's first run.** Quantity digit accuracy on two or three screens at 1440p. If digits are missing or wrong, the next step is a tighter crop and upscale on the same capture, decided here before any code. No second capture, ever.
 
 Scope cuts for round 1: uncut-gem level prices, ultrawide, on-screen labels, and any cell-count completeness claim (the sentence says "seen", not "all").
+## Implementation notes (branch review/holdings, 2026-12-07)
+
+- Pairing constants (review edit 5), named in `appraiser-core/src/reward.rs`: `QTY_MAX_LEFT` 3.0 and
+  `QTY_ABOVE` 1.0 line heights (the spec's values), `WORD_GAP` 1.0, `WRAP_LEFT` 0.5, `WRAP_TOP` 1.6.
+  **Ratios not yet measured**: the implementer had no access to the owner's screenshots; the
+  synthetic fixtures assume a 1440p cell of about 290 px with a 24 px name line, the quantity's
+  centre about 1 line height above the name's centre and 1.5 to 3 line heights left of it. To be
+  measured on the owner's first run (edit 15) and recorded here.
+- A name on the list with no quantity is kept (as `1?`) only when it starts at the left edge of a
+  column of paired cells (± `WRAP_LEFT`): the section headers 維里西姆 and 未切割的技能寶石 are also
+  item names on the TW list, and a centred header must not become a row.
+- A run of words split by the engine into one line per grid row is cut into segments at gaps over
+  `WORD_GAP` and where the vertical centres differ by more than half a line height (the quantity
+  sits above the name's line).
+- Defaults used: D3 highest total first, D4 merge while the bubble is open, D6 the existing
+  `spirit_linger_s` (no new linger).

@@ -105,7 +105,8 @@ bundler, no dev server):
   Content-Security-Policy allows only the app's own files and its IPC, and the webview refuses to
   navigate anywhere else or open new windows.
 - The tool never reads game files or game memory. It reads the screen only for the Remnant reward
-  list (below): one copy of the game window, in memory, once per press of the reward key. Windows
+  list and the "I have" list (below): one copy of the game window, in memory, once per press of the
+  reward key. Windows
   APIs used: listed at the top
   of `crates/appraiser-win/src/lib.rs`.
 
@@ -479,6 +480,41 @@ Owner's checks in the game (this round):
 4. With the spirit at a left corner, the list is still read (rows under the spirit are skipped
    and the bubble says so).
 5. `Ctrl+F4` clashes with nothing in the game.
+
+## The "I have" list (docs/research/2026-12-07-appraiser-holdings-pricing.md)
+
+The same key prices the currency exchange's item picker with its "I have" (我擁有的) filter on:
+
+- The one copy per press now reads the **left 60%** of the game window (the picker sits in the
+  centre, ending at about 56% of the width); the Remnant list is still read only from the left
+  40%, at the same scale as before at 1080p, 1440p and 4K (wider than 16:9 is not checked).
+- If a Remnant row is on screen, the press is a Remnant list as before. Otherwise each cell's small
+  quantity (over the icon's top-left corner) is paired with the name beside it; names are matched
+  exactly on the realm's item list (wrapped names joined; an uncut gem with its level is shown
+  without a price). A name on the list whose quantity was not read shows as `1?` and is left out
+  of the total; text that pairs with nothing (headers, chat, inventory numbers) is ignored.
+- **The quantities are small text read by text recognition and may be misread, so the totals are
+  approximate.** Details shows the text read for each row so you can check it.
+- The bubble lists the rows by total, highest first (at most 12; the rest in Details with unit
+  prices), the priced total, and the spirit says how many items it has seen ("seen", not "all":
+  the list scrolls). While the bubble is open, each press **adds** what the list shows now: the
+  same item keeps its latest quantity, new items are added; closing the bubble, the linger time
+  ("Bubble stays (seconds)", 6 by default), a Remnant list, or a change of league, realm or language starts
+  afresh. Nothing is scrolled for you and nothing is sent to the game.
+- Prices: every exchange type present is asked of poe.ninja once (up to 14 types), through the
+  30-minute cache, so the first press can take a few seconds and later ones are immediate. The
+  Taiwan realm shows names and quantities without prices.
+- Names, quantities and totals are never written to the log (it says only how many rows were read
+  and how long it took), to any file, or into a report link.
+
+Owner's checks in the game (this round):
+
+1. The small quantity numbers read correctly: Details on two or three screens at 1440p.
+2. Wrapped names (two-line rune names, an uncut gem with its level) come out as one row.
+3. The first press's wait for prices.
+4. The spirit's anchor does not cover the picker (cells under it are blanked and keep their earlier
+   values).
+5. Whether the default linger is long enough to scroll and press again (owner decision D6).
 
 ## After a game patch
 

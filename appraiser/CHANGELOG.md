@@ -3,6 +3,26 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## Unreleased
+
+同一個獎勵清單熱鍵（預設 Ctrl+F4）現在也能為通貨交易的「我擁有的」清單標價：按一次，程式讀出每一格的數量與名稱，精靈說出看到幾項、可估價的合計與最多的一項。
+
+The same reward key (Ctrl+F4 by default) now also prices the currency exchange's "I have" list: one press reads each cell's quantity and name, and the spirit says how many items it has seen, the priced total and the largest one.
+
+- 每按一次仍只複製一次畫面（只留在記憶體中），讀取範圍改為遊戲視窗左側 60%；符形組合清單仍只從左側 40% 讀取，在 1080p、1440p、4K 下的縮放比例和之前相同。畫面上有符形組合清單時，仍以它為準。
+- 數量是畫面上的小字，由文字辨識讀出，可能讀錯，所以合計只是大約的數字；「詳細」會列出每一行讀到的文字。沒有讀到數量的物品顯示為「1?」，不計入合計；跨兩行的名稱會合併；帶等級的未切割寶石只顯示名稱，不標價。
+- 氣泡依總價由高到低列出（最多 12 行，其餘在「詳細」），並顯示可估價的合計。氣泡開著時再按一次會把目前畫面的項目加進清單（同一物品取最新的數量）；關閉氣泡、停留時間結束、讀到符形組合清單，或換了聯盟、伺服器、語言時重新開始。
+- 價格：清單上出現的每種兌換類型各向 poe.ninja 查一次（最多 14 種），共用 30 分鐘快取。台服只列出名稱與數量。
+- 名稱、數量與合計不寫進記錄檔、不寫進任何檔案，也不會放進回報連結；記錄檔只寫讀到幾行、花了多久。
+- 開發：Windows 煙霧測試新增一步，假遊戲視窗改畫一張英文的「我擁有的」格子，從同一個熱鍵路徑讀回並比對每一格；符形組合那一步不變。
+
+- Still one copy per press (in memory only); the read now covers the left 60% of the game window. The Remnant list is still read only from the left 40%, at the same scale as before at 1080p, 1440p and 4K, and wins whenever one of its rows is on screen.
+- The quantities are small text read by text recognition and may be misread, so totals are approximate; Details shows the text read for each row. A name whose quantity was not read shows as "1?" and is left out of the total; names wrapped onto two lines are joined; an uncut gem with its level is shown without a price.
+- The bubble lists the rows by total, highest first (at most 12, the rest in Details), with the priced total. While the bubble is open, another press adds what the screen shows now (the same item keeps its latest quantity); closing the bubble, the linger time, a Remnant list, or a change of league, realm or language starts afresh.
+- Prices: each exchange type present is asked of poe.ninja once (up to 14), through the 30-minute cache. The Taiwan realm lists names and quantities only.
+- Names, quantities and totals never reach the log, any file or a report link; the log says only how many rows were read and how long it took.
+- Development: the Windows smoke test gains a step where the decoy window draws an English "I have" grid instead, read back through the same key's path cell by cell; the Remnant step is unchanged.
+
 ## 0.3.2
 
 新增「符形組合」（Remnant）獎勵清單的標價：遊戲不讓這份清單被複製，所以改成在清單上按獎勵清單熱鍵（預設 Ctrl+F4），程式複製一張遊戲畫面到記憶體，用 Windows 內建的文字辨識讀出每一行，再由精靈說出價格。
