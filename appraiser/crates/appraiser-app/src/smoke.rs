@@ -287,6 +287,22 @@ pub fn holdings_checks(r: Option<&crate::reward::Reward>) -> Vec<Check> {
             format!("{unmatched} of {} not on the list", r.rows.len()),
         ),
         Check {
+            name: "holdings words".into(),
+            pass: true,
+            gating: false,
+            detail: r
+                .smoke_words
+                .iter()
+                .map(|w| {
+                    format!(
+                        "{}@{:.0},{:.0},{:.0}x{:.0}#{}",
+                        w.text, w.left, w.top, w.width, w.height, w.line
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        },
+        Check {
             name: "holdings prices".into(),
             pass: true,
             gating: false,

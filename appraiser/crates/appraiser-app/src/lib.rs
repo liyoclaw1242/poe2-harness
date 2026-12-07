@@ -1636,6 +1636,11 @@ impl AppState {
             intl.as_deref().unwrap_or(&[]),
             prices,
         );
+        // the smoke report's diagnostic (the decoy's own text on a CI runner)
+        #[cfg(feature = "smoke")]
+        {
+            r.smoke_words = read.read.words.clone();
+        }
         let rows = r.read_rows;
         // counts and time only: never a name, a quantity or a total (review edit 12)
         if r.panel == reward::Panel::Holdings {

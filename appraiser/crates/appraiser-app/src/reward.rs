@@ -7,7 +7,7 @@ use crate::i18n;
 use appraiser_core::exchange::StaticEntry;
 use appraiser_core::msg::Msg;
 use appraiser_core::ninja::{self, ExchangeOverview};
-use appraiser_core::reward::{self as core, CellName, OcrLine, OcrRead, RowPrice};
+use appraiser_core::reward::{self as core, CellName, OcrLine, OcrRead, OcrWord, RowPrice};
 use appraiser_shell::spirit::Look;
 use serde_json::{json, Value};
 
@@ -127,6 +127,9 @@ pub struct Reward {
     pub read_rows: usize,
     /// Types asked of poe.ninja under this session and not answered yet.
     pub in_flight: Vec<&'static str>,
+    /// The last read's word boxes, kept only in a smoke build (the CI decoy's synthetic text,
+    /// for the report); always empty in the product.
+    pub smoke_words: Vec<OcrWord>,
 }
 
 impl Reward {
@@ -144,6 +147,7 @@ impl Reward {
             context: String::new(),
             read_rows: 0,
             in_flight: Vec::new(),
+            smoke_words: Vec::new(),
         }
     }
 
