@@ -230,7 +230,7 @@ pub const HOLDINGS_GRID_AT: GridAt = GridAt {
     name_px: 24,
     name_dx: 44,
     name_dy: 8,
-    wrap_step: 22,
+    wrap_step: 18,
 };
 
 /// The file beside the decoy that switches it to the holdings grid, and its answer once painted.

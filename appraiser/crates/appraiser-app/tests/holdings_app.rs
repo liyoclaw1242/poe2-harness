@@ -1220,6 +1220,9 @@ fn hp8_the_smoke_holdings_step_and_its_checks() {
         HOLDINGS_GRID.iter().any(|c| c.3.len() == 2),
         "one wrapped name"
     );
+    // the wrapped line's step stays within the continuation rule for the box the recognition
+    // gives a 24 px Segoe UI line (13 px, measured in CI run 47740717919), with a margin
+    assert!(f64::from(g.wrap_step) <= 0.9 * appraiser_core::reward::WRAP_TOP * 13.0);
     assert!(HOLDINGS_HEADER.is_ascii());
     // the checks pass on the grid as the parser reads it from boxes modelled on the drawing
     let intl = appraiser_data::testpack::static_entries("intl");

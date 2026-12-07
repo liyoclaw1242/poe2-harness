@@ -182,3 +182,10 @@ Scope cuts for round 1: uncut-gem level prices, ultrawide, on-screen labels, and
   change of unit starts afresh.
 - Before release: measure the pairing ratios on the owner's first-run screenshots (edit 15) and
   record them here; change the constants only from that data.
+- Windows smoke finding (CI runs 47736637080 to 47740717919): the English recognition's word boxes
+  are tight (a 24 px Segoe UI line gives a 13 px box; a word with a descender, 17 px), so a
+  normal line spacing is about 1.7 box heights, over `WRAP_TOP` 1.6. The decoy now wraps at 18 px.
+  Real wrapped names (English and zh-TW) may also exceed 1.6: measure on the owner's first run
+  before release. Also found: the spirit's own window (right-middle anchor, bubble open) covered
+  the right of the decoy grid and was blanked, as designed; the owner check "the anchor does not
+  cover the picker" stands.
