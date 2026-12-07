@@ -245,3 +245,60 @@ Scope cuts for round 1: uncut-gem level prices, ultrawide, on-screen labels, and
 
 ### Owner checks after the build
 Quantities on two or three screens (first screen and two scrolled ones), wrapped names, the first-press wait.
+
+### Review (Fable, 2026-12-07, round 2) — approve with edits; binding, overriding round 2 above where they differ
+
+**Verdict: approve with edits.** One capture plus a second recognition of the same in-memory image is compliant (no new screen read, no input, no timer), and round-1 edit 15 already allowed for it. As written, though, round 2 cannot be built on HEAD without the structural changes in edits 1–3.
+
+Nothing was run for this review. The Windows engine's reading of a digits-only mosaic (zh-Hant or en-US) is unverified; the prototype's "clean digits" appears to be a visual result, not a Windows OCR result.
+
+1. **Second read lives in `scan()`.** The capture is dropped when `scan` returns, and `parse_holdings` and the panel choice run later on the window thread in `Reward::read_scan`. Move the panel decision and name stage into a pure core function called on the scan thread, after the lists load. `ScanRead` carries cells and tile texts, never an `Image`. `parse_holdings` runs once.
+
+2. **Staged parser.** `parse_holdings(words, entries)` has no pixels, and `HoldingCell` has no name height. Split it into names with boxes, then tile build, then the tile read, then cells.
+
+3. **Panel gate.** `usable` requires a quantity from the panel read, so a scrolled screen still gives "none". New gate: at least one matched cell with a quantity from either read. Aligned names alone never select holdings.
+
+4. **Coordinates.** Tile rectangles are prepared coordinates divided by `prepare_scale` (no offset; the crop starts at x = 0), clamped to the capture. Crops come from the already blanked image. Add a table test at scale 2.0 (1080p), 1.0 and 4K. DPI needs nothing new.
+
+5. **One `h`.** English word boxes are tight (13–17 px for a 24 px line), so a per-name `h` moves the crop by 30%. Use the median matched-name box height of the read. The 3.3/1.2/0.95/0.35 ratios are measured on zh-TW only; say so.
+
+6. **Four-digit quantities.** At about 0.45h per digit from −3.0h, "1779" ends near −1.1h, past the −1.2h crop edge, and would read as a plausible "177". Measure a four-digit cell on the owner's screenshots and widen the crop. Mask pixels touching a crop edge make that tile's quantity unknown; the panel read is then used.
+
+7. **Glyph-height rule.** Accept a tile quantity only when its mask glyph is at least about 0.6 of the expected digit height. This covers specks, white icon highlights and digits cut at the scroll edge. Decide and test whether a lone `l`/`I`/`|` of full height counts as 1 in a tile: 7 of the 29 sampled cells are "1".
+
+8. **Mosaic layout.** Both sides must fit `reader.max_dimension()`, with a 40 px minimum and the scale factor reduced below ×4 if needed. Gaps are at least one tile height, so the engine never joins neighbours. A word spanning two tiles makes both unknown.
+
+9. **Column rule.**
+   - A name is a cell if its tile yields a quantity (covers a single-row screen), or if it is aligned and its tile mask passes a pixel threshold; "non-empty" must not mean one speck.
+   - Continuation lines are consumed before tiles are built.
+   - Unrecognised name segments at an established column edge also get tiles; otherwise they vanish.
+   - Test a header that is an item name and lands on the middle column's edge.
+
+10. **Budget and failure.** `READ_TIMEOUT_MS` (3 s) covers the whole scan from its start. If the second read fails or errors, the panel-read result stands and the press does not fail. Log both reads' milliseconds, counts only. Owner check: total time at 1440p.
+
+11. **Small prices.** Formatting alone cannot work: `price_row` and `read_holdings` store totals already rounded by `ninja::round_unit` (0.03 becomes 0.0). Round at display from `each`, and sum unrounded. State whether Remnant output changes; if it does, list the RP assertions edited.
+
+12. **Tests that change.** HP7's "one read per press" assertion and the fake reader (which must answer the second call differently) are modified; name them, as round 1 did. H2-7 adds: H2-6 is CI-only.
+
+13. **Smoke.** "The panel read would be unreliable" is not gateable. The smoke report records each quantity's source, and the gate is tile-sourced for every cell. The decoy adds a gold patch (fails the mask), a white tier mark below the crop, and a four-digit cell, with geometry set in median-box-`h` units. zh-Hant stays an owner gate.
+
+14. **Privacy.** The mosaic and tiles are never logged, stored, or carried in `ScanRead`. Details shows tile text filtered to digits and confusables only. PRIVACY and README wording changes from "read once" to "one capture, at most two recognitions"; extend the round-1 edit 12 source test to cover it.
+
+15. **Merge.** Unchanged, plus: a tile-unknown never overwrites a known quantity, and Details' "both" line is per press.
+
+
+### Offline evaluation (2026-12-07, macOS Vision as a stand-in for Windows OCR; owner's five new screenshots, private)
+Not the Windows engine, so indicative only; used to choose the tile settings. Pipeline: names from the panel read,
+median name-box height `h`; crop x ∈ [left − 2.6h, left − 0.5h], y ∈ [c − 1.25h, c − 0.05h] with c the name box's vertical centre;
+near-white mask (min ≥ 185, max − min ≤ 40); **connected components shorter than 0.35h
+dropped** (specks, highlights); ×4 Lanczos; **6 tiles per mosaic row, gaps = one tile height**; one read; per tile
+the **leftmost** word only (a second word, e.g. "8 4" where the icon leaked, is dropped).
+- Without the component filter and with 4 per row: 26/34 of the first screen; lone "1" often lost.
+- With the filter, 1 per row: 11/29. With the filter, 6 per row: **29/29** on the first screen (all 1-digit "1"s,
+  4-digit "1779" on another screen).
+- Five screens, 117 item cells with a visible quantity: 3 blanks (6 高階冰川符文, 3 高階重生符文, 1 高階解凍精髓) →
+  "quantity unknown"; **no wrong number** after the leftmost-word rule. Uncut-gem cells (silver icons, level line)
+  give noise and are out of scope (no price); they must never be priced from a tile.
+- Implementation must add a dev-only command that takes a PNG and a word-box JSON and writes the mosaic and the
+  tile rectangles (no screen access, no network, writes only the given path), so this evaluation can be re-run on
+  the Rust code with the private screenshots kept outside the repo.
