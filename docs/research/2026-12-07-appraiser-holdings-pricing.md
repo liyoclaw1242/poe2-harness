@@ -189,3 +189,59 @@ Scope cuts for round 1: uncut-gem level prices, ultrawide, on-screen labels, and
   before release. Also found: the spirit's own window (right-middle anchor, bubble open) covered
   the right of the decoy grid and was blanked, as designed; the owner check "the anchor does not
   cover the picker" stands.
+
+## Round 2 (registered 2026-12-07, after the owner's first in-game run of the 0.3.3 draft)
+
+### Facts from the run (zh-TW client, 2547×1361 client, first screen of the picker)
+- 14 rows: only 4 quantities read (11 點金石, 20 磨刀石, 10 寶石匠的稜鏡, 13 知識卷軸); 10 names with "quantity not
+  read"; the whole third column and several first-column cells (增幅石, 崇高石, 護甲片 …) missing.
+- After scrolling, a press finds **nothing at all** (owner: 「只要我擁有的頁面一但滾動就完全找不到了」).
+- Cause 1: the quantity is small white text (about 13 px at this size, names about 17 px) drawn over the icon's
+  coloured art; Windows OCR skips most of it in a whole-panel read.
+- Cause 2: the implementation-notes rule "an unknown-quantity row only at the left edge of a column of *paired*
+  cells" — with almost no pairs, columns are not found, so names are dropped (the scrolled screens have none).
+- Cause 3 (display): cheap items show "每個 0 崇高石" because `ninja::round_unit` keeps 1 decimal under 10.
+- Geometry measured on the owner's screenshot (private): digits' box from name.left − 3.0h to name.left − 1.9h
+  horizontally, from name.top − 0.8h to name.top − 0.05h vertically (h = name box height) — inside the round-1
+  pairing window. The icon's tier mark (`II`) sits at the icon's bottom-right, below name.top + 0.5h.
+- Offline prototype on the screenshot (same capture, no new read of the screen): crop per matched name the region
+  x ∈ [name.left − 3.3h, name.left − 1.2h], y ∈ [name.top − 0.95h, name.top + 0.35h]; keep only near-white,
+  low-saturation pixels (min(R,G,B) ≥ 185 and max − min ≤ 40) as black on white; upscale ×4 (nearest); tile all crops
+  into one mosaic with white gaps. All 33 quantities of the first screen came out as clean black digits (56 18 42 29
+  21 2 69 15 9 11 5 5 19 7 1 1 1 1 8 8 27 20 6 1 10 13 3 3 1), stray specks only.
+
+### Behaviour changes
+1. **Quantity pass**: after the single panel read, when the holdings parser has matched names, build one mosaic
+   from the **same captured image** (the original pixels, before greyscale/scale) as in the prototype, one tile per
+   matched name (capped at 60 tiles), and run **one** further text recognition on it (same language tag; digits only
+   are kept). A tile's digits (1–5, no leading zero, confusables as before, a lone confusable never) become that
+   cell's quantity; the quantity from the panel read is used only when the tile gave nothing; both present and
+   different → the tile wins and Details shows both. Still exactly one screen capture per press; at most two text
+   reads per press (panel, quantities); nothing written anywhere; the mosaic is never logged.
+2. **Columns from names, not pairs**: a matched name is a cell when its left edge aligns (± 0.5h) with at least one
+   other matched name's left edge on a different row **and** it has a non-empty tile (white pixels in its icon
+   corner) — section headers are centred and have no icon, so they drop out. The round-1 "paired column" rule is
+   removed.
+3. **Small prices**: on the reward/holdings path, a unit price or total under 10 is shown with 2 significant digits
+   (0.03, 0.42, 2.4); ≥ 10 unchanged. `ninja::round_unit` itself is unchanged (other paths keep their display).
+4. **Unknown quantity text**: "1?x 名稱" becomes "?x 名稱" in the bubble and 「數量未讀到」 in Details.
+5. **Details diagnostics**: per cell, show the tile's read text next to the panel-read text (still only for matched
+   cells and unrecognised paired cells; nothing else of the screen).
+
+### Gates (round 2)
+- H2-1. Pure tile builder (core, no Windows): given an `Image` and name boxes, the crops, the white mask, ×4 scale,
+  mosaic layout and the tile → cell mapping; table tests with synthetic images (white digits over a coloured
+  square, a gold icon highlight that must not pass the mask, the tier mark below the crop).
+- H2-2. Tile text → quantity: per-tile parse with the digit rules; a mosaic read whose words are assigned to tiles by
+  box (word centre inside a tile's rectangle); words between tiles ignored.
+- H2-3. Column rule: grids where no quantity was read in the panel read still yield every cell (the scrolled-screen
+  case); a centred header with no icon is not a cell; a header that is also an item name is not a cell.
+- H2-4. Pipeline: one capture, two reads per holdings press (fake platform counts); a Remnant press stays one read;
+  no tiles → no second read.
+- H2-5. Small-price formatting; "?x" text; Details shows tile text.
+- H2-6. Smoke: the decoy draws the quantities small (about 0.75 of the name height) over a coloured square, so the
+  panel read alone would be unreliable; the smoke gates on quantities from the tile pass.
+- H2-7. Red on old (HEAD at registration): H2-1, H2-2, H2-3, H2-4, H2-5 fail.
+
+### Owner checks after the build
+Quantities on two or three screens (first screen and two scrolled ones), wrapped names, the first-press wait.
