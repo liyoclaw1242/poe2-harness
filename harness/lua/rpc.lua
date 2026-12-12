@@ -2654,12 +2654,13 @@ end
 local function unresolvedGroup(g)
 	local names, supports, active = {}, {}, nil
 	for _, gi in ipairs(g.gemList or {}) do
-		local ge = gi.gemData and gi.gemData.grantedEffect
+		-- a skill given by skillId (an item- or tree-granted skill PoB has no gem for) carries grantedEffect only
+		local ge = (gi.gemData and gi.gemData.grantedEffect) or gi.grantedEffect
 		if gi.enabled ~= false then
-			if not ge and (gi.nameSpec or "") ~= "" then
+			if not gi.gemData and not gi.grantedEffect and (gi.nameSpec or "") ~= "" then
 				if not active then names[#names + 1] = gi.nameSpec end
 			elseif ge and ge.support then
-				supports[#supports + 1] = gi.gemData.name
+				supports[#supports + 1] = gi.gemData and gi.gemData.name or ge.name
 			elseif ge then
 				active = active or gi
 			end

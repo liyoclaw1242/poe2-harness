@@ -283,3 +283,43 @@ def test_checkup_groups_keeps_use_second_weapon_set_next_to_weapon_set(weapon_se
         eng.call("eval", code="build.itemsTab.activeItemSet.weaponSet = req.set recalc() return true", set=weapon_set)
         res = eng.call("checkup_groups")
     assert res["weaponSet"] == weapon_set and res["useSecondWeaponSet"] is (weapon_set == 2)
+
+
+# a group holding a skill PoB gives by skillId (item-granted, no gem: grantedEffect only) with its name, as a loaded
+# export has it (SkillsTab.lua:350-356)
+SKILL_ID_GROUP = """
+local g = { label = "", enabled = true, set1 = true, set2 = true, set3 = true, mainActiveSkill = 1,
+  mainActiveSkillCalcs = 1, gemList = { { skillId = req.skill, nameSpec = req.name, level = 10, quality = 0,
+  enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1, statSet = { index = 1 }, statSetCalcs = { index = 1 } } } }
+table.insert(build.skillsTab.socketGroupList, g)
+build.skillsTab:ProcessSocketGroup(g) recalc()
+local gi = g.gemList[1]
+return { gem = gi.gemData ~= nil, granted = gi.grantedEffect and gi.grantedEffect.id or false }
+"""
+
+
+def test_a_skill_given_by_skill_id_is_not_reported_unresolved():
+    with Engine() as eng:
+        eng.call("new", level=60)
+        eng.call("eval", code=WITCH)
+        eng.call("paste_skill", text="Fireball 12/0  1\n", main=True)
+        made = eng.call("eval", code=SKILL_ID_GROUP, skill="BloodbarrierPlayer", name="Bloodbarrier")
+        res = eng.call("checkup_groups")
+    assert made == {"gem": False, "granted": "BloodbarrierPlayer"}
+    assert "unresolved" not in res
+
+
+def test_living_bomb_with_its_game_gem_id_resolves_and_is_measured(tmp_path):
+    # the same Living Bomb group as an in-game export stores it (gemId, skillId, variantId): PoB resolves it
+    b = _living_bomb(tmp_path / "lb.xml")
+    xml = Path(b).read_text(encoding="utf-8")
+    xml = xml.replace('level="12" nameSpec="Living Bomb"', 'gemId="Metadata/Items/Gem/SkillGemLivingBombPlayer" '
+                      'level="12" nameSpec="Living Bomb" skillId="LivingBombPlayer" variantId="LivingBombPlayer"')
+    assert "SkillGemLivingBombPlayer" in xml
+    with Engine() as eng:
+        eng.call("load", xml=xml)
+        eng.call("checkup_prepare")
+        res = eng.call("checkup_groups")
+    lb = [g for g in res["groups"] if g["skill"] == "Living Bomb"]
+    assert "unresolved" not in res and lb and lb[0]["value"] > 0
+    assert [s["name"] for s in lb[0]["supports"]] == ["Magnified Area I"]
