@@ -3101,8 +3101,9 @@ function commands.checkup_survival()
 		end
 	end
 	for _, grp in ipairs(build.skillsTab.socketGroupList) do
-		local both = grp.set1 ~= false and grp.set2 ~= false
-		if grp.enabled ~= false and (both or build.skillsTab:GetSocketGroupWeaponSet(grp) == weaponSet) then
+		-- the group is on the active weapon set (its set1/set2/set3 flag), as CalcSetup keeps it
+		local inSet = grp["set" .. weaponSet] ~= false
+		if grp.enabled ~= false and (inSet or build.skillsTab:GetSocketGroupWeaponSet(grp) == weaponSet) then
 			for _, gem in ipairs(grp.gemList or {}) do
 				local ge = gem.gemData and gem.gemData.grantedEffect
 				if ge and gem.enabled ~= false then

@@ -323,3 +323,22 @@ def test_living_bomb_with_its_game_gem_id_resolves_and_is_measured(tmp_path):
     lb = [g for g in res["groups"] if g["skill"] == "Living Bomb"]
     assert "unresolved" not in res and lb and lb[0]["value"] > 0
     assert [s["name"] for s in lb[0]["supports"]] == ["Magnified Area I"]
+
+
+def test_survival_skills_follow_the_active_weapon_set_three():
+    # set 3 active: a group on sets 1 and 2 only is not the build's now; its gems are not among the skills the
+    # survival registry is matched against (a Spirit skill would be kept on every set by PoB: forcedBoth)
+    with Engine() as eng:
+        eng.call("new", level=60)
+        eng.call("eval", code=WITCH)
+        eng.call("paste_skill", text="Fireball 12/0  1\n", main=True)
+        eng.call("paste_skill", text="Spark 10/0  1\n", main=False)
+        eng.call("eval", code="local g = build.skillsTab.socketGroupList[2] g.forcedBoth = nil g.set3 = false "
+                              "build.itemsTab.activeItemSet.weaponSet = 3 recalc() return true")
+        state = eng.call("eval", code="recalc() local g = build.skillsTab.socketGroupList[2] "
+                                      "return { build.calcsTab.mainEnv.weaponSet, g.set1, g.set2, g.set3 }")
+        off = [x["id"] for x in eng.call("checkup_survival")["skills"]]
+        eng.call("eval", code="build.skillsTab.socketGroupList[2].set3 = true recalc() return true")
+        on = [x["id"] for x in eng.call("checkup_survival")["skills"]]
+    assert state == [3, True, True, False]
+    assert "SparkPlayer" not in off and "SparkPlayer" in on and "FireballPlayer" in off
