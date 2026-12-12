@@ -3003,7 +3003,7 @@ local SURVIVAL_TYPES = { "Physical", "Fire", "Cold", "Lightning", "Chaos" }
 local SURVIVAL_KEYS = { "Life", "LifeRecoverable", "EnergyShield", "EnergyShieldRecoveryCap", "Ward", "Mana",
 	"LifeRegenRecovery", "EnergyShieldRegenRecovery", "WardRegenRecovery", "ManaRegenRecovery", "NetLifeRegen",
 	"NetEnergyShieldRegen", "LifeRecoup", "EnergyShieldRecoup", "ManaRecoup", "LifeOnBlock", "EnergyShieldOnBlock",
-	"BlockChance", "LifeLeechRate", "EnergyShieldLeechRate", "LifeOnHitRate", "EnergyShieldOnHitRate", "LifeOnKill",
+	"BlockChance", "LifeLeechRate", "EnergyShieldLeechRate", "LifeLeechRateTotal", "EnergyShieldLeechRateTotal", "LifeOnHitRate", "EnergyShieldOnHitRate", "LifeOnKill",
 	"EnergyShieldOnKill", "LifeFlaskRecovery", "LifeRecharge", "EnergyShieldRecharge", "EnergyShieldRechargeDelay",
 	"sharedMindOverMatter" }
 function commands.checkup_survival()

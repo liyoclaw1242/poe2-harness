@@ -489,6 +489,17 @@ SURVIVAL_ROWS = (
     ("dealing", "EnergyShieldOnKill", "Energy Shield on kill", "EnergyShield", "kill", "es"),
     ("button", "LifeFlaskRecovery", "life flask", "Life", "use", None),
 )
+# PoB 1.0 outputs the leech rate as *LeechRateTotal (CalcOffence.lua:5230); the old key is read when it is absent
+LEECH_TOTAL = {"LifeLeechRate": "LifeLeechRateTotal", "EnergyShieldLeechRate": "EnergyShieldLeechRateTotal"}
+
+
+def _out(o: dict, key: str):
+    """A survival output value; a leech row reads *LeechRateTotal when PoB gives it."""
+    total = LEECH_TOTAL.get(key)
+    if total and o.get(total) is not None:
+        return o[total]
+    return o.get(key)
+
 # the rows whose 0 the coverage statements (G4) test, per pool
 ES_ROWS = ("EnergyShieldRegenRecovery", "EnergyShieldRecoup", "EnergyShieldLeechRate", "EnergyShieldOnHitRate",
            "EnergyShieldOnKill", "EnergyShieldOnBlock")
@@ -542,7 +553,7 @@ def survival(raw: dict) -> dict:
             continue
         if "given" in conds and o.get(key) is None:
             continue
-        v = o.get(key)
+        v = _out(o, key)
         row = {"when": when, "key": key, "label": label, "value": v, "unit": unit}
         pv = o.get(pool) if pool else None
         if v is not None and pv:
@@ -568,7 +579,7 @@ def survival(raw: dict) -> dict:
     statements = []
 
     def zero(keys):
-        return all(o.get(k) == 0 for k in keys)
+        return all(_out(o, k) == 0 for k in keys)
     if es > 0 and zero(ES_ROWS):
         st = {"pool": "Energy Shield", "amount": es_n, "share": es_n / denom if denom else None}
         statements.append(dict(st, form="recharge", delay=delay, rate=recharge["rate"]) if recharge["on"]
