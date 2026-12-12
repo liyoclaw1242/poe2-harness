@@ -95,7 +95,7 @@ spec:AllocNode(sock) spec:BuildAllDependsAndPaths()
 local jewel = equip("From Nothing, Diamond", "Eldritch Battery")
 build.itemsTab.sockets[sock.id]:SetSelItemId(jewel.id)
 build.itemsTab.slots["Body Armour"]:SetSelItemId(equip("Morior Invictus, Grand Regalia").id)
-build.itemsTab.slots["Boots"]:SetSelItemId(equip("Thunderstep, Steeltoe Boots").id)
+build.itemsTab.slots["Boots"]:SetSelItemId(equip("Thunderstep, Studded Boots").id)
 build.itemsTab:PopulateSlots()
 recalc() spec:BuildAllDependsAndPaths()
 -- a notable in the keystone's radius with no allocated neighbour: allocatable only through the jewel
@@ -142,8 +142,8 @@ def test_boss_drop_only_for_drops_from(from_nothing):
     _, r, _ = from_nothing
     by = {x["name"]: x for x in r["sources"] if x["layer"] == "gear"}
     assert by["Morior Invictus, Grand Regalia"]["class"] == "unique: boss drop"
-    assert by["Thunderstep, Steeltoe Boots"]["class"] == "unique: PoB source line"
-    assert by["Thunderstep, Steeltoe Boots"]["note"] == "No longer obtainable"
+    assert by["Thunderstep, Studded Boots"]["class"] == "unique: PoB source line"
+    assert by["Thunderstep, Studded Boots"]["note"] == "No longer obtainable"
     for word in BANNED:
         assert word not in _text(r), word
 
@@ -173,26 +173,43 @@ def test_node_class_on_fabricated_facts():
 
 # --- the main skill's gem ------------------------------------------------------------------------------------------
 
-def _skill_gate(text, tmp_path, cls="Witch"):
+# an ascendancy notable allocated, and the group of the skill it grants (PoB 1.0 makes it, source "Tree:<id>") main
+ASC_SKILL = """
+for cid, c in pairs(build.spec.tree.classes) do if c.name == req.cls then build.spec:SelectClass(cid)
+  for aid, a in pairs(c.classes) do if a.name == req.asc then build.spec:SelectAscendClass(aid) end end end end
+build.spec:BuildAllDependsAndPaths()
+local n for _, node in pairs(build.spec.nodes) do if node.dn == req.node then n = node end end
+build.spec:AllocNode(n) build.spec:BuildAllDependsAndPaths() recalc()
+for i, g in ipairs(build.skillsTab.socketGroupList) do if g.source == 'Tree:' .. n.id then build.mainSocketGroup = i end end
+recalc() return true"""
+
+
+def _skill_gate(text, tmp_path, cls="Witch", asc=None):
+    """text: a gem group pasted as main; asc: (ascendancy, notable) whose granted skill is the main group instead."""
     path = tmp_path / "skill.xml"
     with Engine() as eng:
         eng.call("new", level=60)
-        eng.call("eval", code=f"for cid, c in pairs(build.spec.tree.classes) do if c.name == '{cls}' then "
-                              "build.spec:SelectClass(cid) end end return true")
-        eng.call("paste_skill", text=text, main=True)
+        if asc:
+            assert eng.call("eval", code=ASC_SKILL, cls=cls, asc=asc[0], node=asc[1])
+        else:
+            eng.call("eval", code=f"for cid, c in pairs(build.spec.tree.classes) do if c.name == '{cls}' then "
+                                  "build.spec:SelectClass(cid) end end return true")
+            eng.call("paste_skill", text=text, main=True)
         path.write_text(eng.call("save", xml=True)["xml"])
     r = readiness.run(str(path))
     return next(g["fact"] for g in r["gates"] if g["gate"] == "skill gem")
 
 
 def test_tier0_skill_prints_unknown_and_the_level_table(tmp_path):
-    fact = _skill_gate("Shred 14/0  1\n", tmp_path, "Druid")
-    assert "Shred level 14 needs character level 58" in fact
+    # a Druid shapeshift gem with no drop tier in PoB 1.0 (Shred, used before, is now only Wolf Shred, not a gem)
+    fact = _skill_gate("Rend 14/0  1\n", tmp_path, "Druid")
+    assert "Rend level 14 needs character level 58" in fact
     assert "when it drops is unknown from PoB data" in fact and "14→58" in fact and "20→90" in fact
 
 
 def test_tier0_skill_granted_by_a_notable_names_it(tmp_path):
-    fact = _skill_gate("Supporting Fire 10/0  1\n", tmp_path, "Mercenary")
+    # PoB 1.0: Supporting Fire is no gem; the Tactician notable grants it as a tree skill
+    fact = _skill_gate(None, tmp_path, "Mercenary", asc=("Tactician", "Unleash Hell!"))
     assert "Unleash Hell!" in fact and "unknown from PoB data" not in fact
 
 

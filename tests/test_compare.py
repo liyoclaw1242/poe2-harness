@@ -10,6 +10,8 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 
@@ -835,7 +837,7 @@ def test_j3_edit8_a_limited_unique_compares_only_with_its_own_socket():
     assert [x["slot"] for x in other["slots"]] == ["Jewel 7960", "Jewel 61419"]   # control: another unique
 
 
-def test_j3_edit9_radius_jewel_equals_pob_and_repeats_after_another():
+def _radius_runs():
     with _sunder() as eng:
         a = eng.call("compare_item", raw=RADIUS_A, group=SUNDER_GROUP)
         b = eng.call("compare_item", raw=RADIUS_B, group=SUNDER_GROUP)
@@ -843,12 +845,26 @@ def test_j3_edit9_radius_jewel_equals_pob_and_repeats_after_another():
         ref = eng.call("eval", code=POB_TOOLTIP, raw=RADIUS_A, group=SUNDER_GROUP, targets=SUNDER_SOCKETS)
         radius = eng.call("eval", code="local i = new('Item'):Item(req.raw) return { i.jewelRadiusIndex or false, "
                                        "i.base.subType or false }", raw=RADIUS_A)
+    return a, b, a2, ref, radius
+
+
+def test_j3_edit9_radius_jewel_equals_pob_and_repeats_after_another():
+    a, b, a2, ref, radius = _radius_runs()
     assert radius[0] and radius[1] == "Radius"
     assert a["unparsed_lines"] == [] and [x["slot"] for x in a["slots"]] == SUNDER_SOCKETS
-    assert a == a2 and a["slots"] != b["slots"]
-    assert any("ehp" in _changes(x) for x in a["slots"])
+    assert a == a2
     for x in a["slots"]:
         _equals_pob(x, ref, x["slot"])
+
+
+@pytest.mark.xfail(strict=True, reason="PoB 1.0 data sets PassiveTreeJewelDistanceMultiplier to 0.84 (0.5: 1.2; "
+                   "Data/Misc.lua:38) and applies it to every tree version (Modules/Data.lua:670-671), so on sunder's 0_5 "
+                   "tree the radii reach 0.7x as far: no small passive is left in these jewels' radius (both rows equal "
+                   "PoB's own tooltip); turns red if PoB scales a 0_5 tree by its own constant again")
+def test_j3_edit9_radius_jewel_reaches_small_passives_on_sunder():
+    a, b, _, _, _ = _radius_runs()
+    assert a["slots"] != b["slots"]
+    assert any("ehp" in _changes(x) for x in a["slots"])
 
 
 def test_j4_cli_shows_the_flask_charm_and_jewel_rows(tmp_path):

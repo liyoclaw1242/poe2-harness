@@ -897,7 +897,7 @@ def test_checkup_next_mana_sustain():
         assert rows["Soulless Form"]["secs_to_low"] > m["secs_to_low"]        # regenerates mana from life
     with Engine() as eng:  # a summon has no mana cost per second
         eng.call("new", level=30)
-        eng.call("paste_skill", text="Skeletal Warrior 8/0  1\n", main=True)
+        eng.call("paste_skill", text="Skeletal Brute 8/0  1\n", main=True)
         n = eng.call("checkup_next", group=eng.call("checkup_groups")["groups"][0]["index"])
         assert n["sustain"]["state"] == "no_cost" and "secs_to_low" not in n["sustain"]
 
@@ -1157,6 +1157,10 @@ def _paste_value(build, text, group=1):
         return base, r["value"], r["spiritUnreserved"]
 
 
+# the support tier cap of the Blasphemy sweeps: Heightened Curse is tier 5 in PoB 1.0 (tier 1 before)
+SUP_TIER = 5
+
+
 def test_checkup_blasphemy_despair_with_supports_and_hand_cast(tmp_path):
     # Blasphemy reserves Spirit per socketed curse, not a flat amount, so the Spirit sweep never listed it. Each number
     # equals a direct paste: the pair, the pair with the greedy support, the curse cast by hand
@@ -1164,7 +1168,7 @@ def test_checkup_blasphemy_despair_with_supports_and_hand_cast(tmp_path):
     b = _witch_build(tmp_path / "witch.xml")
     shown, _ = checkup.baseline_config(b, 1, False)
     base, v, left = _paste_value(b, "Blasphemy 10/0  1\nDespair 10/0  1\n")
-    opts, skipped = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, 4, 1, shown, base)
+    opts, skipped = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, SUP_TIER, 1, shown, base)
     assert skipped is None and len(opts) == 1
     o = opts[0]
     assert o["name"] == "Blasphemy + Despair" and o["tier"] == 9
@@ -1184,7 +1188,7 @@ def test_checkup_blasphemy_supports_stay_within_free_spirit(tmp_path):
     shown, _ = checkup.baseline_config(b, 1, False)
     base, _, left = _paste_value(b, "Blasphemy 10/0  1\nDespair 10/0  1\n")
     assert left == 10
-    o = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, 4, 1, shown, base)[0][0]
+    o = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, SUP_TIER, 1, shown, base)[0][0]
     assert all(x["name"] != "Heightened Curse" and x["spirit"] <= 70 and x["spirit_left"] >= 0
                for x in o["blasphemy"]["supports"])
 
@@ -1195,7 +1199,7 @@ def test_checkup_blasphemy_names_the_curse_it_replaces(tmp_path):
     b = _witch_variant(tmp_path / "witch_enf.xml", "Enfeeble 10/0  1\n")
     shown, _ = checkup.baseline_config(b, 1, False)
     base, _, _ = _paste_value(b, "Blasphemy 10/0  1\nDespair 10/0  1\n")
-    o = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, 4, 1, shown, base)[0][0]
+    o = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, SUP_TIER, 1, shown, base)[0][0]
     assert o["blasphemy"]["replaced"] == ["Enfeeble"]
 
 
@@ -1204,7 +1208,7 @@ def test_checkup_blasphemy_flags_a_support_socketed_elsewhere(tmp_path):
     b = _witch_variant(tmp_path / "witch_hc.xml", "Heightened Curse 1/0  1\n")
     shown, _ = checkup.baseline_config(b, 1, False)
     base, _, _ = _paste_value(b, "Blasphemy 10/0  1\nDespair 10/0  1\n")
-    sup = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, 4, 1, shown, base)[0][0]["blasphemy"]["supports"]
+    sup = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, SUP_TIER, 1, shown, base)[0][0]["blasphemy"]["supports"]
     assert sup[0]["name"] == "Heightened Curse" and sup[0].get("elsewhere") is True
 
 
@@ -1213,7 +1217,7 @@ def test_checkup_blasphemy_fits_together_is_measured_in_one_engine(tmp_path):
     b = _witch_build(tmp_path / "witch.xml")
     shown, _ = checkup.baseline_config(b, 1, False)
     base, _, _ = _paste_value(b, "Blasphemy 10/0  1\nDespair 10/0  1\n")
-    opts = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, 4, 1, shown, base)[0]
+    opts = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, SUP_TIER, 1, shown, base)[0]
     opts.append({"name": "Withering Presence", "tier": 4, "spirit": 30, "mult": 1.0, "config": []})
     tg = checkup.spirit_together(b, opts, [], 10)
     with Engine() as eng:
@@ -1236,7 +1240,7 @@ def test_checkup_blasphemy_is_skipped_when_the_build_uses_it(tmp_path, capsys):
     b = _witch_variant(tmp_path / "witch_blas.xml", "Blasphemy 10/0  1\nEnfeeble 10/0  1\n")
     shown, _ = checkup.baseline_config(b, 1, False)
     base, _, _ = _paste_value(b, "Enfeeble 10/0  1\n")
-    opts, skipped = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, 4, 1, shown, base)
+    opts, skipped = checkup.blasphemy_sweep(b, BLAS_DESPAIR, 10, SUP_TIER, 1, shown, base)
     assert opts == [] and skipped == "the build already uses Blasphemy"
     cli.render_checkup({**_checkup_dict(level=45), "spirit_free": 40, "spirit_checked": True, "spirit_options": [],
                         "blasphemy_skipped": skipped})

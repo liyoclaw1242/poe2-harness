@@ -32,7 +32,7 @@ LICH = ("for cid, c in pairs(build.spec.tree.classes) do if c.name == 'Witch' th
 ETERNAL_LIFE = ("local n for _, node in pairs(build.spec.nodes) do if node.dn == 'Eternal Life' then n = node end end "
                 "build.spec:AllocNode(n) build.spec:BuildAllDependsAndPaths() recalc() return n.alloc and true or false")
 FL2 = ["Essence Drain 20/0  1\n", "Contagion 20/0  1\n", "Blasphemy 20/0  1\nDespair 20/0  1\n",
-       "Skeletal Warrior 20/0  1\n", "Pain Offering 20/0  1\n", "Sigil of Power 20/0  1\n", "Bonestorm 20/0  1\n"]
+       "Skeletal Brute 20/0  1\n", "Pain Offering 20/0  1\n", "Whispers of the Damned 20/0  1\n", "Bonestorm 20/0  1\n"]
 SPARK_EXECUTE = ["Spark 20/0  1\nExecute III 1/0  1\n"]
 BOW = "Rarity: RARE\nTest Bow\nDualstring Bow"
 ZERO_GAIN = {"multiplierCurrentManaPercentage", "SecondsSinceInevitableCrit", "purpleFlameStacks"}
@@ -177,15 +177,15 @@ def test_fl2_synthetic_witch():
     blas = _group(fl, "Blasphemy, Despair")
     despair = _skill(blas, "Despair")
     assert blas["always_on"] and despair["needs_key"] is False and despair["decided_by"] == "triggeredBy"
-    sk = _group(fl, "Skeletal Warrior")
+    sk = _group(fl, "Skeletal Brute")
     assert sk["always_on"] and all(s["decided_by"] == "Persistent" for s in sk["skills"])
     po = _group(fl, "Pain Offering")
     assert po["kind"] == "keep up" and po["interval"] == pytest.approx(po_out["duration"])
     assert po["casts_per_minute"] == pytest.approx(60 / po_out["duration"])
-    sig = _group(fl, "Sigil of Power")
+    sig = _group(fl, "Whispers of the Damned")
     want = "keep up" if sig_out["duration"] >= sig_out["cooldown"] else "cooldown"
     assert sig["kind"] == want
-    assert _skill(sig, "Sigil of Power")["calc_cooldown"] == pytest.approx(sig_out["cooldown"])
+    assert _skill(sig, "Whispers of the Damned")["calc_cooldown"] == pytest.approx(sig_out["cooldown"])
     assert _group(fl, "Bonestorm")["kind"] == "channel"
     assert fl["buttons"] == 5 and fl["always_on"] == 2
     assert fl["counts"] == {"main": 1, "keep up": 2, "cooldown": 0, "channel": 1, "other": 1}
@@ -204,12 +204,25 @@ def test_fl2_duration_follows_pob_not_skill_data():
     assert more["casts_per_minute"] == pytest.approx(60 / more["interval"])
 
 
-def test_fl2_bow_thorns_illusion_and_invocation():
+def _bow_sources():
     with _witch(FL2 + ["Scavenged Plating 20/0  1\n"], items=[BOW]) as eng:
         sources = eng.call("eval", code="local r = {} for _, g in ipairs(build.skillsTab.socketGroupList) do "
                                         "if g.source then r[#r + 1] = g.source end end return r")
-        fl = _feel(eng)
-    assert "Thorns" in sources and "Default Attack" in sources    # PoB made both groups; neither is a button
+        return sources, _feel(eng)
+
+
+@pytest.mark.xfail(strict=True, reason="PoB 1.0 gives a bow no Default Attack: data.characterMeleeSkills.Bow lists it "
+                   "under the off-hand class \"Any\" (Data/CharacterMeleeSkills.lua:22-25), and CalcSetup looks up the "
+                   "off-hand's own class, never \"Any\" (Modules/CalcSetup.lua:1915-1916); turns red when upstream fixes it")
+def test_fl2_bow_default_attack_group():
+    sources, fl = _bow_sources()
+    assert "Default Attack" in sources
+    assert not any(g["source"] == "Default Attack" for g in fl["groups"])
+
+
+def test_fl2_bow_thorns_illusion_and_invocation():
+    sources, fl = _bow_sources()
+    assert "Thorns" in sources    # PoB made the group; it is not a button (the bow's Default Attack: the test above)
     assert fl["buttons"] == 5
     assert not any(g["source"] in ("Thorns", "Default Attack") for g in fl["groups"])
     with _witch(FL2 + ["Lingering Illusion 20/0  1\n"]) as eng:
@@ -391,7 +404,7 @@ def test_fl6_html_section_is_zh(fl2_checkup):
     rest = _visible(rest)
     assert not re.search(r"[A-Za-z]{2,} [A-Za-z]{2,}", rest), rest
     assert CJK.search(rest)
-    for name in ("Essence Drain", "Pain Offering", "Sigil of Power", "Bonestorm", "Contagion", "Despair"):
+    for name in ("Essence Drain", "Pain Offering", "Whispers of the Damned", "Bonestorm", "Contagion", "Despair"):
         assert f'<span class="en" lang="en">{name}</span>' in sec, name
     # the same numbers as the text section
     dec = set(re.findall(r"\d+\.\d+", _visible(sec)))
@@ -433,7 +446,7 @@ def test_fl7_feel_command_compares_builds(fl2_checkup, tmp_path):
 
 
 def test_fl6_fl7_main_is_the_check_ups_main_group(tmp_path):
-    """Exported with Skeletal Warrior selected: the check-up still analyses Essence Drain (its highest-value group), and
+    """Exported with Skeletal Brute selected: the check-up still analyses Essence Drain (its highest-value group), and
     the play feel's `main`, the compare table's main skill and its mana cell all name it."""
     from pob_agent import cli
     with _witch(FL2, main=4) as eng:
@@ -446,7 +459,7 @@ def test_fl6_fl7_main_is_the_check_ups_main_group(tmp_path):
     for fl in (r["feel"], js):
         mains = [g for g in fl["groups"] if g.get("kind") == "main"]
         assert [g["label"] for g in mains] == ["Essence Drain"]
-        assert _group(fl, "Skeletal Warrior")["always_on"] and fl["counts"]["main"] == 1
+        assert _group(fl, "Skeletal Brute")["always_on"] and fl["counts"]["main"] == 1
         assert fl["main_skill"] == fl["sustain_skill"] == "Essence Drain"
     assert js["sustain"] == r["next"]["sustain"]
     row = text.splitlines()[3]

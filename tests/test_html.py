@@ -342,7 +342,7 @@ def test_names_table_keys_coverage_tiers_and_licence():
     assert set(d["classes"]) <= classes
     assert len(set(d["gems"]) & gem_names) >= 0.95 * len(gem_names)
     notables = {k for k, n in nodes.items() if n.get("isNotable") or n.get("isKeystone")}
-    # 1_0 tree: 93% (2026-12-13), poe2db's zh Notable list does not list the new Duelist notables yet (was >= 95% on 0_5)
+    # 1_0 tree: 92% (2026-12-13), poe2db's zh Notable list does not list the new Duelist notables yet (was >= 95% on 0_5)
     assert len(set(d["passives"]) & notables) >= 0.90 * len(notables)
     tier = lambda s: (re.search(r"(?<![A-Za-z])([IVX]+|[Ⅰ-Ⅻ])\s*$", s) or [None, None])[1]
     for kind in ("gems", "passives", "classes"):

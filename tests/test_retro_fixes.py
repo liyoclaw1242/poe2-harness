@@ -1,5 +1,6 @@
 """Pre-1.0 fixes from the creation→trial-3 retrospective; gates in docs/research/2026-11-30-retro-fixes.md."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -282,7 +283,8 @@ def test_only_checkup_calls_checkup_prepare():
 def _trade(*extra):
     p = subprocess.run([sys.executable, "-m", "pob_agent.cli", "--json", "trade-query", str(BUILD), "--league",
                         "Standard", "--slot", "Ring 1", *extra], capture_output=True, text=True, cwd=ROOT,
-                       env={"PYTHONPATH": str(ROOT / "harness"), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
+                       env={"PYTHONPATH": str(ROOT / "harness"), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+                            **{k: os.environ[k] for k in ("POB_SRC", "POB_LUAJIT") if k in os.environ}},
                        check=True)
     return json.loads(p.stdout)[0]
 
