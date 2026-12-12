@@ -150,7 +150,8 @@ pub struct Group {
     pub skill: String,
     pub level: Option<i64>,
     pub value: f64,
-    /// PoB's label: "Set 1", "Set 2" or "Both".
+    /// PoB's label: "Set 1", "Set 2", "Both"; with PoB 1.0's third set also "Set 3", "All" and
+    /// "Sets 1, 3"-style lists (`SkillsTab.lua:1447-1465`).
     pub weapon_set: String,
 }
 
@@ -164,8 +165,9 @@ pub struct BuildFacts {
     pub main: Option<(i64, String)>,
     /// Phase 3a: the measurable groups, in `checkup_groups` order.
     pub groups: Vec<Group>,
-    /// Phase 3a: the build's `useSecondWeaponSet` (the set a "Both" group uses).
-    pub use_second_weapon_set: bool,
+    /// The item set's active weapon set (1, 2 or 3): the set a group on it uses. From the RPC's
+    /// `weaponSet` (PoB 1.0), else 0.5's `useSecondWeaponSet`.
+    pub weapon_set: u8,
     /// Phase 3a, edit 1 (f): the engine's PoB version (its ready line).
     pub pob_version: Option<String>,
 }
@@ -434,7 +436,7 @@ impl Worker {
                     level: load["level"].as_i64(),
                     main: appraiser_engine::buildcode::main_group(&groups),
                     groups: groups_of(&groups),
-                    use_second_weapon_set: groups["useSecondWeaponSet"] == true,
+                    weapon_set: active_weapon_set(&groups),
                     pob_version: self.engine.as_ref().and_then(|e| e.version()),
                 };
                 self.current = Some(Current { code, gen });
@@ -591,20 +593,37 @@ impl SavedBuild {
             return None;
         };
         let (i, _, _) = self.main_group()?;
-        Some(weapon_set_number(
-            &f.group(i)?.weapon_set,
-            f.use_second_weapon_set,
-        ))
+        Some(weapon_set_number(&f.group(i)?.weapon_set, f.weapon_set))
     }
 }
 
-/// "Set 1" → 1, "Set 2" → 2, "Both" → the build's `useSecondWeaponSet` (SkillsTab.lua:1398-1405).
-pub fn weapon_set_number(label: &str, use_second: bool) -> u8 {
-    match label {
-        "Set 1" => 1,
-        "Set 2" => 2,
-        _ if use_second => 2,
+/// The active weapon set of a `checkup_groups` result: `weaponSet` (1-3), else
+/// `useSecondWeaponSet` (a 0.5 engine), else 1.
+pub fn active_weapon_set(groups: &Value) -> u8 {
+    match groups["weaponSet"].as_u64() {
+        Some(n @ 1..=3) => n as u8,
+        _ if groups["useSecondWeaponSet"] == true => 2,
         _ => 1,
+    }
+}
+
+/// The sets a group's label names: "Set 3" → [3], "Sets 1, 3" → [1, 3]; "Both" / "All" → none.
+fn label_sets(label: &str) -> Vec<u8> {
+    label
+        .strip_prefix("Sets ")
+        .or_else(|| label.strip_prefix("Set "))
+        .map(|l| l.split(',').filter_map(|n| n.trim().parse().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// The weapon set PoB measures a group with (`SkillsTab.lua:1425-1436`): the active set when the
+/// group is on it ("Both", "All", or a list that names it), else the group's lowest set.
+pub fn weapon_set_number(label: &str, active: u8) -> u8 {
+    let sets = label_sets(label);
+    if sets.is_empty() || sets.contains(&active) {
+        active
+    } else {
+        sets.iter().copied().min().unwrap_or(active)
     }
 }
 
@@ -771,12 +790,19 @@ pub fn build_line(lang: &str, b: &SavedBuild) -> String {
     }
 }
 
-/// A weapon-set label as the picker shows it: "Set 1", "Set 2", "Both (uses set N)".
-pub fn weapon_set_msg(label: &str, use_second: bool) -> Msg {
+/// A weapon-set label as the picker shows it: "Set 1", "Set 2", "Set 3", "Both (uses set N)",
+/// "All (uses set N)", "Sets 1, 3 (uses set N)".
+pub fn weapon_set_msg(label: &str, active: u8) -> Msg {
+    let n = weapon_set_number(label, active);
     match label {
         "Set 1" => Msg::new("ws.set1"),
         "Set 2" => Msg::new("ws.set2"),
-        _ => Msg::new("ws.both").p("n", weapon_set_number(label, use_second)),
+        "Set 3" => Msg::new("ws.set3"),
+        "All" => Msg::new("ws.all").p("n", n),
+        _ => match label.strip_prefix("Sets ") {
+            Some(list) => Msg::new("ws.sets").p("sets", list).p("n", n),
+            None => Msg::new("ws.both").p("n", n),
+        },
     }
 }
 
@@ -799,10 +825,7 @@ pub fn picker(lang: &str, f: &BuildFacts) -> Vec<Value> {
             "build.pick_row"
         })
         .p("skill", &g.skill)
-        .p(
-            "set",
-            t(&weapon_set_msg(&g.weapon_set, f.use_second_weapon_set)),
-        )
+        .p("set", t(&weapon_set_msg(&g.weapon_set, f.weapon_set)))
         .p("level", g.level.map(|l| l.to_string()).unwrap_or_default());
         out.push(json!({ "index": g.index, "label": t(&m) }));
     }
@@ -874,6 +897,9 @@ fn slot_key(s: &str) -> &'static str {
         "Weapon 2" => "cmp.slot.weapon2",
         "Weapon 1 Swap" => "cmp.slot.weapon1_swap",
         "Weapon 2 Swap" => "cmp.slot.weapon2_swap",
+        // PoB 1.0's third weapon set (`Common.lua` weaponSetSlotName)
+        "Weapon 1 Set 3" => "cmp.slot.weapon1_set3",
+        "Weapon 2 Set 3" => "cmp.slot.weapon2_set3",
         "Helmet" => "cmp.slot.helmet",
         "Body Armour" => "cmp.slot.body",
         "Gloves" => "cmp.slot.gloves",

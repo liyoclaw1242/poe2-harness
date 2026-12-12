@@ -414,11 +414,82 @@ fn p3_the_header_names_the_weapon_set_of_the_chosen_group() {
         &format!("compare_item Doom Crusher {g}")
     );
     assert_eq!(bridge::get_settings(&a)["build"]["facts"]["weapon_set"], 2);
-    // "Both" follows the build's useSecondWeaponSet
-    assert_eq!(compare::weapon_set_number("Both", true), 2);
-    assert_eq!(compare::weapon_set_number("Both", false), 1);
-    assert_eq!(compare::weapon_set_number("Set 2", false), 2);
-    assert_eq!(compare::weapon_set_number("Set 1", true), 1);
+    // "Both" follows the build's active weapon set
+    assert_eq!(compare::weapon_set_number("Both", 2), 2);
+    assert_eq!(compare::weapon_set_number("Both", 1), 1);
+    assert_eq!(compare::weapon_set_number("Set 2", 1), 2);
+    assert_eq!(compare::weapon_set_number("Set 1", 2), 1);
+}
+
+/// Round 2 (PoB 1.0): a third weapon set. The RPC's `weaponSet` (1-3) is the active set; labels
+/// "Set 3", "All" and "Sets a, b" follow PoB's rule (`SkillsTab.lua:1425-1436`): the active set
+/// when the group is on it, else the group's lowest set.
+#[test]
+fn r2_third_weapon_set_labels_numbers_and_header() {
+    let ws = compare::weapon_set_number;
+    assert_eq!(compare::active_weapon_set(&json!({"weaponSet": 3})), 3);
+    assert_eq!(
+        compare::active_weapon_set(&json!({"weaponSet": 3, "useSecondWeaponSet": false})),
+        3
+    );
+    // a 0.5 engine: no weaponSet
+    assert_eq!(
+        compare::active_weapon_set(&json!({"useSecondWeaponSet": true})),
+        2
+    );
+    assert_eq!(compare::active_weapon_set(&json!({})), 1);
+    assert_eq!(ws("Set 3", 1), 3);
+    assert_eq!(ws("Set 3", 3), 3);
+    assert_eq!(ws("All", 3), 3);
+    assert_eq!(ws("All", 1), 1);
+    assert_eq!(ws("Both", 3), 3);
+    assert_eq!(ws("Sets 1, 3", 3), 3);
+    assert_eq!(ws("Sets 1, 3", 1), 1);
+    assert_eq!(ws("Sets 1, 3", 2), 1);
+    assert_eq!(ws("Sets 2, 3", 1), 2);
+    assert_eq!(ws("Sets 1, 2", 3), 1);
+    let en = |m: &appraiser_core::msg::Msg| appraiser_app::i18n::text("en", m).0;
+    assert_eq!(en(&compare::weapon_set_msg("Set 3", 1)), "Set 3");
+    assert_eq!(en(&compare::weapon_set_msg("All", 3)), "All (uses set 3)");
+    assert_eq!(
+        en(&compare::weapon_set_msg("Sets 1, 3", 2)),
+        "Sets 1, 3 (uses set 1)"
+    );
+    // the other weapon sets' slots are named, not "Another slot"
+    assert_eq!(
+        en(&compare::skip_msg(
+            &json!({"slot": "Weapon 1 Set 3", "reason": "other weapon set"})
+        )),
+        "Weapon 1 (set 3): the other weapon set, not compared"
+    );
+    // a three-set build with set 3 active: the header names set 3
+    let facts = |label: &str| compare::BuildFacts {
+        class_name: "Witch".into(),
+        ascendancy: None,
+        level: Some(90),
+        main: Some((1, "Spark".into())),
+        groups: compare::groups_of(
+            &json!({"groups": [{"index": 1, "skill": "Spark", "value": 10.0, "weaponSet": label}]}),
+        ),
+        weapon_set: 3,
+        pob_version: None,
+    };
+    for (label, n) in [("All", 3), ("Set 3", 3), ("Sets 1, 3", 3), ("Sets 1, 2", 1)] {
+        let b = compare::SavedBuild {
+            code: String::new(),
+            gen: 1,
+            state: BuildState::Ready(facts(label)),
+            saved_ms: None,
+            choice: None,
+            choice_note: false,
+        };
+        assert_eq!(b.weapon_set(), Some(n), "{label}");
+        assert_eq!(
+            compare::header("en", &b).unwrap(),
+            format!("Measured with Spark (automatic), weapon set {n}"),
+            "{label}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------- P5, edits 7, 8
@@ -878,7 +949,12 @@ fn p7_every_new_label_in_both_tables() {
         "help.build_main",
         "ws.set1",
         "ws.set2",
+        "ws.set3",
         "ws.both",
+        "ws.all",
+        "ws.sets",
+        "cmp.slot.weapon1_set3",
+        "cmp.slot.weapon2_set3",
         "build.skill_mark",
     ] {
         for lang in ["en", "zh-TW"] {

@@ -4353,7 +4353,7 @@ pub fn layout_fixture_state(lang: &str, variant: Option<&str>) -> Result<AppStat
                 level: Some(95),
                 main: Some((6, "Sunder".into())),
                 groups: compare::groups_of(&calls[2]["result"]),
-                use_second_weapon_set: false,
+                weapon_set: 1,
                 pob_version: reference["ready"]["version"].as_str().map(str::to_string),
             }),
             saved_ms: Some(0),

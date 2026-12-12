@@ -128,7 +128,7 @@ fn build(weapon_set: &str) -> SavedBuild {
                 value: 1.0,
                 weapon_set: weapon_set.into(),
             }],
-            use_second_weapon_set: false,
+            weapon_set: 1,
             pob_version: Some("0.13.0".into()),
         }),
         saved_ms: None,
