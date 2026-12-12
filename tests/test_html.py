@@ -332,19 +332,31 @@ def test_names_table_keys_coverage_tiers_and_licence():
     skill_names = set()
     for f in (POB_SRC / "Data" / "Skills").glob("*.lua"):
         skill_names |= set(re.findall(r'\bname = "([^"]+)"', f.read_text(encoding="utf-8")))
-    tree = load_tree(POB_SRC)               # the newest tree: tree.json, or (1_0 on) tree.lua as PoB loads it
-    nodes = {n["name"]: n for n in tree["nodes"].values() if isinstance(n, dict) and n.get("name")}
-    options = {o["name"] for n in tree["nodes"].values() if isinstance(n, dict) and isinstance(n.get("options"), dict)
-               for o in n["options"].values() if isinstance(o, dict) and o.get("name")}
-    classes = {c["name"] for c in tree["classes"]} | {a["name"] for c in tree["classes"] for a in c["ascendancies"]}
+    def names_of(tree):
+        nodes = {n["name"]: n for n in tree["nodes"].values() if isinstance(n, dict) and n.get("name")}
+        options = {o["name"] for n in tree["nodes"].values() if isinstance(n, dict)
+                   and isinstance(n.get("options"), dict) for o in n["options"].values()
+                   if isinstance(o, dict) and o.get("name")}
+        classes = {c["name"] for c in tree["classes"]} | {a["name"] for c in tree["classes"] for a in c["ascendancies"]}
+        return nodes, options, classes
+    # every tree version a build can be on (tree.json, or tree.lua as PoB loads it): names of the newest and of 0_5
+    nodes, options, classes = names_of(load_tree(POB_SRC))
+    old_nodes, old_options, old_classes = names_of(load_tree(POB_SRC, "0_5"))
     assert set(d["gems"]) <= gem_names | skill_names
-    assert set(d["passives"]) <= set(nodes) | options | classes
-    assert set(d["classes"]) <= classes
-    # 1.0 data (2026-12-13): gems 92%, notables 93%; Gems.lua now also lists item- and tree-granted skills that
-    # poe2db's gem list pages do not, and poe2db's zh Notable list lacks the new Duelist notables (both >= 95% on 0.5)
-    assert len(set(d["gems"]) & gem_names) >= 0.90 * len(gem_names)
+    assert set(d["passives"]) <= set(nodes) | options | classes | set(old_nodes) | old_options | old_classes
+    assert set(d["classes"]) <= classes | old_classes
+    # names poe2db's zh list pages do not carry yet (tests/data/zh_names_not_upstream.json) are out of the
+    # denominators; the list only shrinks: a name that gains a zh name must leave it, and every name is still PoB's
+    missing = json.loads((ROOT / "tests" / "data" / "zh_names_not_upstream.json").read_text(encoding="utf-8"))
     notables = {k for k, n in nodes.items() if n.get("isNotable") or n.get("isKeystone")}
-    assert len(set(d["passives"]) & notables) >= 0.90 * len(notables)
+    assert set(missing["gems"]) <= gem_names and set(missing["passives"]) <= notables
+    assert not set(missing["gems"]) & set(d["gems"]), "now in the table: remove from zh_names_not_upstream.json"
+    assert not set(missing["passives"]) & set(d["passives"]), "now in the table: remove from zh_names_not_upstream.json"
+    assert len(set(d["gems"]) & gem_names) >= 0.95 * len(gem_names - set(missing["gems"]))
+    assert len(set(d["passives"]) & notables) >= 0.95 * len(notables - set(missing["passives"]))
+    # a 0_5 build (sunder) keeps a zh name for every notable and keystone of its tree
+    old_notables = {k for k, n in old_nodes.items() if n.get("isNotable") or n.get("isKeystone")}
+    assert len(set(d["passives"]) & old_notables) >= 0.95 * len(old_notables)
     tier = lambda s: (re.search(r"(?<![A-Za-z])([IVX]+|[Ⅰ-Ⅻ])\s*$", s) or [None, None])[1]
     for kind in ("gems", "passives", "classes"):
         bad = [(en, zh) for en, zh in d[kind].items() if tier(en) != tier(zh)]

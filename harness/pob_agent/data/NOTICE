@@ -19,7 +19,8 @@ names_zh_tw.json
 
 Source: https://poe2db.tw/tw/ (gem, passive and ascendancy list pages: Skill_Gems, Support_Gems, Spirit_Gems, Keystone,
 Notable, Ascendancy_class)
-Fetched: 2026-12-13 (re-extracted against Path of Building's 1.0 names; first fetched 2026-11-29)
+Fetched: 2026-12-13 (re-extracted against the names of every passive tree Path of Building 1.0 carries; pairs of
+the 2026-11-29 fetch whose name the current pages no longer list, older-tree notables, are kept)
 Licence: CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)
 
 The Traditional Chinese names of skill, support and Spirit gems, passive notables and keystones, classes and
