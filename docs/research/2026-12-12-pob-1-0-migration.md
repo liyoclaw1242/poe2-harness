@@ -259,7 +259,7 @@ Measured on macOS with vendor at 76a451c47, appraiser at 0566d14 (0.3.4), no cod
 | A | `d4_bases_have_types_and_iron_ring` (datagen `tests/pack.rs:157`) | bases.json `name` is the `Metadata/` id: 1910 of 1910 (datagen `lib.rs:304-306` takes the table key) | code |
 | B | `ti1_every_base_type_has_a_class_or_is_listed` (`pack.rs:319`) | `Prospero's Coin` type (2 bases, `Bases/coin.lua`) in neither table | code |
 | C | `d10_luajit_pack_equals_the_lua54_hashes` (`pack.rs:666`) | SHA-256 of the 601768bd pack; mods.json differs first | pin |
-| D | `d7_text_matching_agrees_with_pob_trade_hashes` (`pack.rs:254`) | hit+ambiguous 93.85% < 95% (0.5 on the same code: 96.27%); wrong 0.93% (0.5: 0.27%); denominator 6584 (6012). `Data/TradeSiteStats.lua` is unchanged since before 601768bd (stats.json byte-identical, 8213), while the 1.0 mod texts moved ("inflict" vs "cause Bleeding", "fire an additional Arrow", "Surpassing chance ... Projectile") | upstream gap |
+| D | `d7_text_matching_agrees_with_pob_trade_hashes` (`pack.rs:254`, and `:258` behind it) | tally hit 6035 / ambiguous 144 / wrong 61 / none 344 (denominator 6584; 0.5: 5668/120/16/208 of 6012): hit+ambiguous 93.85% < 95% (0.5: 96.27%), hit 91.66% < 92% (0.5: 94.28%); wrong 0.93% (0.5: 0.27%) passes the 1% gate. `Data/TradeSiteStats.lua` is unchanged since before 601768bd (stats.json byte-identical, 8213), while the 1.0 mod texts moved ("inflict" vs "cause Bleeding", "fire an additional Arrow", "Surpassing chance ... Projectile") | upstream gap |
 | E | `en2_cp3_compare_rows_equal_the_reference` (app `tests/engine.rs:740`) | literal "Life +37", now "Life +38" (rows equal the regenerated reference; sunder Life 3198 -> 3275, Greater Body Rune) | value drift |
 | F | `ui2_node_tests_render_and_mount` (`tests/tauri_gates.rs:233`): `ui-tests/compare.test.js:68` | one skipped line expected, two now: compare skips "Weapon 1 Set 3" too (third set, #2684) | value drift + code (G2) |
 | G | same, `ui-tests/compare3a.test.js:85, :103` | literal "PoB 0.23.1"; the engine reports 0.25.0 | value drift |
@@ -267,6 +267,10 @@ Measured on macOS with vendor at 76a451c47, appraiser at 0566d14 (0.3.4), no cod
 
   Python `tests/test_appraiser_payload.py`: 3 pass, 1 known cargo-offline failure (as in round 1).
   The release workflow regenerates the pack and runs all of the above, so today it would fail at A-D.
+- **Re-measured after regenerating `data/generated/` on 76a451c47 (old code) and `cargo fetch --locked`:** 7 failing
+  tests: A, B, C, D, E, F+G (one `ui2` test), and **`u7_in_pack_leave_one_out...` (`appraiser-core/tests/phase43.rs:138`,
+  0 uniques: every `pack.base(base_type)` misses on id-named bases, cause A)**. H passes once the crates are fetched.
+  `data/generated/` is gitignored (`.gitignore:19`); the release workflow regenerates it (`appraiser-release.yml:104`).
 - **Pack on 1.0** (`appraiser-datagen` into scratch): 8213 stats (=), 10753 mods (0.5: 9569), 1910 bases (1769),
   435 uniques (=). Bases: 1842 display names, **34 shared by 102 ids** (all same `type`; 11 differ in level, Shrine
   Sceptre's three Purity variants now share one name, 0.5 had "Shrine Sceptre (Purity of X)"); 301 bases are
@@ -288,32 +292,44 @@ Measured on macOS with vendor at 76a451c47, appraiser at 0566d14 (0.3.4), no cod
 
 ### Plan (each code change red on the old code first)
 1. **Base names** (`appraiser-datagen/src/lib.rs` `read_bases`): `name` = the base's `name` field; group by name and
-   keep one entry, PoB's default (not hidden < lowest `req.level` < lowest id); schema stays 4 (no id field). Test:
-   `Iron Ring` found (A turns green), no name starts with `Metadata/`, names unique, `Studded Boots` is
-   `FourBootsDex4`'s level 28, a hidden-only name (Runemastered Torment Club) still present once.
+   keep one entry, PoB's default (not hidden < lowest `req.level`, missing = 1 as PoB < lowest id); schema stays 4
+   (no id field). Of the 34 shared names, 10 differ in tags, 23 in implicit, 18 in `req` (11 of them in level). No
+   differing tag is a spawn-weight key in `Mod*.lua` except Runemastered Aberrant Sledge's `no_*_spell_mods`, a
+   hidden unique-only base (uniques roll no affixes), so tiers and ilvl caps are unchanged. The kept entry's level,
+   signature and implicit describe one variant: Ascetic Garb keeps the level-45 one, Shrine Sceptre keeps Purity of
+   Fire. Tests: `Iron Ring` found (A, u7 turn green), no name starts with `Metadata/`, names unique, `Studded Boots` =
+   level 28, `Ascetic Garb` = 45, Shrine Sceptre's implicit = Purity of Fire, Runemastered Torment Club present once.
 2. **Coin** (`appraiser-core/src/tiers.rs`): `"Prospero's Coin"` into `NO_CLASS_TYPES` (one shared name, no trade2
    category). Test: B.
 3. **Bucklers** (`tiers.rs` `class_for_base`): a `Shield` with the `buckler` tag -> "Bucklers", other shields ->
    "Shields" (cite `CalcSetup.lua:710`); the unused `("Buckler", "Bucklers")` row stays (no constant edits). Tests:
    Leather Buckler -> Bucklers, Golden Shield -> Shields; `ilvl_cap` for class Bucklers finds a cap (None today);
-   an identified buckler's trade query uses `armour.buckler`.
+   an identified buckler's trade query uses `armour.buckler`; a unique on a buckler base is identified under class
+   Bucklers (the class also feeds `pack.rs:164`, `identify.rs:142`, cli `lib.rs:2227`).
 4. **Weapon sets** (`appraiser-app/src/compare.rs`): `BuildFacts.weapon_set: u8` from the RPC's `weaponSet`
    (fallback `useSecondWeaponSet` -> 2/1); `weapon_set_number(label, active)`: "Set N" -> N, "Sets a, b" -> active if
    listed else the first, "Both"/"All" -> active. `weapon_set_msg`: "Set 3" and "Sets ..." shown as such, "All" gets
    `ws.all` (EN/zh). `slot_key`: Set 3 slots get `cmp.slot.weapon1_set3/weapon2_set3`. Tests (`compare_3a_app.rs`):
-   set-3 cases for every label, a three-set build's header says set 3; ui-tests count one skip line per other set.
-5. **Pinned literals** (E, F count, G): read from the committed reference (`ready.version`, the row's life delta)
-   instead of literals, so the next PoB move does not repeat this; each change noted with its cause (table above).
-6. **d10 (C)**: the lua54/luajit gate did its job at the switch; replace its hashes with "the generated pack equals
-   the committed `data/generated/` (meta without `generated_at`)", which guards later datagen edits.
-7. **D7 (D)** — owner decision, recommended (a): keep 95% and mark D7 `#[ignore]` citing upstream
-   (`TradeSiteStats.lua` not re-exported for 1.0), plus a strict companion test that fails once that file carries
-   1.0 texts (e.g. hash 1519615863's text is no longer "chance to cause Bleeding on Hit"); release.yml runs the
-   companion. Alternative (b), larger: datagen takes a committed trade2 `data/stats` snapshot (refresh.rs format,
-   fetched once, offline afterwards) as the stats source. Until then the in-app list download (UL2) supplies 1.0 texts.
-8. **Pack**: regenerate `data/generated/` on 76a451c47 after 1-3; workspace tests rerun on it; `meta.pob_commit`
-   = 76a451c47.
-9. **Release**: version 0.4.0 in the workspace; CHANGELOG (zh first, then EN): 1.0 data, bucklers, third weapon set.
+   set-3 cases for every label including "Sets 1, 3", a three-set build's header says set 3 (PoB's rule,
+   `SkillsTab.lua:1425-1436`); ui-tests count one skip line per other set.
+5. **Pinned literals** (E, F count, G): `engine.rs:740` keeps its format literal ("Life +{n}") with the number taken
+   from `engine_reference.json` (rows are already checked through `row_msgs`, `:706-730`; this is the one independent
+   check of the printed format); `compare3a.test.js:85, :102` read the version from the reference file, never from the
+   view under test; each change noted with its cause (table above).
+6. **d10 (C)**: stays a hash pin, re-recorded for 76a451c47 and renamed `d10_pack_hashes_at_the_pob_pin` (no longer
+   lua54 vs luajit); the CI skip list entry is renamed with it.
+7. **D7 (D)** — option (a), hardened: thresholds untouched; D7 `#[ignore]` with the reason (PoB's
+   `TradeSiteStats.lua` not refreshed for 1.0); an always-run companion asserts the SHA-256 of the vendor's
+   `TradeSiteStats.lua` equals the stale file's (an upstream refresh turns it red) **and** the exact D7 tally
+   (6035 / 144 / 61 / 344), so matcher regressions cannot hide behind the ignore. CHANGELOG says it plainly: lines from
+   1.0's reworded mods may go unpriced until PoB refreshes its trade stat list. Option (b) (a committed trade2 stats
+   snapshot as datagen input) stays for later.
+   **CI skip list** (`appraiser.yml:97-101`): the new datagen tests (base names, companion) are **not** added: the
+   check job already fetches PoB at the pin (for the payload), the pack takes seconds, and the companion is the
+   upstream tripwire, so it should run on every push. The listed tests stay as they are (no gate edits).
+8. **Pack**: `data/generated/` (gitignored, local) regenerated on 76a451c47 before measuring and again after 1-3; the
+   failure list is re-taken on it before acceptance is claimed.
+9. **Release**: version 0.4.0 in `Cargo.toml`, the README's User-Agent and the CHANGELOG (zh first, then EN): 1.0 data, bucklers, third weapon set.
 
 ### Not in scope
 Vendor edits; PoB bugs (cited only); a hand-made stats or base table; Prospero's Coin pricing; new 1.0 item classes
@@ -327,3 +343,17 @@ beyond today's unknown-class handling; changing thresholds (D7 95%, D7 hit 92%, 
 - CI `appraiser` green on both legs and the Windows smoke job; the release workflow's datagen tests green.
 - Tests offline; no private build, path or name; no game art; no other tools named; trade links stay instant buyout.
 - Version 0.4.0 + CHANGELOG; **draft release only** — publishing waits for the owner's explicit 「可以」.
+
+## Fable review (round 2 addendum, 2026-12-13): approve with required edits — all applied above
+1. Row D: the 92% hit gate (`pack.rs:258`) fails too (91.66%); record both and the tally 6035/144/61/344.
+2. The failure table was taken before regenerating `data/generated/` (meta still 601768bd); regenerate, re-list
+   (now also `u7`, `phase43.rs:138`).
+3. Item 6: `data/generated/` is gitignored and regenerated by the release workflow, so "generated == committed" is a
+   tautology; keep d10 as a hash pin, re-recorded for 76a451c47 and renamed.
+4. Item 5: keep the printed-format literal at `engine.rs:740` with the number from the reference; the ui test reads
+   the version from the reference file, not from the view under test.
+5. Item 1: state the tag/implicit/req differences (10/23/18), that no differing tag weights a mod (checked: one
+   exception, a hidden unique-only base), and which variant the kept entry describes; missing level sorts as 1.
+6. D7: option (a), hardened with the TradeSiteStats.lua hash and the exact tally in an always-run companion; miss
+   rate in the CHANGELOG in plain words.
+Also: a unique-buckler identification case (item 3); a "Sets 1, 3" case (item 4); decide the CI skip list (item 7).
