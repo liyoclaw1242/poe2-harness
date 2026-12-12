@@ -298,12 +298,12 @@ def test_reference_shape():
     assert ref["calls"][5]["result"]["slots"][0]["mult"] != ref["calls"][3]["result"]["slots"][0]["mult"]
     # P3: the additive fields; every sunder group is "Both" except the weapon-bound default attack
     groups = ref["calls"][2]["result"]
-    assert groups["useSecondWeaponSet"] is False
+    assert groups["weaponSet"] == 1 and "useSecondWeaponSet" not in groups
     assert {g["index"]: g["weaponSet"] for g in groups["groups"]} == {1: "Set 1", 3: "Both", 4: "Both", 6: "Both",
                                                                        7: "Both"}
     load = ref["calls"][0]["result"]
     assert (load["treeVersion"], load["targetVersion"], load["latestTreeVersion"], load["liveTargetVersion"]) == \
-        ("0_5", "0_1", "0_5", "0_1")
+        ("0_5", "0_1", "1_0", "0_1")
     set2 = ref["set2"]
     assert set2["group"] == SET2_GROUP and set2["edits"] == set2_edits(sunder_xml())
     g3 = [g for g in set2["calls"][2]["result"]["groups"] if g["index"] == SET2_GROUP]

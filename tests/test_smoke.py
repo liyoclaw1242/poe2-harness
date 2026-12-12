@@ -959,7 +959,7 @@ SWAP_SET = '''
 local set = build.itemsTab.activeItemSet
 local id = set["Weapon 1"].selItemId
 build.itemsTab.slots["Weapon 1"]:SetSelItemId(0)
-set.useSecondWeaponSet = true
+set.weaponSet = 2
 build.itemsTab.slots["Weapon 1 Swap"]:SetSelItemId(id)
 recalc()
 return true

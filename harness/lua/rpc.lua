@@ -370,6 +370,33 @@ function commands.skills()
 	return { groups = groups }
 end
 
+-- Weapon sets. PoB 1.0 has up to three (activeItemSet.weaponSet = 1/2/3; set 3 with AdditionalWeaponSet,
+-- ItemsTab.lua:1610); 0.5 had activeItemSet.useSecondWeaponSet. Each weapon slot (and its jewel sockets) carries
+-- slot.weaponSet; set 2 and 3 slots are named "Weapon 1 Swap" / "Weapon 1 Set 3" (Common.lua weaponSetSlotName).
+-- The active set is the one PoB calculates with: the main group's (CalcSetup.lua:1090 env.weaponSet), else the
+-- item set's. A slot without weaponSet belongs to every set.
+local function itemSetWeaponSet()
+	local set = build.itemsTab.activeItemSet
+	if not set then return 1 end
+	return set.weaponSet or (set.useSecondWeaponSet and 2 or 1)
+end
+local function activeWeaponSet(env)
+	env = env or build.calcsTab.mainEnv
+	return env and env.weaponSet or itemSetWeaponSet()
+end
+local function inWeaponSet(slot, set)
+	return not slot.weaponSet or slot.weaponSet == set
+end
+-- a base weapon slot name ("Weapon 1", "Weapon 2 Jewel Socket 1") in weapon set `set`
+local function setSlotName(slotName, set)
+	if weaponSetSlotName then return weaponSetSlotName(slotName, set) end
+	return set == 2 and (slotName:gsub("^(Weapon %d)", "%1 Swap")) or slotName
+end
+local function baseSlotName(slotName)
+	if baseWeaponSlotName then return baseWeaponSlotName(slotName) end
+	return (slotName:gsub(" Swap", ""))
+end
+
 function commands.items()
 	local res = {}
 	for slotName, slot in pairs(build.itemsTab.slots) do
@@ -380,8 +407,7 @@ function commands.items()
 		end
 	end
 	table.sort(res, function(a, b) return a.slot < b.slot end)
-	local set = build.itemsTab.activeItemSet
-	return { items = res, weaponSet = (set and set.useSecondWeaponSet) and 2 or 1 }
+	return { items = res, weaponSet = itemSetWeaponSet() }
 end
 
 function commands.config(req)
@@ -1883,8 +1909,7 @@ end
 function commands.readiness_facts()
 	recalc()
 	local res = { items = {}, unconnected = {}, asc = {}, ascNodes = {}, gems = {} }
-	local set = build.itemsTab.activeItemSet
-	local swap = set and set.useSecondWeaponSet and true or false
+	local weaponSet = activeWeaponSet()
 	local udb = {}
 	for name, item in pairs(main.uniqueDB and main.uniqueDB.list or {}) do
 		udb[((item.title or name):gsub(",.*", ""))] = { source = item.source, league = item.league }
@@ -1892,9 +1917,7 @@ function commands.readiness_facts()
 	local bySocket = {}
 	for slotName, slot in pairs(build.itemsTab.slots) do
 		local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
-		local isWeapon = slotName:match("^Weapon") ~= nil
-		local isSwap = slotName:match("Swap") ~= nil
-		if item and (not isWeapon or isSwap == swap) then
+		if item and inWeaponSet(slot, weaponSet) then
 			local title = ((item.title or item.name):gsub(",.*", ""))
 			local u = item.rarity == "UNIQUE" and udb[title] or nil
 			local r = item.requirements or {}
@@ -1954,8 +1977,7 @@ end
 -- whose name has each keyword. Sorted.
 function commands.readiness_text_scan(req)
 	local out = {}
-	local set = build.itemsTab.activeItemSet
-	local swap = set and set.useSecondWeaponSet and true or false
+	local weaponSet = activeWeaponSet()
 	for _, kw in ipairs(req.keywords or {}) do
 		local hits = {}
 		for _, n in pairs(build.spec.allocNodes) do
@@ -1968,8 +1990,7 @@ function commands.readiness_text_scan(req)
 		end
 		for slotName, slot in pairs(build.itemsTab.slots) do
 			local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
-			local isWeapon = slotName:match("^Weapon") ~= nil
-			if item and (not isWeapon or (slotName:match("Swap") ~= nil) == swap) then
+			if item and inWeaponSet(slot, weaponSet) then
 				for line in item:BuildRaw():gmatch("[^\n]+") do
 					if line:find(kw, 1, true) and not line:find("^Unique ID") and not line:find("^Source:") then
 						hits[#hits + 1] = { kind = "item", name = item.name }
@@ -2159,14 +2180,11 @@ end
 --            extra=[sources removed only in the "with" measurement]}]
 -- detect=true also lists pieces whose parsed mods set a Condition flag that a config box also sets.
 local function activeEquipSlots()
-	local set = build.itemsTab.activeItemSet
-	local swap = set and set.useSecondWeaponSet
+	local weaponSet = activeWeaponSet()
 	local res = {}
 	for slotName, slot in pairs(build.itemsTab.slots) do
 		if not slot.nodeId and not slotName:match("Flask") and not slotName:match("Charm") then
-			local isSwap = slotName:match("Swap") ~= nil
-			local isWeapon = slotName:match("^Weapon") ~= nil
-			if not isWeapon or (isSwap == (swap and true or false)) then
+			if inWeaponSet(slot, weaponSet) then
 				local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
 				if item then res[slotName] = item end
 			end
@@ -2657,7 +2675,7 @@ function commands.checkup_groups()
 	build.mainSocketGroup = saved
 	recalc()
 	-- phase 3a, edit 2: which set a "Both" group uses, additive
-	return { groups = out, useSecondWeaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet == true }
+	return { groups = out, weaponSet = itemSetWeaponSet() }
 end
 
 -- Value of the group's skill at higher gem levels.
@@ -2943,10 +2961,10 @@ function commands.checkup_unmet_requirements(req)
 	for key, req in pairs(ignore and {} or o) do
 		local attr, slotName = tostring(key):match("^(%a%a%a)RequirementsOn(.+)$")
 		if attr and (attr == "Str" or attr == "Dex" or attr == "Int") and type(req) == "number" and req > 0 then
-			-- with weapon set 2 active PoB drops " Swap" from the slot name (CalcSetup), so the item is in the swap slot
-			if env and env.weaponSet == 2 and (slotName == "Weapon 1" or slotName == "Weapon 2") then
-				slotName = slotName .. " Swap"
-			end
+			-- PoB keys a weapon set's slots by the base slot name (CalcSetup baseWeaponSlotName), so the item is in
+			-- the active set's slot ("Weapon 1 Swap", "Weapon 1 Set 3")
+			local baseSlot = build.itemsTab.slots[slotName]
+			if baseSlot and baseSlot.weaponSet then slotName = setSlotName(slotName, activeWeaponSet(env)) end
 			local slot = build.itemsTab.slots[slotName]
 			local item = slot and build.itemsTab.items[slot.selItemId]
 			local have = o[attr] or 0
@@ -3012,8 +3030,7 @@ function commands.checkup_survival()
 	-- what the build has, verbatim
 	-- the weapon set PoB computed with: the main group's Set 1 / Set 2 flags (CalcSetup env.weaponSet), else the item
 	-- set's swap toggle; slots, nodes and groups tied to the other set are left out as CalcSetup leaves them out
-	local set = build.itemsTab.activeItemSet
-	local weaponSet = env and env.weaponSet or (set and set.useSecondWeaponSet and 2 or 1)
+	local weaponSet = activeWeaponSet(env)
 	local lines = res.lines
 	for _, n in pairs(build.spec.allocNodes) do
 		if not n.allocMode or n.allocMode == 0 or n.allocMode == weaponSet then
@@ -3947,7 +3964,7 @@ function commands.compare_item(req)
 		recalc()
 		local it = build.itemsTab
 		local env = build.calcsTab.mainEnv
-		local weaponSet = env and env.weaponSet or (it.activeItemSet.useSecondWeaponSet and 2 or 1)
+		local weaponSet = activeWeaponSet(env)
 		local modDB = env and env.modDB
 		local highest = modDB and modDB:Flag(nil, "GemAttributeRequirementsSatisfiedByHighestAttribute") or false
 		local strMelee = modDB and modDB:Flag(nil, "StrengthSatisfiesMeleeWeaponsAndSkills") or false
@@ -4060,7 +4077,7 @@ function commands.compare_item(req)
 			if #names == 0 then
 				local offHand = item.type == "Shield" or item.type == "Focus" or item.type == "Quiver"
 					or (item.base.tags and item.base.tags.one_hand_weapon)
-				local w2 = weaponSet == 2 and "Weapon 2 Swap" or "Weapon 2"
+				local w2 = setSlotName("Weapon 2", weaponSet)
 				if offHand then
 					table.insert(res.skipped, 1, { slot = w2, reason = "no valid slot with the current main hand" })
 				elseif #res.skipped == 0 then
@@ -4075,12 +4092,14 @@ function commands.compare_item(req)
 			end
 		end
 
-		-- with weapon set 2 active PoB drops " Swap" from the requirement key's slot name (CalcSetup)
+		-- PoB keys the requirement table by the base slot name (CalcSetup baseWeaponSlotName)
 		local function reqKey(slotName)
-			return weaponSet == 2 and slotName:gsub(" Swap$", "") or slotName
+			local slot = it.slots[slotName]
+			return slot and slot.weaponSet and baseSlotName(slotName) or slotName
 		end
 		local function keySlot(key)
-			if weaponSet == 2 and (key == "Weapon 1" or key == "Weapon 2") then return key .. " Swap" end
+			local slot = it.slots[key]
+			if slot and slot.weaponSet then return setSlotName(key, weaponSet) end
 			return key
 		end
 		local function itemHave(s, attr, slotItem)
@@ -4151,7 +4170,7 @@ function commands.compare_item(req)
 				-- phase 3b code review (amendment to edit 11): a jewel in a Weapon 1 item socket has no weapon type, so
 				-- the same rule drops the off-hand of that weapon set; the partner is the weapon set's Weapon 2, never a
 				-- name derived from the socket's
-				local offName = slotName:match("^Weapon 1 Swap") and "Weapon 2 Swap" or "Weapon 2"
+				local offName = setSlotName("Weapon 2", it.slots[slotName].weaponSet or 1)
 				local offSlot = it.slots[offName]
 				local off = offSlot and offSlot.selItemId and offSlot.selItemId ~= 0 and it.items[offSlot.selItemId] or nil
 				if off then

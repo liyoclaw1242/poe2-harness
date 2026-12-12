@@ -30,7 +30,7 @@ ADDITIVE = [
     "calls[cmd=load].result.targetVersion",
     "calls[cmd=load].result.latestTreeVersion",
     "calls[cmd=load].result.liveTargetVersion",
-    "calls[cmd=checkup_groups].result.useSecondWeaponSet",
+    "calls[cmd=checkup_groups].result.weaponSet",          # PoB 1.0: replaced useSecondWeaponSet (1/2/3)
     "calls[cmd=checkup_groups].result.groups[*].weaponSet",
 ]
 # Phase 3b (edit 10): the new reference calls (flask, charm, jewel compares; indexes in calls()) run inside EN1's

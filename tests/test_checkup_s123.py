@@ -1,6 +1,8 @@
 """Check-up fixes S1-S3 (stat set selection, unmet attribute requirements, usable gem level); gates in
 docs/research/2026-11-30-retro-fixes.md."""
 import sys
+
+import pytest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,17 +139,20 @@ def test_met_requirement_and_sunder_list_nothing():
         assert eng.call("checkup_unmet_requirements")["items"] == []
 
 
-def test_unmet_weapon_in_the_active_swap_set_is_named():
+@pytest.mark.parametrize("weapon_set,slot", [(2, "Weapon 1 Swap"), (3, "Weapon 1 Set 3")])
+def test_unmet_weapon_in_the_active_swap_set_is_named(weapon_set, slot):
+    # PoB 1.0 keys a weapon set's requirements by the base slot name; the row names the active set's own slot
     with Engine() as eng:
         eng.call("new", level=60)
         eng.call("eval", code=WITCH)
         eng.call("paste_skill", text="Essence Drain 12/0  1\n", main=True)
         eng.call("eval", code="build.itemsTab:CreateDisplayItemFromRaw('Rarity: RARE\\nSwap Bow\\nDualstring Bow') "
                               "local it = build.itemsTab.displayItem build.itemsTab:AddDisplayItem(true) "
-                              "build.itemsTab.slots['Weapon 1 Swap']:SetSelItemId(it.id) "
-                              "build.itemsTab.activeItemSet.useSecondWeaponSet = true build.itemsTab:PopulateSlots() recalc() return true")
+                              "build.itemsTab.slots[req.slot]:SetSelItemId(it.id) "
+                              "build.itemsTab.activeItemSet.weaponSet = req.set build.itemsTab:PopulateSlots() recalc() "
+                              "return true", slot=slot, set=weapon_set)
         items = eng.call("checkup_unmet_requirements", group=1)["items"]
-    assert [(u["slot"], u["name"], u["attr"]) for u in items] == [("Weapon 1 Swap", "Swap Bow, Dualstring Bow", "Dex")]
+    assert [(u["slot"], u["name"], u["attr"]) for u in items] == [(slot, "Swap Bow, Dualstring Bow", "Dex")]
 
 
 def test_unmet_flag_text_and_html(capsys):

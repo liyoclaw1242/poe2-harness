@@ -3,8 +3,9 @@
 Edit 1 (N1): `load` refuses a build made with a newer Path of Building (an unknown tree version, or a target version
 other than live) with a fixed token, before the loaded build is touched, and reports anything else PoB could not read;
 a refused load leaves the engine working, so the next load gives the right facts (P6 a, b, c).
-Edits 2 and 3 (P3): `checkup_groups` rows carry PoB's weapon-set label and the result `useSecondWeaponSet`, on the
-sunder XML edited here (a Set 2 group, the rest "Both"), with `useSecondWeaponSet` off and on.
+Edits 2 and 3 (P3): `checkup_groups` rows carry PoB's weapon-set label and the result the item set's `weaponSet` (1/2/3
+since PoB 1.0, which replaced `useSecondWeaponSet`), on the sunder XML edited here (a Set 2 group, the rest "Both"),
+with weapon set 1, 2 (the 0.5 `useSecondWeaponSet="true"`, which PoB still reads) and 3 active.
 Local only, as the other harness tests (needs luajit and vendor/PathOfBuilding-PoE2).
 """
 import json
@@ -75,13 +76,15 @@ def skills_of(eng: Engine) -> list[dict]:
     return eng.call("skills")["groups"]
 
 
-@pytest.mark.parametrize("second_set", [False, True], ids=["useSecondWeaponSet_off", "useSecondWeaponSet_on"])
-def test_checkup_groups_weapon_set_label(second_set):
+@pytest.mark.parametrize("weapon_set", [1, 2, 3], ids=["weapon_set_1", "weapon_set_2", "weapon_set_3"])
+def test_checkup_groups_weapon_set_label(weapon_set):
     xml = apply_edits(sunder_xml(), set2_edits(sunder_xml()))
-    if second_set:
-        item_set = '<ItemSet title="Default" id="1" useSecondWeaponSet="nil">'
-        assert xml.count(item_set) == 1
+    item_set = '<ItemSet title="Default" id="1" useSecondWeaponSet="nil">'
+    assert xml.count(item_set) == 1
+    if weapon_set == 2:
         xml = xml.replace(item_set, item_set.replace('"nil"', '"true"'))
+    elif weapon_set == 3:
+        xml = xml.replace(item_set, item_set.replace('useSecondWeaponSet="nil"', 'weaponSet="3"'))
     with Engine() as eng:
         eng.call("load", xml=xml)
         eng.call("checkup_prepare")
@@ -89,7 +92,7 @@ def test_checkup_groups_weapon_set_label(second_set):
         labels = eng.call("eval", code="local out = {} for i, g in ipairs(build.skillsTab.socketGroupList) do "
                                        "out[i] = build.skillsTab:GetSocketGroupWeaponSetLabel(g) end return out")
         all_groups = skills_of(eng)
-    assert res["useSecondWeaponSet"] is second_set
+    assert res["weaponSet"] == weapon_set and "useSecondWeaponSet" not in res
     rows = {g["index"]: g for g in res["groups"]}
     # each row's label is PoB's own for that group
     for i, g in rows.items():
@@ -100,7 +103,8 @@ def test_checkup_groups_weapon_set_label(second_set):
     assert rows[SET2_GROUP]["value"] > 0
     # a group PoB keeps on both sets (the mace skills become "Set 1": PoB finds them invalid on the empty set 2 once
     # the Set 2 group is measured, SkillsTab.lua:1471-1490)
-    assert rows[7]["skill"] == "Seismic Cry" and rows[7]["weaponSet"] == "Both"
+    # (with three weapon sets PoB calls it "All", SkillsTab.lua:1450)
+    assert rows[7]["skill"] == "Seismic Cry" and rows[7]["weaponSet"] == ("All" if weapon_set == 3 else "Both")
     # a group without a value is not listed
     assert all(g["value"] > 0 for g in rows.values())
     assert any(g["index"] not in rows for g in all_groups), "the build has groups without a value"

@@ -17,14 +17,20 @@ from .engine import Engine
 EQUIP_SLOTS = ["Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet",
                "Ring 1", "Ring 2", "Belt"]
 
-SWAP = {"Weapon 1": "Weapon 1 Swap", "Weapon 2": "Weapon 2 Swap"}
+# PoB's weapon set slot suffixes (Common.lua weaponSetSlotName): set 2 = " Swap", set 3 = " Set 3"
+SET_SUFFIX = {1: "", 2: " Swap", 3: " Set 3"}
+
+
+def set_slot(slot: str, weapon_set: int) -> str:
+    """A base weapon slot ("Weapon 1") in weapon set 1/2/3; other slots unchanged."""
+    if slot.startswith("Weapon "):
+        return slot[:8] + SET_SUFFIX.get(weapon_set, "") + slot[8:]
+    return slot
 
 
 def active_slots(items_result: dict) -> list[str]:
     """EQUIP_SLOTS with the weapon slots mapped to the weapon set the build actually uses."""
-    if items_result.get("weaponSet") == 2:
-        return [SWAP.get(s, s) for s in EQUIP_SLOTS]
-    return list(EQUIP_SLOTS)
+    return [set_slot(s, items_result.get("weaponSet") or 1) for s in EQUIP_SLOTS]
 
 
 DEFAULT_WEIGHTS = [{"stat": "FullDPS", "weightMult": 1.0}, {"stat": "TotalEHP", "weightMult": 0.5}]

@@ -659,7 +659,7 @@ class Page:
         if m:
             items = []
             for x in m.group(1).split("; "):
-                mm = re.fullmatch(r"(Weapon \d(?: Swap)?|Helmet|Body Armour|Gloves|Boots|Amulet|Ring \d|Belt) (.+) "
+                mm = re.fullmatch(r"(Weapon \d(?: Swap| Set 3)?|Helmet|Body Armour|Gloves|Boots|Amulet|Ring \d|Belt) (.+) "
                                   r"needs (Str|Dex|Int) (\d+), have (\d+)", x)
                 items.append(L["unmet_item"].format(slot=self.slot(mm.group(1)), name=esc(mm.group(2)),
                                                     attr=L["attr_" + mm.group(3)], req=mm.group(4), have=mm.group(5))
