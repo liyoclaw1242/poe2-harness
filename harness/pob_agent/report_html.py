@@ -200,6 +200,8 @@ L = {
     "l_no_main": "沒有主技能，因此沒有量測天賦。",
     "l_no_node": "沒有量測到已分配的天賦。",
     "l_nothing_check": "此報告沒有可檢查的項目。",
+    "l_unresolved": "技能組 {n}：{names}：PoB 資料中找不到此寶石；未量測",
+    "l_unresolved_sup": "；其輔助（{names}）不予評判",
     "l_no_damage": "PoB 中還沒有任何插槽中的技能造成傷害，因此沒有可比較的對象。",
     "l_no_skill_check": "沒有可檢查的技能。",
     "notes_summary": "如何解讀數字",
@@ -1007,6 +1009,9 @@ PHRASE_RULES = [
     (r"Nothing to check in this report\.", lambda p, m: L["l_nothing_check"]),
     (r"No socketed skill deals damage in PoB yet, so there is nothing to compare\.", lambda p, m: L["l_no_damage"]),
     (r"No skill to check\.", lambda p, m: L["l_no_skill_check"]),
+    (r"Group (\d+): (.+): gem not found in PoB data; not measured(?:; its supports \((.+)\) are not judged)?\.",
+     lambda p, m: L["l_unresolved"].format(n=esc(m.group(1)), names=f'<span lang="en">{esc(m.group(2))}</span>')
+     + (L["l_unresolved_sup"].format(names=p.name_list("gems", m.group(3), ", ")) if m.group(3) else "") + "。"),
     (r"(\[\w+\] ?)+", lambda p, m: p.refs(m.group(0))),
 ]
 

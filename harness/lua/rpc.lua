@@ -2647,11 +2647,38 @@ function commands.checkup_prepare()
 end
 
 -- Damaging socket groups with their value, supports, and what each support adds.
+-- A group whose skill gem PoB did not resolve (no gem data: a name PoB does not know, or a gem PoB 1.0 only grants
+-- from an item or the tree, which FindSkillGem rejects by name, SkillsTab.lua:1266): an enabled unresolved gem with no
+-- resolved active gem before it. Such a group is never measured or named after another of its gems; returns the
+-- unresolved names and the group's resolved supports, else nil.
+local function unresolvedGroup(g)
+	local names, supports, active = {}, {}, nil
+	for _, gi in ipairs(g.gemList or {}) do
+		local ge = gi.gemData and gi.gemData.grantedEffect
+		if gi.enabled ~= false then
+			if not ge and (gi.nameSpec or "") ~= "" then
+				if not active then names[#names + 1] = gi.nameSpec end
+			elseif ge and ge.support then
+				supports[#supports + 1] = gi.gemData.name
+			elseif ge then
+				active = active or gi
+			end
+		end
+	end
+	if #names == 0 then return nil end
+	return { names = names, supports = supports }
+end
+
 function commands.checkup_groups()
 	local saved = build.mainSocketGroup
-	local out = {}
+	local out, unresolved = {}, {}
 	for i, g in ipairs(build.skillsTab.socketGroupList) do
 		local gi = activeGem(g)
+		local bad = g.enabled ~= false and unresolvedGroup(g)
+		if bad then
+			unresolved[#unresolved + 1] = { index = i, names = bad.names, supports = bad.supports }
+			gi = nil
+		end
 		if gi and g.enabled ~= false then
 			local v = groupValue(i)
 			if v > 0 then
@@ -2683,7 +2710,7 @@ function commands.checkup_groups()
 	build.mainSocketGroup = saved
 	recalc()
 	-- phase 3a, edit 2: which set a "Both" group uses, additive
-	return { groups = out, weaponSet = itemSetWeaponSet() }
+	return { groups = out, weaponSet = itemSetWeaponSet(), unresolved = #unresolved > 0 and unresolved or nil }
 end
 
 -- Value of the group's skill at higher gem levels.

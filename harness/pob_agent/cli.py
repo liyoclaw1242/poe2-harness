@@ -1074,6 +1074,15 @@ def _anoint_below(a, x) -> bool:
     return bool(a.get("replaced")) and "main skill" in x.get("best_for", []) and x.get("beats_current") is False
 
 
+def unresolved_lines(r) -> list[str]:
+    """One line per socket group whose skill gem PoB did not resolve (never measured, its supports not judged)."""
+    out = []
+    for u in r.get("unresolved_groups") or []:
+        sup = f"; its supports ({', '.join(u['supports'])}) are not judged" if u.get("supports") else ""
+        out.append(f"Group {u['index']}: {', '.join(u['names'])}: gem not found in PoB data; not measured{sup}.")
+    return out
+
+
 def render_anoint(a, heading="### Anoint (amulet)"):
     """The anoint section (gates AN6/AN7/AN9/AN12): the current anoint, the shown rows, the unmeasured line, notes."""
     print(f"\n{heading}")
@@ -1623,6 +1632,8 @@ def render_checkup(r):
             sup = ", ".join(f"{s['name']} {fx(s.get('mult'))}" for s in g["supports"]) or "none"
             rows.append((g["skill"], g["level"], fmt(g["value"]), up, sup))
         _table(("skill", "gem lvl", "value", "gem upgrade", "supports (what each adds)"), rows)
+    for line in unresolved_lines(r):
+        print("\n" + line)
     if (r.get("minions") or {}).get("assumedOne"):
         print("\nOne minion assumed " + cite("minion") + ".")
     if r.get("feel"):

@@ -750,8 +750,9 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         sup_tier = max_level_for(level, switch.SUPPORT_DROP)
         # only the group keys the check-up serves: a key the RPC adds later (appraiser item compare phase 3a's
         # weaponSet) stays out of the served JSON, which stays as recorded (AN8, FL8)
+        cg = eng.call("checkup_groups")
         groups = sorted(({k: v for k, v in g.items() if k in SERVED_GROUP_KEYS}
-                         for g in eng.call("checkup_groups")["groups"]), key=lambda g: -g["value"])
+                         for g in cg["groups"]), key=lambda g: -g["value"])
         main = groups[:top]
         fl = feel(eng, main[0]["index"] if main else None, main[0]["skill"] if main else None, sustain=not nxt)
         spreader = next((g["index"] for g in groups if g["skill"] in leveling.SPREAD), None)
@@ -801,6 +802,9 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
                     out["spirit_together"] = tg
     if unmet:
         out["unmet_requirements"] = unmet
+    if cg.get("unresolved"):
+        # groups whose skill gem PoB did not resolve: listed, never measured (their supports are not judged)
+        out["unresolved_groups"] = cg["unresolved"]
     if gear_rows is not None:
         out["gear"] = gear_rows
     out["survival"] = surv
