@@ -444,7 +444,12 @@ function commands.paste_skill(req)
 end
 
 function commands.add_item(req)
+	build.itemsTab.displayItem = nil
 	build.itemsTab:CreateDisplayItemFromRaw(req.raw)
+	-- PoB leaves displayItem unset when the text names no base it knows; AddDisplayItem would then crash on nil
+	if not build.itemsTab.displayItem then
+		error("item text did not parse (no known base): " .. (req.raw or ""):sub(1, 120):gsub("\n", " / "))
+	end
 	build.itemsTab:AddDisplayItem()
 	recalc()
 	return { stats = collectStats(req.fields) }
@@ -510,6 +515,29 @@ local function spawnWeight(mod, tags)
 	return weight
 end
 
+-- Item bases by display name. PoB 1.0 keys data.itemBases by GGG base id ("Metadata/Items/...") and lists the
+-- bases sharing a display name in data.itemBasesByName, default first (Data.lua: data.getItemBase); 0.5 data keyed
+-- data.itemBases by name. baseByName is the one name lookup; eachBaseByName yields every display name once, sorted,
+-- with the base getItemBase returns for it, so name-keyed maps are not overwritten by a second id of the same name.
+local function baseByName(name)
+	if data.getItemBase then return data.getItemBase(name) end
+	return data.itemBases[name]
+end
+local baseNames
+local function eachBaseByName()
+	if not baseNames then
+		baseNames = {}
+		for name in pairs(data.itemBasesByName or data.itemBases) do baseNames[#baseNames + 1] = name end
+		table.sort(baseNames)
+	end
+	local i = 0
+	return function()
+		i = i + 1
+		local name = baseNames[i]
+		if name then return name, baseByName(name) end
+	end
+end
+
 -- Bases an affix is checked against: the equipped item's base, or for an empty slot every base of the trade
 -- category PoB searches that slot with (an empty weapon slot: PoB's one-hand weapon list).
 local ONE_HAND = { ["One Hand Mace"] = true, Wand = true, Sceptre = true, Flail = true, Spear = true }
@@ -519,12 +547,12 @@ local function slotBaseTags(slot, item, category)
 	if item and item.base then return { item.base.tags } end
 	if category == "BaseJewel" then
 		local list = {}
-		for _, name in ipairs(BASE_JEWELS) do list[#list + 1] = data.itemBases[name].tags end
+		for _, name in ipairs(BASE_JEWELS) do list[#list + 1] = baseByName(name).tags end
 		return list
 	end
 	local tradeHelpers = LoadModule("Classes/TradeHelpers")
 	local list = {}
-	for _, base in pairsSortByKey(data.itemBases) do
+	for _, base in eachBaseByName() do
 		if not base.hidden and base.tags then
 			local _, cat = tradeHelpers.getTradeCategory(slot.slotName, { type = base.type, base = base })
 			if cat == category or (category == "1HWeapon" and ONE_HAND[base.type]) then list[#list + 1] = base.tags end
@@ -564,7 +592,7 @@ local function topAffixes(slot, n)
 		for h in id:gsub("^.-stat_", ""):gmatch("%d+") do
 			for _, m in ipairs(dropAffixes(h, true)) do
 				for _, name in ipairs(BASE_JEWELS) do
-					if spawnWeight(m.mod, data.itemBases[name].tags) > 0 then
+					if spawnWeight(m.mod, baseByName(name).tags) > 0 then
 						if not seen[m.modId] then
 							seen[m.modId] = true
 							ids[#ids + 1] = m.modId
@@ -721,7 +749,7 @@ local function templateWeapon(weaponType, maxLevel)
 	-- shield skills (Shield Wall, Shield Charge) need an armour shield, which is not a weapon base
 	local shield = weaponType == "Armoured Shield"
 	if shield then wantType = "Shield" end
-	for name, base in pairs(data.itemBases) do
+	for name, base in eachBaseByName() do
 		if base.type == wantType and (not wantSub or base.subType == wantSub)
 			and not (wantType == "Staff" and not wantSub and base.subType == "Warstaff")
 			and not (shield and not (base.subType or ""):find("Armour"))
@@ -1763,7 +1791,7 @@ function commands.skill_gates(req)
 			for w in (best.weaponRequirements or ""):gmatch("[^,]+") do
 				w = w:gsub("^%s+", ""):gsub("%s+$", "")
 				local lowest, top
-				for bname, base in pairs(data.itemBases) do
+				for bname, base in eachBaseByName() do
 					local t = base.type
 					if (base.weapon or w == "Armoured Shield") and not base.hidden and (t == w or (w == "Quarterstaff" and base.subType == "Warstaff")
 						or (w == "Armoured Shield" and t == "Shield")) then
@@ -3170,7 +3198,7 @@ function commands.checkup_gear_slot(req)
 	if req.slot:match("^Weapon 2") then
 		local open = false
 		for _, ty in ipairs(OFFHAND_TYPES) do
-			for name, base in pairsSortByKey(data.itemBases) do
+			for name, base in eachBaseByName() do
 				if base.type == ty and not base.hidden then
 					local probe = new("Item"):Item("Rarity: RARE\nProbe\n" .. name)
 					if probe.base and build.itemsTab:IsItemValidForSlot(probe, req.slot) then open = true end
@@ -3211,7 +3239,7 @@ function commands.checkup_gear_bases(req)
 		ty = item.base.type
 	end
 	if ty then
-		for name, base in pairsSortByKey(data.itemBases) do
+		for name, base in eachBaseByName() do
 			if base.type == ty and not base.hidden then out.candidates[#out.candidates + 1] = baseRow(name, base) end
 		end
 	end
@@ -3234,7 +3262,7 @@ function commands.checkup_jewel_mods()
 		if (mod.type == "Prefix" or mod.type == "Suffix") and not isRadiusMod(mod) then
 			local bases = {}
 			for _, name in ipairs(BASE_JEWELS) do
-				if spawnWeight(mod, data.itemBases[name].tags) > 0 then bases[#bases + 1] = name end
+				if spawnWeight(mod, baseByName(name).tags) > 0 then bases[#bases + 1] = name end
 			end
 			if #bases > 0 then
 				local lines = {}

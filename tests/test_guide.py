@@ -79,9 +79,9 @@ def _two_hander(path):
     with Engine() as eng:
         eng.call("new", level=30)
         eng.call("paste_skill", text="Boneshatter 6/0  1\n", main=True)
-        mace = eng.call("eval", code="local t = {} for n, b in pairs(data.itemBases) do if b.type == 'Two Hand Mace' "
-                                     "and not b.hidden and (b.req.level or 1) <= 5 then t[#t + 1] = n end end "
-                                     "table.sort(t) return t[1]")
+        mace = eng.call("eval", code="local t = {} for n in pairs(data.itemBasesByName) do local b = data.getItemBase(n) "
+                                     "if b.type == 'Two Hand Mace' and not b.hidden and (b.req.level or 1) <= 5 then "
+                                     "t[#t + 1] = n end end table.sort(t) return t[1]")
         eng.call("add_item", raw=f"Rarity: RARE\nTest\n{mace}")
         path.write_text(eng.call("save", xml=True)["xml"])
     return str(path)
@@ -108,11 +108,17 @@ def sunder():
 # --- independent scan of the vendor base data (GS2) ---------------------------------------------------------------
 
 def _scan_bases():
-    """Data/Bases/*.lua parsed as text: type, subType, req level, defences, implicit lines, hidden. A name assigned
-    twice keeps its last assignment (as PoB's loader does)."""
-    out = {}
+    """Data/Bases/*.lua parsed as text: type, subType, req level, defences, implicit lines, hidden, by display name. The
+    files key bases by GGG id (PoB 1.0); a name several ids share keeps PoB's default (Data.lua data.getItemBase: not
+    hidden first, then the lower level, then the id)."""
+    out, rank = {}, {}
     for f in sorted((POB_SRC / "Data" / "Bases").glob("*.lua")):
-        for name, body in re.findall(r'itemBases\["(.+?)"\] = \{\n(.*?)\n\}', f.read_text(encoding="utf-8"), re.S):
+        for bid, body in re.findall(r'itemBases\["(.+?)"\] = \{\n(.*?)\n\}', f.read_text(encoding="utf-8"), re.S):
+            name = re.search(r'\tname = "(.*?)"', body).group(1)
+            key = ("\thidden = true" in body, int((re.search(r'\treq = \{[^}]*\blevel = (\d+)', body) or [0, 1])[1]), bid)
+            if name in rank and rank[name] <= key:
+                continue
+            rank[name] = key
             sub = re.search(r'\n\tsubType = "(.*?)"', "\n" + body)
             lvl = re.search(r'\treq = \{[^}]*\blevel = (\d+)', body)
             imp = re.search(r'\timplicit = "(.*?)",\n', body + "\n")
@@ -291,8 +297,8 @@ def test_guide_zh_table_keys_coverage_and_licence():
     names = checkup.load_zh()
     with Engine() as eng:
         eng.call("new", level=1)
-        bases = eng.call("eval", code="local t = {} for n, b in pairs(data.itemBases) do t[n] = { type = b.type, "
-                                      "hidden = b.hidden or false } end return t")
+        bases = eng.call("eval", code="local t = {} for n in pairs(data.itemBasesByName) do local b = data.getItemBase(n) "
+                                      "t[n] = { type = b.type, hidden = b.hidden or false } end return t")
     assert len(names) >= 1700 and set(names) <= set(bases)
     # every covered type resolves for at least 85% of its bases (the stripped name counts); every other type PoB has is
     # either listed as uncovered or not equippable; the table holds no base of a type outside the covered list
@@ -398,7 +404,7 @@ def test_guide_jewel_base_is_the_best_measured_jewel(witch):
                                      "t[id] = { type = m.type, keys = m.weightKey, vals = m.weightVal, lines = l } end "
                                      "return t", ids=ids)
         tags = eng.call("eval", code="local t = {} for _, n in ipairs({'Ruby', 'Emerald', 'Sapphire'}) do "
-                                     "t[n] = data.itemBases[n].tags end return t")
+                                     "t[n] = data.getItemBase(n).tags end return t")
         base = eng.call("checkup_value", group=1)["value"]
 
         def value(jbase, mod_ids):

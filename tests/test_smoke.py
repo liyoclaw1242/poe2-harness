@@ -922,8 +922,9 @@ def test_checkup_gear_blocks_the_offhand_behind_a_two_hander():
     from pob_agent import checkup
     with Engine() as eng:
         eng.call("new", level=30)
-        mace = eng.call("eval", code="local t = {} for n, b in pairs(data.itemBases) do if b.type == 'Two Hand Mace' "
-                                     "and not b.hidden then t[#t + 1] = n end end table.sort(t) return t[1]")
+        mace = eng.call("eval", code="local t = {} for n in pairs(data.itemBasesByName) do local b = data.getItemBase(n) "
+                                     "if b.type == 'Two Hand Mace' and not b.hidden then t[#t + 1] = n end end "
+                                     "table.sort(t) return t[1]")
         eng.call("add_item", raw=f"Rarity: RARE\nTest\n{mace}")
         rows = {r["slot"]: r for r in checkup.gear(eng, None)}
     assert rows["Weapon 2"]["blocked"] and rows["Weapon 2"]["mods"] == []
