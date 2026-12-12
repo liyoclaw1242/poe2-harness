@@ -331,20 +331,56 @@ fn d7_text_matching_agrees_with_pob_trade_hashes() {
     assert!(pct(wrong) <= 1.0, "wrong {:.2}% > 1%", pct(wrong));
 }
 
+/// SHA-256 of PoB's pre-1.0 `TradeSiteStats.lua` (LF line ends), as at 601768bd and 76a451c47.
+const TRADE_SITE_STATS_SHA256: &str =
+    "aaa6a77e28138a6df6e4747d394c28675499656e41eef023f2db42f483100172";
+
+/// SHA-256 of a text file with its line ends as LF: a Windows checkout (`core.autocrlf`, PoB's
+/// `* text=auto`) has CRLF and must hash the same.
+fn lf_sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut lf = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n')) {
+            lf.push(bytes[i]);
+        }
+        i += 1;
+    }
+    Sha256::digest(&lf)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+#[test]
+fn d7c_a_crlf_checkout_hashes_as_the_lf_file() {
+    let lf =
+        std::fs::read(pob_dir().join("src/Data/TradeSiteStats.lua")).expect("TradeSiteStats.lua");
+    let mut crlf = Vec::with_capacity(lf.len() * 2);
+    for &b in &lf {
+        if b == b'\n' {
+            crlf.push(b'\r');
+        }
+        crlf.push(b);
+    }
+    assert_ne!(crlf.len(), lf.len(), "the file has line ends");
+    assert_eq!(lf_sha256(&crlf), lf_sha256(&lf));
+    assert_eq!(lf_sha256(b"a\r\nb\n"), lf_sha256(b"a\nb\n"));
+    // a lone CR is content, not a line end
+    assert_ne!(lf_sha256(b"a\rb"), lf_sha256(b"ab"));
+}
+
 /// Round 2 companion of the ignored D7, always run: PoB's `TradeSiteStats.lua` is still the
 /// pre-1.0 file (an upstream refresh turns this red: switch D7 back on, re-record), and D7's
 /// exact tally on 76a451c47, so a matcher regression cannot hide behind the ignore.
 #[test]
 fn d7b_stale_trade_stats_and_the_d7_tally_are_pinned() {
-    use sha2::{Digest, Sha256};
     let file =
         std::fs::read(pob_dir().join("src/Data/TradeSiteStats.lua")).expect("TradeSiteStats.lua");
-    let hex: String = Sha256::digest(&file)
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect();
     assert_eq!(
-        hex, "aaa6a77e28138a6df6e4747d394c28675499656e41eef023f2db42f483100172",
+        lf_sha256(&file),
+        TRADE_SITE_STATS_SHA256,
         "PoB's TradeSiteStats.lua changed: switch D7 back on and re-record this test"
     );
     let d = d7_measure();
