@@ -270,7 +270,9 @@ def _no_zero_gain(fl):
 def test_fl5_withered_row_only_when_set():
     from pob_agent import cli
     from test_guide import _render
-    groups = FL2 + ["Withering Presence 20/0  1\n"]
+    # Contagion first (the main group): PoB 1.0's Withered is increased damage over time taken (CalcPerform.lua:917),
+    # which Contagion's DoT takes and Essence Drain's (the FL2 main skill) does not in PoB 1.0
+    groups = ["Contagion 20/0  1\n"] + FL2 + ["Withering Presence 20/0  1\n"]
     with _witch(groups) as eng:
         unset = _feel(eng)
     with _witch(groups, config={"multiplierWitheredStackCount": 5}) as eng:
@@ -287,7 +289,7 @@ def test_fl5_withered_row_only_when_set():
     text = _render(cli.render_feel, fl)
     assert (f"- # of Withered Stacks — {cli.fx(last['dps'] / first['dps'])} from 0 to 20; now 5: "
             f"{cli.fx(at5['dps'] / first['dps'])}; how it is kept up is not modelled") in text
-    assert "gain = Essence Drain DPS at the last ÷ first sweep point" in text
+    assert "gain = Contagion DPS at the last ÷ first sweep point" in text
     _no_zero_gain(unset)
     _no_zero_gain(fl)
 
