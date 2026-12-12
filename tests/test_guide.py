@@ -453,6 +453,7 @@ def test_guide_jewel_set_rules():
 def _guide_fixture():
     r = _checkup_dict()
     r["config_flags"] = []
+    r["tree_version"] = "0_5"           # a 0_5 tree, as the sunder example: node icons come from the DDS sheets
     r["tree"] = {"allocated": 40, "nodes": [{"name": "Heavy Buffer", "share": 0.12, "type": "Notable"},
                                             {"name": "Small", "share": 0.2, "type": "Normal"},
                                             {"name": "Idle Notable", "share": 0.0, "type": "Notable"}]}

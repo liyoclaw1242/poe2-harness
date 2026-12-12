@@ -1781,7 +1781,7 @@ def render_survival(p, sv) -> str:
 def write(path, r: dict, icons: bool = True, src=None) -> None:
     """Render and write atomically (temporary name, then rename). stderr: one line if icons fell back, then `wrote`."""
     from .icons import Icons
-    ic = Icons(src, art=icons)
+    ic = Icons(src, art=icons, tree=r.get("tree_version"))
     page = render(r, ic)
     if ic.error:
         print(f"icons: {ic.error}; the page uses placeholders", file=sys.stderr)

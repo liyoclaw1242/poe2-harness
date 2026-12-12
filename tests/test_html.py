@@ -46,9 +46,10 @@ def _text(page):
     return re.sub(r"\s+", " ", page.replace("×", "x").replace("→", "->"))
 
 
-def _icons(art=False):
+def _icons(art=False, r=None):
+    """The page's icons; r: a check-up result, whose build's tree the node ids belong to (as report_html.write)."""
     from pob_agent.icons import Icons
-    return Icons(art=art)
+    return Icons(art=art, tree=(r or {}).get("tree_version"))
 
 
 @pytest.fixture(scope="module")
@@ -323,7 +324,7 @@ def test_name_lookup_is_by_kind():
 def test_names_table_keys_coverage_tiers_and_licence():
     # GV3 / V-3: keys are PoB names, coverage >= 95%, no tier mismatch, source and licence recorded
     from pob_agent.engine import POB_SRC
-    from pob_agent.icons import tree_version
+    from pob_agent.icons import load_tree
     d = json.loads((ROOT / "harness" / "pob_agent" / "data" / "names_zh_tw.json").read_text(encoding="utf-8"))
     assert d["_source"].startswith("https://poe2db.tw/tw/") and d["_licence"] == "CC BY-NC-SA 3.0"
     gems_lua = (POB_SRC / "Data" / "Gems.lua").read_text(encoding="utf-8")
@@ -331,7 +332,7 @@ def test_names_table_keys_coverage_tiers_and_licence():
     skill_names = set()
     for f in (POB_SRC / "Data" / "Skills").glob("*.lua"):
         skill_names |= set(re.findall(r'\bname = "([^"]+)"', f.read_text(encoding="utf-8")))
-    tree = json.loads((POB_SRC / "TreeData" / tree_version(POB_SRC) / "tree.json").read_text(encoding="utf-8"))
+    tree = load_tree(POB_SRC)               # the newest tree: tree.json, or (1_0 on) tree.lua as PoB loads it
     nodes = {n["name"]: n for n in tree["nodes"].values() if isinstance(n, dict) and n.get("name")}
     options = {o["name"] for n in tree["nodes"].values() if isinstance(n, dict) and isinstance(n.get("options"), dict)
                for o in n["options"].values() if isinstance(o, dict) and o.get("name")}
@@ -409,8 +410,8 @@ def test_html_escapes_build_strings():
 def test_html_is_deterministic(runs):
     from pob_agent import report_html
     r = json.loads(runs[0][("guide", "json", "bare")][0])
-    a = report_html.render(r, _icons(art=True))
-    assert a == report_html.render(r, _icons(art=True)) == runs[1]["guide_json"]
+    a = report_html.render(r, _icons(art=True, r=r))
+    assert a == report_html.render(r, _icons(art=True, r=r)) == runs[1]["guide_json"]
     assert report_html.render(_guide_fixture(), _icons()) == report_html.render(_guide_fixture(), _icons())
 
 
@@ -550,6 +551,9 @@ for _, id in ipairs(req.ids) do
     for file, info in pairs(tree.ddsCoords or { }) do
       if type(info[icon]) == "number" then files[icon .. "|" .. file] = info[icon] end
     end
+    for file, info in pairs(tree.spriteCoords or { }) do
+      if type(info[icon]) == "table" then files[icon .. "|" .. file] = info[icon] end
+    end
   end
   out.nodes[tostring(id)] = { icon = n and n.icon or "", options = options, files = files }
 end
@@ -558,7 +562,7 @@ return out
 """
 # a minion gem (no skill entry carries its gem name), a gem whose skills also exist under the same name with another
 # icon, and an item-granted skill (no gem of that name)
-EXTRA_SKILLS = ["Skeletal Warrior", "Mace Strike", "Chaos Bolt"]
+EXTRA_SKILLS = ["Skeletal Brute", "Mace Strike", "Chaos Bolt"]
 
 
 def _names_ids(r):
@@ -584,13 +588,13 @@ def witch(tmp_path_factory):
 
 
 def _lookup_matches_pob(build, r):
-    ic = _icons()
+    ic = _icons(r=r)
     names, ids = _names_ids(r)
     names = sorted(set(names) | set(EXTRA_SKILLS))
     with Engine() as eng:
         eng.call("load", **sources.resolve(build))
         lua = eng.call("eval", code=LUA_LOOKUP, names=names, ids=ids)
-    assert lua["treeVersion"] == "0_5"
+    assert lua["treeVersion"] == r["tree_version"]
     for nm in names:
         hit, key, row = ic.lookup_skill(nm), ic.skill_key(nm), lua["skills"][nm]
         assert hit is not None, nm
@@ -608,7 +612,9 @@ def _lookup_matches_pob(build, r):
         node = lua["nodes"][str(i)]
         assert hit is not None, i
         assert key == ((node.get("options") or {}).get(nm) or node["icon"]), i   # an option keeps its own icon
-        assert node["files"][f"{key}|{Path(hit[0]).name}"] == hit[1], i
+        want = node["files"][f"{key}|{Path(hit[0]).name}"]
+        # a DDS layer (0_5), or a sprite rectangle {x, y, w, h} of skills.webp (1_0 on)
+        assert (tuple(want[k] for k in "xywh") if isinstance(want, dict) else want) == hit[1], i
     return names, ids
 
 
@@ -622,12 +628,14 @@ def test_icon_lookup_matches_pob(runs, witch):
 def test_fixture_skills_and_notables_all_get_an_icon(runs, witch):
     sunder = json.loads(runs[0][("plain", "json", "bare")][0])
     for r in (sunder, witch[1]):
-        ic = _icons(art=True)
+        ic = _icons(art=True, r=r)
         names, ids = _names_ids(r)
-        names += ["Skeletal Warrior"]                # a minion gem: its skill entry is named "... Minion"
+        names += ["Skeletal Brute"]                  # a minion gem: its skill entry is named "... Minion"
         assert [n for n in names if not ic.skill(n)] == []
         assert [i for i in ids if not ic.node(i)] == []
         assert ic.error is None and ic.embedded and "data:image/png;base64," in ic.css()
+        # node icons: DDS layers decoded to PNG on a 0_5 tree; on 1_0 the skills.webp sheet embedded once
+        assert ic.css().count("data:image/webp;base64,") == (r["tree_version"] != "0_5")
     # support gems have no art in PoB: a gem colour instead
     assert (ic.gem_color("Pierce I"), ic.lookup_skill("Pierce I")) == (2, None)
 

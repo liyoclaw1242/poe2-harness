@@ -766,8 +766,10 @@ def run(build: str, top: int = 2, spirit: bool = True, verbose: bool = False, nx
         spirit_gems = sg.get("gems") or []
         blas_info = {"blasphemy": sg.get("blasphemy"), "curses": sg.get("curses") or []}
         gear_rows = gear(eng, main[0]["index"] if main else None) if gear_check else None
-    out = {"minions": prep, "level": level, "gem_max": gem_max, "support_tier": sup_tier, "groups": groups, "main": main,
-           "tree": tree, "spirit_free": val.get("spiritUnreserved"), "thresholds": th, "spirit_options": [],
+    # tree_version: the build's passive tree (node ids and icons are that tree's)
+    out = {"minions": prep, "level": level, "tree_version": info.get("treeVersion"), "gem_max": gem_max,
+           "support_tier": sup_tier, "groups": groups, "main": main, "tree": tree,
+           "spirit_free": val.get("spiritUnreserved"), "thresholds": th, "spirit_options": [],
            "spirit_checked": bool(spirit), "next": nexts}
     if main:
         shown0, out["config_flags"] = baseline_config(build, main[0]["index"], verbose)

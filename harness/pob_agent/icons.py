@@ -9,7 +9,10 @@ Lookups (no engine call):
     as Classes/GemTooltip.lua does (gemData.grantedEffect.icon); a name no gem has (an item-granted skill such as a
     wand's Chaos Bolt) falls back to the skill entries of that name, one with a gem colour first; then the icon's
     layer in SkillAssets.lua's ddsCoords, as Classes/Tooltip.lua does;
-  - passive node id -> `icon` in TreeData/<latest>/tree.json -> layer in the tree's ddsCoords.
+  - passive node id -> `icon` in the build's tree (TreeData/<version>/tree.json -> layer in the tree's ddsCoords; a
+    tree with no tree.json, 1.0 on, is read from its tree.lua through luajit (harness/tools/tree_dump.lua) and its
+    icon is a rectangle of the one `skills.webp` sheet (spriteCoords): the sheet is embedded once as it is, no image
+    decoding, and each icon is cropped with CSS; a node with no coordinate, the masteries, has no icon).
 Support gems have no icon in PoB; `gem_color` gives their colour (1 str, 2 dex, 3 int) for a coloured pill.
 
 zstd: `compression.zstd` (Python 3.14+), else `backports.zstd` or `zstandard`, else a `zstd` binary on PATH. Without
@@ -216,6 +219,52 @@ def tree_version(src: Path) -> str | None:
     return vers[-1] if vers else None
 
 
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+_TREES: dict = {}
+
+
+def load_tree(src: Path | str, version: str | None = None) -> dict | None:
+    """A passive tree's data as tree.json has it (nodes keyed by id string, classes, ddsCoords or spriteCoords):
+    TreeData/<version>/tree.json when present, else tree.lua read by tree_dump.lua the way PoB loads it. version None:
+    the latest. None when neither file exists or reading fails. Cached per (src, version)."""
+    src = Path(src)
+    version = version or tree_version(src)
+    if not version:
+        return None
+    key = (str(src), version)
+    if key not in _TREES:
+        d = src / "TreeData" / version
+        t = None
+        try:
+            if (d / "tree.json").exists():
+                t = json.loads((d / "tree.json").read_text(encoding="utf-8"))
+            elif (d / "tree.lua").exists():
+                from .engine import find_luajit
+                out = subprocess.run([find_luajit(), str(TOOLS / "tree_dump.lua"), str(src), version],
+                                     capture_output=True, text=True, check=True).stdout
+                t = json.loads(out)
+        except (OSError, ValueError, subprocess.CalledProcessError, RuntimeError):
+            t = None
+        _TREES[key] = t
+    return _TREES[key]
+
+
+def webp_size(raw: bytes) -> tuple[int, int] | None:
+    """(width, height) from a WebP file's header (VP8X, VP8L or VP8), or None."""
+    if len(raw) < 30 or raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
+        return None
+    kind = raw[12:16]
+    if kind == b"VP8X":
+        return 1 + int.from_bytes(raw[24:27], "little"), 1 + int.from_bytes(raw[27:30], "little")
+    if kind == b"VP8L" and raw[20] == 0x2F:
+        b = int.from_bytes(raw[21:25], "little")
+        return 1 + (b & 0x3FFF), 1 + ((b >> 14) & 0x3FFF)
+    if kind == b"VP8 " and raw[23:26] == b"\x9d\x01\x2a":
+        w, h = struct.unpack_from("<2H", raw, 26)
+        return w & 0x3FFF, h & 0x3FFF
+    return None
+
+
 def _usable(file: str) -> bool:
     return ("_BC1." in file or "_RGBA." in file) and "disabled" not in file
 
@@ -223,12 +272,16 @@ def _usable(file: str) -> bool:
 class Icons:
     """Name/id -> CSS class of an embedded icon. art=False keeps the lookups (and gem colours) but embeds nothing."""
 
-    def __init__(self, src: Path | str | None = None, art: bool = True):
+    def __init__(self, src: Path | str | None = None, art: bool = True, tree: str | None = None):
+        """tree: the build's tree version (node ids are the build's tree's); None: the latest."""
         if src is None:
             from .engine import POB_SRC
             src = POB_SRC
         self.src = Path(src)
         self.art = art
+        self.tree = tree
+        self._sprites: dict = {}
+        self._sprite_sheets: dict = {}
         self.error: str | None = None
         self._skills = self._by_id = self._gems = self._assets = self._nodes = self._tree_dds = None
         self._sheets: dict = {}
@@ -248,14 +301,10 @@ class Icons:
     def _load_tree(self):
         if self._nodes is None:
             self._nodes, self._tree_dds, self._options = {}, {}, {}
-            ver = tree_version(self.src)
-            p = self.src / "TreeData" / ver / "tree.json" if ver else None
-            if p and p.exists():
-                try:
-                    t = json.loads(p.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    return
-                self.tree_dir = p.parent
+            ver = self.tree or tree_version(self.src)
+            t = load_tree(self.src, ver)
+            if t:
+                self.tree_dir = self.src / "TreeData" / ver
                 self._nodes = {k: n.get("icon") for k, n in (t.get("nodes") or {}).items() if isinstance(n, dict)}
                 # class-specific variants of a node keep their own icon: (node id, option name) -> icon
                 self._options = {(k, o["name"]): o.get("icon") for k, n in (t.get("nodes") or {}).items()
@@ -263,6 +312,7 @@ class Icons:
                                  for o in n["options"].values() if isinstance(o, dict) and o.get("name")}
                 self._tree_dds = {f: {k: v for k, v in d.items() if isinstance(v, int)}
                                   for f, d in (t.get("ddsCoords") or {}).items() if _usable(f)}
+                self._sprites = {f: d for f, d in (t.get("spriteCoords") or {}).items() if f == "skills.webp"}
 
     def _gem_rows(self, name):
         """The skill entries a gem of this name grants (Data/Gems.lua grantedEffectId), in file order."""
@@ -304,10 +354,16 @@ class Icons:
         return self._options.get((str(node_id), name)) or self._nodes.get(str(node_id))
 
     def lookup_node(self, node_id, name=None):
-        """(sheet path relative to the PoB src, 1-based layer) for a passive node id (and option name), or None."""
+        """(sheet path relative to the PoB src, 1-based layer) for a passive node id (and option name), or None; a
+        sprite-sheet tree gives (sheet path, (x, y, w, h))."""
         key = self.node_key(node_id, name)
         if not key:
             return None
+        for f in sorted(self._sprites):
+            c = self._sprites[f].get(key)
+            if isinstance(c, dict) and all(isinstance(c.get(k), (int, float)) for k in "xywh") and c["w"] and c["h"]:
+                rel = self.tree_dir.relative_to(self.src) / f
+                return rel.as_posix(), (c["x"], c["y"], c["w"], c["h"])
         files = sorted(self._tree_dds, key=lambda f: (f not in TREE_SHEETS, TREE_SHEETS.index(f) if f in TREE_SHEETS
                                                      else 0, f))
         for f in files:
@@ -325,10 +381,40 @@ class Icons:
             self._sheets[rel] = Sheet(zstd_decompress(p.read_bytes()))
         return self._sheets[rel]
 
+    def _sprite(self, rel: str, rect) -> str | None:
+        """A sprite-sheet icon: the sheet once as a class of its own (the file's bytes, not decoded), each icon a
+        class cropping it by percentages, so it scales with the element. Returns both class names."""
+        sheet = "i-ts" + re.sub(r"[^0-9a-z]+", "", Path(rel).parent.name.lower())
+        if rel not in self._sprite_sheets:
+            try:
+                raw = (self.src / rel).read_bytes()
+            except OSError as exc:
+                self.error = f"{Path(rel).name} not found in the local PoB copy" if isinstance(exc, FileNotFoundError) \
+                    else (str(exc) or type(exc).__name__)
+                return None
+            size = webp_size(raw)
+            if not size:
+                self.error = f"{Path(rel).name}: not a WebP sheet"
+                return None
+            self._sprite_sheets[rel] = size
+            self._css[sheet] = ("background-image:url(data:image/webp;base64,"
+                                + base64.b64encode(raw).decode() + ")")
+        sw, sh = self._sprite_sheets[rel]
+        x, y, w, h = rect
+        cls = f"{sheet}-{int(x)}-{int(y)}-{int(w)}-{int(h)}"
+        if cls not in self._css:
+            def pos(o, size, full):
+                return 0.0 if full == size else 100 * o / (full - size)
+            self._css[cls] = (f"background-size:{100 * sw / w:.4f}% {100 * sh / h:.4f}%;"
+                              f"background-position:{pos(x, w, sw):.4f}% {pos(y, h, sh):.4f}%")
+        return f"{sheet} {cls}"
+
     def _embed(self, hit, prefix: str) -> str | None:
         if not hit or not self.art or self.error:
             return None
         rel, layer = hit
+        if isinstance(layer, tuple):
+            return self._sprite(rel, layer)
         cls = f"i-{prefix}{re.sub(r'[^0-9a-z]+', '', Path(rel).name.split('.')[0].lower())}-{layer}"
         if cls not in self._css:
             try:
@@ -347,7 +433,8 @@ class Icons:
         return self._embed(self.lookup_node(node_id, name), "t") if node_id is not None else None
 
     def css(self) -> str:
-        return "\n".join(f".{c}{{background-image:url({u})}}" for c, u in sorted(self._css.items()))
+        return "\n".join(f".{c}{{{u}}}" if u.startswith("background-") else f".{c}{{background-image:url({u})}}"
+                         for c, u in sorted(self._css.items()))
 
     @property
     def embedded(self) -> bool:
