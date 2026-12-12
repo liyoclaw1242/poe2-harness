@@ -133,3 +133,26 @@ fn r2_a_buckler_of_unknown_base_takes_the_buckler_bases_item_level_cap() {
     .unwrap();
     assert_eq!(ilvl_cap(&item, &pack), Some(33));
 }
+
+#[test]
+fn r2_an_identified_buckler_is_searched_in_the_buckler_category() {
+    use appraiser_core::query::{build_query, QueryOptions};
+    let mut bases = testpack::bases();
+    bases.push(buckler());
+    let pack = Pack::new(testpack::stats(), testpack::mods(), bases);
+    let item = parse(
+        "Item Class: Bucklers\nRarity: Rare\nGale Guard\nTest Buckler\n--------\nItem Level: 40\n--------\n+25 to maximum Mana\n",
+        &pack,
+    )
+    .unwrap();
+    assert_eq!(item.item_class.as_deref(), Some("Bucklers"));
+    let q = build_query(&item, &QueryOptions::default()).expect("query");
+    assert_eq!(
+        q.body["query"]["filters"]["type_filters"]["filters"]["category"]["option"],
+        "armour.buckler",
+        "{}",
+        q.to_compact()
+    );
+    // instant buyout stays the default
+    assert_eq!(q.body["query"]["status"]["option"], "securable");
+}
