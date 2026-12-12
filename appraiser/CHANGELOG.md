@@ -12,12 +12,12 @@ The appraiser now uses Path of Building's 1.0 game data (PoB 0.25.0, 76a451c47):
 - 基底改以遊戲中的名稱辨識（1.0 改名的基底、新的匕首與劍都認得）；同名的多個基底取 PoB 的預設那一個。
 - 輕盾現在算作「輕盾」類別：輕盾上的傳奇能被辨識，未知基底的輕盾也能算出物品等級上限。
 - 物品比較支援第三組武器：「第 3 組」、「三組」與「第 1, 3 組」的技能都標出實際使用的武器組，第三組的武器欄位也有名稱。
-- 已知限制：PoB 尚未更新它的交易詞綴清單，1.0 改寫過文字的詞綴，有一部分（約 6%）可能對不到交易網站的詞綴而不列入估價，直到 PoB 更新該清單；在 app 中下載最新的交易清單可以補上。
+- 已知限制：PoB 尚未更新它的交易詞綴清單，在它更新之前：1.0 改寫過文字的詞綴，有一部分（約 6%）可能對不到交易網站的詞綴而不列入估價；少數詞綴（約 0.9%，0.5 時約 0.3%）可能對到另一個交易詞綴；六件傳奇（Kaom's Heart、Double Vision、The Taming 與三個護符）只會列為候選，不會直接辨識。在 app 中下載最新的交易清單可以補上詞綴的部分。
 
 - Bases are recognised by their in-game name (1.0's renamed bases and the new daggers and swords included); when several bases share a name, PoB's default one is used.
 - Bucklers are now their own class: uniques on bucklers are identified, and a buckler of unknown base gets an item-level cap.
 - The item compare knows the third weapon set: skills on "Set 3", "All" or "Sets 1, 3" name the set they are measured with, and set 3's weapon slots are named.
-- Known limit: PoB has not yet refreshed its list of trade stats, so some lines of mods that 1.0 reworded (about 6%) may not match a trade stat and go unpriced until PoB refreshes that list; downloading the current trade lists in the app fills the gap.
+- Known limits until PoB refreshes its list of trade stats: some lines of mods that 1.0 reworded (about 6%) may not match a trade stat and go unpriced; a small share of lines (about 0.9%, up from 0.3%) may match a different trade stat; and six uniques (Kaom's Heart, Double Vision, The Taming and three charms) are offered as candidates instead of identified. Downloading the current trade lists in the app fills the gap for modifier lines.
 
 ## 0.3.4
 
