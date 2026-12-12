@@ -355,8 +355,16 @@ fn lf_sha256(bytes: &[u8]) -> String {
 
 #[test]
 fn d7c_a_crlf_checkout_hashes_as_the_lf_file() {
-    let lf =
+    let raw =
         std::fs::read(pob_dir().join("src/Data/TradeSiteStats.lua")).expect("TradeSiteStats.lua");
+    // the checkout itself may be CRLF (Windows, core.autocrlf): build the LF form from it first
+    let lf: Vec<u8> = raw
+        .windows(2)
+        .filter(|w| *w != b"\r\n")
+        .map(|w| w[0])
+        .chain(raw.last().copied())
+        .collect();
+    assert_eq!(lf_sha256(&raw), lf_sha256(&lf));
     let mut crlf = Vec::with_capacity(lf.len() * 2);
     for &b in &lf {
         if b == b'\n' {
