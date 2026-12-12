@@ -103,6 +103,10 @@ no class (one shared name; trade2 has no coin category); `class_for_base` uses P
 shields carry it, no other shield does; PoB uses it at `CalcSetup.lua:710`) → Bucklers, other shields → Shields
 (fixes the pre-existing buckler bug; trade categories unchanged because trade2 has no split), pack
 regenerated, smoke, version 0.4.0, CHANGELOG. Draft release only.
+Added by the round 1 code review: the item compare reads the RPC's `weaponSet` (1/2/3) instead of `useSecondWeaponSet`
+(`appraiser-app/src/compare.rs:437`; the harness keeps the old field, true iff set 2, until then), and
+`weapon_set_number` (`compare.rs:602`) handles PoB 1.0's labels "All", "Set 3" and "Sets 1, 2" (`SkillsTab.lua:1447-1465`),
+with a set-3 case in its tests.
 
 ### Round 3 — patchdiff past skill gates (separate spec, later)
 
@@ -214,3 +218,29 @@ here on they pin "no served number moves" against 1.0 data. Every moved key, by 
 | `readiness:sunder`, `decompose:sunder` lines (DPS, layer and source multiples, Brutality II row gone, Urgent Totems III "no tier") | the Sunder / support / rune changes above; Urgent Totems III has no tier in 1.0 gem data |
 
 No key moved without a cause found.
+
+## Code review (round 1, 2026-12-13): pass with fixes — each finding and what was done
+1. *(medium)* The appraiser's compare still reads `useSecondWeaponSet` from `checkup_groups`, and rpc.lua ships in its
+   payload. The RPC returns it again, additive, true iff `weaponSet == 2`, next to `weaponSet`; tests assert both for
+   sets 1/2/3 (`test_pob_1_0`, `test_appraiser_compare_3a`); EN1 lists it as additive; `engine_reference.json`
+   rewritten (two keys added). The Rust change is in Round 2's scope above.
+2. *(medium)* `extract_zh_names.py` read only the newest tree, so the zh table lost the 0_5-only notables (0_5
+   coverage 100% -> 93%). It now reads the names of every tree version PoB carries, and `--keep` keeps pairs of an
+   earlier table whose name PoB still has and the current pages no longer list (poe2db's pages list 1.0 names only).
+   Re-extracted with `--keep` = the 2026-11-29 table: 0_5 notables 1224/1224; Duelist added to the class links. New
+   assertion: 0_5 notable coverage >= 95%.
+3. *(rule)* Both names-table gates are back at 95%. `tests/data/zh_names_not_upstream.json` lists the names poe2db's zh
+   list pages do not carry (97 gem names: item- and tree-granted skills, new 1.0 gems, one tier-guard drop, three linked
+   only as passives or with English text; 93 new 1_0 notables), checked against the fetched pages; they are out of the
+   denominators, and the test fails when a listed name gains a zh name (remove it from the list) or stops being PoB's.
+4. *(low-med)* `unresolvedGroup` treated a skill given by skillId (`grantedEffect`, no `gemData`, e.g.
+   BloodbarrierPlayer) as "gem not found". Unresolved now needs no gemData, no grantedEffect and a name. Tests: a
+   Bloodbarrier group by skillId is not flagged; the Living Bomb group with its game gemId resolves and is measured.
+5. *(low)* The survival skill scan kept a group on sets 1 and 2 while set 3 was active (`both = set1 and set2`). It
+   now uses the active set's own flag (`grp["set" .. weaponSet] ~= false`). Test with set 3 active (a non-Spirit
+   skill: PoB keeps reserving skills on every set, `forcedBoth`).
+6. *(doc)* Known limit: EN1, AN8 and FL8 are recorded from this tree at cf4774a, so they guard later changes, not
+   round 1's own edits (those are covered by the red-on-old tests and the Rebaseline table).
+7. *(nits)* `load_tree`'s luajit call decodes as UTF-8; the SkillType reverse map is one helper (`skillTypeName`);
+   the anoint refusal says the build's tree has no recipes and names PoB 1.0 only for the 1_0 tree (zh likewise).
+Not acted on (owner decision): Brutality II reading x1.00 on Sunder.
