@@ -763,7 +763,9 @@ def test_j3_edits_4_6_jewel_rows_on_sunder_equal_pob_and_leave_the_state(capsys)
                                   "if build.spec.allocNodes[id] then a = a + 1 end end return { n, a }")
     assert before == after                                  # edit 4: STATE, sockets, check-up and feel JSON unchanged
     assert before["sockets"]["list"] is False               # headless PoB never ran UpdateSockets before (edit 13)
-    assert n == [19, 3]                                      # 16 unallocated sockets give no row
+    # 64 unallocated sockets give no row (PoB 1.0 makes a socket slot per socket of the newest tree, 1_0's 67,
+    # ItemsTab.lua:339-349; 0.5 data: 19)
+    assert n == [67, 3]
     assert res["type"] == "Jewel" and res["skipped"] == []
     assert [x["slot"] for x in res["slots"]] == SUNDER_SOCKETS
     assert [x["socket"] for x in res["slots"]] == [{"kind": "tree", "index": i} for i in (1, 2, 3)]

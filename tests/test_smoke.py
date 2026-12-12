@@ -32,9 +32,10 @@ def test_load_and_known_numbers():
         info = eng.call("load", **sources.resolve(str(BUILD)))
         assert info["ascendancy"] == "Gemling Legionnaire"
         assert info["mainSkill"]["name"] == "Sunder"
-        # pobarchives lists 344K DPS / 10.98K EHP for this paste
-        assert abs(info["stats"]["TotalDPS"] - 344_000) / 344_000 < 0.02
-        assert abs(info["stats"]["TotalEHP"] - 10_980) / 10_980 < 0.02
+        # pobarchives lists 344K DPS / 10.98K EHP for this paste (0.5 data); PoB 1.0 data (76a451c47): 543K / 11.21K
+        # (Sunder's 1.0 skill data; Greater Body Rune +60 -> +75 life)
+        assert abs(info["stats"]["TotalDPS"] - 543_300) / 543_300 < 0.02
+        assert abs(info["stats"]["TotalEHP"] - 11_210) / 11_210 < 0.02
 
 
 def test_audit_finds_rage_and_armour_break():
@@ -293,8 +294,9 @@ def test_checkup_never_recommends_hourglass():
         assert "Hourglass" not in {p["name"] for p in sc[mode]["best"]}
 
 
-COOLDOWN_SUPPORTS = ["Breachlord's Amalgam", "Excise", "Execrate", "Expanse", "Hayoxi's Fulmination", "Hourglass",
-                     "Nova Projectiles II", "Zarokh's Refrain", "Zarokh's Revolt"]
+# PoB 1.0: Nova Projectiles II is gone, Burst Nova grants a cooldown
+COOLDOWN_SUPPORTS = ["Breachlord's Amalgam", "Burst Nova", "Excise", "Execrate", "Expanse", "Hayoxi's Fulmination",
+                     "Hourglass", "Zarokh's Refrain", "Zarokh's Revolt"]
 
 
 def test_supports_that_grant_a_cooldown_are_never_picked():

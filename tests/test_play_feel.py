@@ -1,7 +1,9 @@
 """Play feel (gates FL1-FL11 in docs/research/2026-12-02-play-feel.md): buttons and kept-up states from PoB skill types.
 
 Builds: synthetic builds made here and the sunder example only. The FL8 reference (tests/data/play_feel_reference.json)
-was recorded by `python3 tests/test_play_feel.py --record <out.json>` run in a checkout of fc092cd, before the feature.
+was recorded by `python3 tests/test_play_feel.py --record <out.json>` run in a checkout of fc092cd, before the feature;
+on PoB 1.0 data it was re-recorded from this tree at cf4774a with the play-feel and anoint sections removed, as the
+test removes them (fc092cd cannot run on 1.0 data; docs/research/2026-12-12-pob-1-0-migration.md, Rebaseline).
 """
 import concurrent.futures
 import html
@@ -485,7 +487,7 @@ def test_feel_text_table_strips_colour_codes_and_escapes_pipes():
 
 def test_fl8_no_served_number_moves(tmp_path):
     ref = json.loads(REFERENCE.read_text(encoding="utf-8"))
-    assert ref["commit"] == "fc092cd"
+    assert ref["commit"] == "cf4774a"            # re-recorded on PoB 1.0 data (was fc092cd, before the feature)
     now = reference_outputs(tmp_path)
     keys = [k for k in ref["outputs"] if k in now]
     assert {k for k in ref["outputs"] if not k.startswith(("leveling:", "bridge:"))} <= set(keys)

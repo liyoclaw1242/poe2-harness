@@ -69,7 +69,7 @@ def test_refused_builds_leave_the_loaded_build_alone(first):
 def test_load_reports_versions():
     load = reference_load()
     assert (load["treeVersion"], load["targetVersion"]) == ("0_5", "0_1")
-    assert (load["latestTreeVersion"], load["liveTargetVersion"]) == ("0_5", "0_1")
+    assert (load["latestTreeVersion"], load["liveTargetVersion"]) == ("1_0", "0_1")
 
 
 def skills_of(eng: Engine) -> list[dict]:

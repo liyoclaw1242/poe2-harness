@@ -159,10 +159,10 @@ def test_g1a_sunder_hit_row_sorted_with_lowest_and_ratio(sunder):
     sv = r["survival"]
     assert [h["type"] for h in sv["max_hit"]] == ["Physical", "Fire", "Cold", "Lightning", "Chaos"]
     assert {h["type"]: h["value"] for h in sv["max_hit"]} == {t: d[t + "MaximumHitTaken"] for t in TYPES}
-    assert (d["PhysicalMaximumHitTaken"], d["FireMaximumHitTaken"], d["ChaosMaximumHitTaken"]) == (4217, 13698, 14162)
-    assert sv["lowest"] == ["Physical"] and abs(sv["ratio"] - 4217 / 13698) < 1e-9
-    assert ("(`{Type}MaximumHitTaken`, ascending): Physical 4,217; Fire 13,698; Cold 13,698; Lightning 13,698; "
-            "Chaos 14,162. Lowest: Physical, 0.31 of the next.") in _section(out)
+    assert (d["PhysicalMaximumHitTaken"], d["FireMaximumHitTaken"], d["ChaosMaximumHitTaken"]) == (4294, 13973, 14470)
+    assert sv["lowest"] == ["Physical"] and abs(sv["ratio"] - 4294 / 13973) < 1e-9
+    assert ("(`{Type}MaximumHitTaken`, ascending): Physical 4,294; Fire 13,973; Cold 13,973; Lightning 13,973; "
+            "Chaos 14,470. Lowest: Physical, 0.31 of the next.") in _section(out)
 
 
 def test_g1a_ties_all_named_and_no_ratio_without_a_second_value():
@@ -285,15 +285,15 @@ def test_g2a_sunder_recovery_rows(sunder):
     v = {x["key"]: x["value"] for x in sv["rows"]}
     assert (v["LifeRegenRecovery"], v["EnergyShieldRegenRecovery"], v["WardRegenRecovery"], v["LifeRecoup"],
             v["LifeFlaskRecovery"]) == (d["LifeRegenRecovery"], d["EnergyShieldRegenRecovery"], d["WardRegenRecovery"],
-                                        d["LifeRecoup"], d["LifeFlaskRecovery"]) == (95.9, 0, 3.3, 5, 1104)
+                                        d["LifeRecoup"], d["LifeFlaskRecovery"]) == (97.6, 0, 3.3, 5, 1104)
     assert all(v[k] == 0 for k in ("LifeLeechRate", "LifeOnHitRate", "LifeOnKill", "EnergyShieldLeechRate",
                                    "EnergyShieldOnHitRate", "EnergyShieldOnKill"))
     sec = _section(out)
-    assert "| always on | life regeneration | LifeRegenRecovery | 95.9/s | 3.0% of Life |" in sec
+    assert "| always on | life regeneration | LifeRegenRecovery | 97.6/s | 3.0% of Life |" in sec
     assert "| always on | Energy Shield regeneration | EnergyShieldRegenRecovery | 0/s | 0.0% of Energy Shield |" in sec
     assert "| always on | Ward regeneration | WardRegenRecovery | 3.3/s | 5.0% of Ward |" in sec
     assert "| on damage taken | life recoup | LifeRecoup | 5% of damage taken, over 8 s | — |" in sec
-    assert "| on a button | life flask | LifeFlaskRecovery | 1,104 per use | 34.5% of Life |" in sec
+    assert "| on a button | life flask | LifeFlaskRecovery | 1,104 per use | 33.7% of Life |" in sec
     assert ("| on dealing damage (main skill, configured enemy: Sunder) | life leech | LifeLeechRate | 0/s | "
             "0.0% of Life |") in sec
     assert "ManaRegenRecovery" not in sec and "NetLifeRegen" not in sec
@@ -551,7 +551,7 @@ def test_g4d_life_statement_forms():
 def test_g4d_sunder_es_statement_and_no_life_statement(sunder):
     r, out, d = sunder
     sec = _section(out)
-    assert ("In PoB's numbers, Energy Shield (553, 15% of life + Energy Shield) returns only by recharge: 3.57 s "
+    assert ("In PoB's numbers, Energy Shield (553, 14% of life + Energy Shield) returns only by recharge: 3.57 s "
             "without interruption, then 69.1 per second.") in sec
     st = r["survival"]["statements"]
     assert [s["pool"] for s in st] == ["Energy Shield"]
@@ -588,8 +588,8 @@ ENGLISH = ("In PoB's numbers", "returns only by recharge", "has no recovery row 
 def test_g5a_html_section_in_zh_with_english_names(sunder):
     page = _page(sunder[0]["survival"])
     assert "生存（PoB 的數值）" in page
-    assert "依 PoB 的數值，能量護盾（553，佔生命 + 能量護盾的 15%）只靠充能回來：不被中斷 3.57 秒後，每秒 69.1。" in page
-    assert "物理 4,217" in page and "最小：物理，為次小值的 0.31。" in page
+    assert "依 PoB 的數值，能量護盾（553，佔生命 + 能量護盾的 14%）只靠充能回來：不被中斷 3.57 秒後，每秒 69.1。" in page
+    assert "物理 4,294" in page and "最小：物理，為次小值的 0.31。" in page
     assert "Sunder" in page and "LifeRegenRecovery" in page and "Guardian/Pinnacle Boss" in page
     assert not [e for e in ENGLISH if e in page]
     # game terms: 回復 = regeneration, 恢復 = recovery (poe2db zh-TW pages)

@@ -187,3 +187,30 @@ What each item became, and every place the code did not take the plan's exact sh
   (FL5 now measures the state on Contagion); Brutality II reads x1.00 on Sunder in 1.0 (its new stat,
   `non_skill_base_all_damage_%_to_gain_as_physical`, gives a pure physical skill nothing in PoB).
 
+## Rebaseline (round 1, on 76a451c47; recorded at cf4774a, after items 2-8 and the fixtures)
+Regenerated with their own paths: `harness/tests/data/engine_reference.json` (`test_engine_reference.py --write`, three
+runs equal). **Deviation:** EN1, AN8 and FL8 compare this tree with a commit before their feature, whose harness cannot
+run on 1.0 data (it is what items 2-8 fix); they were re-recorded from this tree at cf4774a, stripped exactly as each
+test strips them (EN1: the additive keys and new calls; AN8: the anoint section; FL8: play feel and anoint), so from
+here on they pin "no served number moves" against 1.0 data. Every moved key, by cause:
+
+| keys | cause |
+|---|---|
+| `ready.version` 0.23.1 -> 0.25.0; decompose header | PoB release (data change) |
+| `load.latestTreeVersion` 0_5 -> 1_0 (both reference sets; `test_load_reports_versions`) | the 1_0 tree (data change) |
+| `checkup_groups.useSecondWeaponSet` -> `weaponSet` | item 3 (RPC field replaced) |
+| sunder `stats.{TotalDPS, CombinedDPS, AverageDamage, With*DPS, Speed}`; every `value`, `value_before/after`, `mult`, `base`, `bare`, support-set value and the Do-now / Supports rows of sunder (AN8, FL8, smoke 344K -> 543K) | Sunder's skill data in the 1.0 Export (d6633d642), recomputed |
+| sunder `Life` 3198 -> 3275 and everything computed from it (`LifeUnreserved`, `LifeRegenRecovery` 95.9 -> 97.6, `TotalEHP` 10.98K -> 11.21K, `*MaximumHitTaken`, compare `life`/`ehp`/`max_hit` before/after/delta, survival rows and shares: flask 34.5% -> 33.7%, ES 15% -> 14%) | Greater Body Rune +60 -> +75 maximum Life (three socketed runes), data change |
+| sunder group 1 Mace Strike: `source` Default Attack / `slot` / "Set 1" -> plain "Both" group; its value | PoB 1.0 no longer makes the saved Mace Strike the mace-and-focus Default Attack (cause 9's lookup, `CalcSetup.lua:1915-1916`) |
+| Earthshatter, Seismic Cry, Mace Strike values and support multiples | their 1.0 skill / support data (recomputed) |
+| "Brutality III" -> "Pure Brutality"; "Lightning Penetration" -> "Elemental Penetration" in support picks; Brutality II x1.30 -> x1.00 on Sunder (now a dead-support line) | support gems renamed / reworked in 1.0 (data change; Brutality II: see findings) |
+| empty-weapon affix lists (AN8 synthetic builds, FL8 lich) | 1.0 item mod pool (`# to Level of all ... Skills` affixes), recomputed by PoB's trade generator |
+| compare `skipped` gains "Weapon 1 Set 3" (other weapon set) | the third weapon set (#2684) |
+| compare jewel socket count 19 -> 67 (`test_j3_edits_4_6`) | PoB makes a socket slot per socket of the newest tree (`ItemsTab.lua:339-349`), 1_0 has 67 |
+| FL8 `fl2` / `lich` outputs (values, passive rows, Skeletal Brute rows, Spirit over-reserved by 8, ES +26 -> +13 per notable) | the fixture gems swapped (item 9) and the 1_0 tree's notables (Practiced Signs, Pure Energy, ... 1.0 tree data) |
+| `tree_version` in every check-up JSON | item 5 (additive key) |
+| `COOLDOWN_SUPPORTS`: Nova Projectiles II -> Burst Nova | support renamed in 1.0 (data change) |
+| `switch:shred` Maji Talisman 61-114 -> 62-115 physical | base data change (one Maji Talisman id; read by display name, item 2) |
+| `readiness:sunder`, `decompose:sunder` lines (DPS, layer and source multiples, Brutality II row gone, Urgent Totems III "no tier") | the Sunder / support / rune changes above; Urgent Totems III has no tier in 1.0 gem data |
+
+No key moved without a cause found.

@@ -296,10 +296,11 @@ def test_reference_shape():
     assert ref["second"] == {"index": 4, "skill": "Earthshatter"} and ref["calls"][5]["group"] == "second"
     assert ref["calls"][5]["args"]["raw"] == RING and ref["calls"][5]["result"]["parsed"]
     assert ref["calls"][5]["result"]["slots"][0]["mult"] != ref["calls"][3]["result"]["slots"][0]["mult"]
-    # P3: the additive fields; every sunder group is "Both" except the weapon-bound default attack
+    # P3: the additive fields; every sunder group is "Both" (PoB 1.0 no longer makes sunder's saved Mace Strike its
+    # mace-and-focus Default Attack, which was "Set 1" on 0.5 data: the lookup of cause 9, CalcSetup.lua:1915-1916)
     groups = ref["calls"][2]["result"]
     assert groups["weaponSet"] == 1 and "useSecondWeaponSet" not in groups
-    assert {g["index"]: g["weaponSet"] for g in groups["groups"]} == {1: "Set 1", 3: "Both", 4: "Both", 6: "Both",
+    assert {g["index"]: g["weaponSet"] for g in groups["groups"]} == {1: "Both", 3: "Both", 4: "Both", 6: "Both",
                                                                        7: "Both"}
     load = ref["calls"][0]["result"]
     assert (load["treeVersion"], load["targetVersion"], load["latestTreeVersion"], load["liveTargetVersion"]) == \

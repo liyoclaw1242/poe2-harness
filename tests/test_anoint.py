@@ -1,7 +1,9 @@
 """Anoint (Instill) recommendation (gates AN1-AN13 in docs/research/2026-12-02-anoint.md).
 
 Builds: synthetic builds made here and the sunder example only. The AN8 reference (tests/data/anoint_reference.json)
-was recorded by `python3 tests/test_anoint.py --record <out.json>` run in a checkout of aeb4240, before the feature.
+was recorded by `python3 tests/test_anoint.py --record <out.json>` run in a checkout of aeb4240, before the feature;
+on PoB 1.0 data it was re-recorded from this tree at cf4774a with the anoint section removed, as the test removes it
+(aeb4240 cannot run on 1.0 data; docs/research/2026-12-12-pob-1-0-migration.md, Rebaseline).
 """
 import concurrent.futures
 import html
@@ -498,7 +500,7 @@ def test_an6_html_section_is_zh(anointed):
 
 def test_an8_no_served_number_moves(tmp_path):
     ref = json.loads(REFERENCE.read_text(encoding="utf-8"))
-    assert ref["commit"] == "aeb4240"
+    assert ref["commit"] == "cf4774a"            # re-recorded on PoB 1.0 data (was aeb4240, before the feature)
     now = reference_outputs(tmp_path)
     assert set(ref["outputs"]) == set(now)
     for k in ref["outputs"]:

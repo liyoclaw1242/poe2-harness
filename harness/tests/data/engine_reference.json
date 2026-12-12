@@ -8,7 +8,7 @@
    "result": {
     "ascendancy": "Gemling Legionnaire",
     "className": "Mercenary",
-    "latestTreeVersion": "0_5",
+    "latestTreeVersion": "1_0",
     "level": 95,
     "liveTargetVersion": "0_1",
     "mainSkill": {
@@ -24,14 +24,14 @@
     "normalized": [],
     "stats": {
      "Armour": 4422,
-     "AverageDamage": 218847.982479,
+     "AverageDamage": 184794.49137188,
      "BlockChance": 0,
-     "ChaosMaximumHitTaken": 14162,
+     "ChaosMaximumHitTaken": 14470,
      "ChaosResist": 75,
-     "ColdMaximumHitTaken": 13698,
+     "ColdMaximumHitTaken": 13973,
      "ColdResist": 75,
      "ColdResistOverCap": 6,
-     "CombinedDPS": 218847.982479,
+     "CombinedDPS": 184794.49137188,
      "CritChance": 28.67,
      "CritMultiplier": 3.15,
      "Dex": 30,
@@ -39,38 +39,38 @@
      "EnergyShield": 553,
      "EvadeChance": 6,
      "Evasion": 571,
-     "FireMaximumHitTaken": 13698,
+     "FireMaximumHitTaken": 13973,
      "FireResist": 75,
      "FireResistOverCap": 18,
      "FullDPS": 0,
      "HitChance": 100,
      "Int": 76,
-     "Life": 3198,
-     "LifeRegenRecovery": 95.9,
-     "LifeUnreserved": 3198,
-     "LightningMaximumHitTaken": 13698,
+     "Life": 3275,
+     "LifeRegenRecovery": 97.6,
+     "LifeUnreserved": 3275,
+     "LightningMaximumHitTaken": 13973,
      "LightningResist": 75,
      "LightningResistOverCap": 8,
      "Mana": 496,
      "ManaCost": 234,
      "ManaPerSecondCost": 1111.5,
      "ManaUnreserved": 496,
-     "PhysicalMaximumHitTaken": 4217,
+     "PhysicalMaximumHitTaken": 4294,
      "ReqDex": 10,
      "ReqInt": 61,
      "ReqStr": 156,
-     "Speed": 1.5718,
+     "Speed": 2.94,
      "SpellBlockChance": 0,
      "Spirit": 257,
      "SpiritUnreserved": 152,
      "Str": 165,
-     "TotalDPS": 343985.25886049,
+     "TotalDPS": 543295.80463331,
      "TotalDot": 0,
-     "TotalEHP": 10983.044823696,
+     "TotalEHP": 11210.373447581,
      "Ward": 66,
-     "WithBleedDPS": 218847.982479,
-     "WithIgniteDPS": 218847.982479,
-     "WithPoisonDPS": 218847.982479
+     "WithBleedDPS": 184794.49137188,
+     "WithIgniteDPS": 184794.49137188,
+     "WithPoisonDPS": 184794.49137188
     },
     "targetVersion": "0_1",
     "treeVersion": "0_5"
@@ -94,8 +94,6 @@
       "index": 1,
       "level": 20,
       "skill": "Mace Strike",
-      "slot": "Weapon 1",
-      "source": "Default Attack",
       "supports": [
        {
         "level": 1,
@@ -104,7 +102,7 @@
        },
        {
         "level": 1,
-        "mult": 1.3000164199761,
+        "mult": 1.2999821929395,
         "name": "Concentrated Area"
        },
        {
@@ -114,7 +112,7 @@
        },
        {
         "level": 1,
-        "mult": 0.069356967968594,
+        "mult": 0.071834002538901,
         "name": "Expanse"
        },
        {
@@ -123,8 +121,8 @@
         "name": "Ice Bite I"
        }
       ],
-      "value": 6702.7894878414,
-      "weaponSet": "Set 1"
+      "value": 7357.7519964304,
+      "weaponSet": "Both"
      },
      {
       "index": 3,
@@ -152,7 +150,7 @@
        },
        {
         "level": 1,
-        "mult": 1.1209677419355,
+        "mult": 1.0806451612903,
         "name": "Rage III"
        },
        {
@@ -161,7 +159,7 @@
         "name": "Armour Break II"
        }
       ],
-      "value": 31542.902563897,
+      "value": 40287.007472162,
       "weaponSet": "Both"
      },
      {
@@ -171,7 +169,7 @@
       "supports": [
        {
         "level": 1,
-        "mult": 1.2999942389676,
+        "mult": 1,
         "name": "Brutality II"
        },
        {
@@ -181,7 +179,7 @@
        },
        {
         "level": 1,
-        "mult": 1.1937796258676,
+        "mult": 1.1937544867193,
         "name": "Heft"
        },
        {
@@ -190,7 +188,7 @@
         "name": "Urgent Totems III"
        }
       ],
-      "value": 218847.982479,
+      "value": 184794.49137188,
       "weaponSet": "Both"
      },
      {
@@ -219,11 +217,11 @@
         "name": "Deep Freeze"
        }
       ],
-      "value": 74.417060163709,
+      "value": 77.472316600073,
       "weaponSet": "Both"
      }
     ],
-    "useSecondWeaponSet": false
+    "weaponSet": 1
    }
   },
   {
@@ -247,9 +245,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 9840.4172790134,
-       "before": 10983.044823696,
-       "delta": -1142.6275446826
+       "after": 10048.614302978,
+       "before": 11210.373447581,
+       "delta": -1161.7591446035
       },
       "equipped": "Rift Circle, Amethyst Ring",
       "es": {
@@ -268,9 +266,9 @@
        "delta": 0
       },
       "life": {
-       "after": 3235,
-       "before": 3198,
-       "delta": 37
+       "after": 3313,
+       "before": 3275,
+       "delta": 38
       },
       "mana": {
        "after": 496,
@@ -279,41 +277,41 @@
       },
       "max_hit": [
        {
-        "after": 4254,
-        "before": 4217,
-        "delta": 37,
+        "after": 4333,
+        "before": 4294,
+        "delta": 39,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13830,
-        "before": 13698,
-        "delta": 132,
+        "after": 14108,
+        "before": 13973,
+        "delta": 135,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13830,
-        "before": 13698,
-        "delta": 132,
+        "after": 14108,
+        "before": 13973,
+        "delta": 135,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13830,
-        "before": 13698,
-        "delta": 132,
+        "after": 14108,
+        "before": 13973,
+        "delta": 135,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 8320,
-        "before": 14162,
-        "delta": -5842,
+        "after": 8501,
+        "before": 14470,
+        "delta": -5969,
         "immune_after": false,
         "immune_before": false,
         "type": "Chaos"
@@ -324,7 +322,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 1.0033103925053,
+      "mult": 1.0031380009731,
       "requirements": {
        "own": [
         {
@@ -401,8 +399,8 @@
        "before": 165,
        "delta": 24
       },
-      "value_after": 219572.4552,
-      "value_before": 218847.982479
+      "value_after": 185374.37666563,
+      "value_before": 184794.49137188
      },
      {
       "dex": {
@@ -411,9 +409,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 10603.378199794,
-       "before": 10983.044823696,
-       "delta": -379.66662390211
+       "after": 10823.461733925,
+       "before": 11210.373447581,
+       "delta": -386.91171365574
       },
       "equipped": "Foe Twirl, Sapphire Ring",
       "es": {
@@ -432,8 +430,8 @@
        "delta": 0
       },
       "life": {
-       "after": 3238,
-       "before": 3198,
+       "after": 3315,
+       "before": 3275,
        "delta": 40
       },
       "mana": {
@@ -443,41 +441,41 @@
       },
       "max_hit": [
        {
-        "after": 4257,
-        "before": 4217,
-        "delta": 40,
+        "after": 4335,
+        "before": 4294,
+        "delta": 41,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13841,
-        "before": 13698,
+        "after": 14116,
+        "before": 13973,
         "delta": 143,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13841,
-        "before": 13698,
+        "after": 14116,
+        "before": 13973,
         "delta": 143,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13841,
-        "before": 13698,
+        "after": 14116,
+        "before": 13973,
         "delta": 143,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 9422,
-        "before": 14162,
-        "delta": -4740,
+        "after": 9625,
+        "before": 14470,
+        "delta": -4845,
         "immune_after": false,
         "immune_before": false,
         "type": "Chaos"
@@ -488,7 +486,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 0.9943896159147,
+      "mult": 0.99468070566754,
       "requirements": {
        "own": [
         {
@@ -565,8 +563,8 @@
        "before": 165,
        "delta": 24
       },
-      "value_after": 217620.161241,
-      "value_before": 218847.982479
+      "value_after": 183811.51508125,
+      "value_before": 184794.49137188
      }
     ],
     "type": "Ring",
@@ -588,6 +586,10 @@
     "skipped": [
      {
       "reason": "other weapon set",
+      "slot": "Weapon 1 Set 3"
+     },
+     {
+      "reason": "other weapon set",
       "slot": "Weapon 1 Swap"
      }
     ],
@@ -599,9 +601,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 10985.997143487,
-       "before": 10983.044823696,
-       "delta": 2.9523197907129
+       "after": 11157.231691348,
+       "before": 11210.373447581,
+       "delta": -53.141756232855
       },
       "equipped": "Agony Knell, Akoyan Club",
       "es": {
@@ -620,9 +622,9 @@
        "delta": 0
       },
       "life": {
-       "after": 3224,
-       "before": 3198,
-       "delta": 26
+       "after": 3282,
+       "before": 3275,
+       "delta": 7
       },
       "mana": {
        "after": 496,
@@ -631,41 +633,41 @@
       },
       "max_hit": [
        {
-        "after": 4218,
-        "before": 4217,
-        "delta": 1,
+        "after": 4276,
+        "before": 4294,
+        "delta": -18,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13701,
-        "before": 13698,
-        "delta": 3,
+        "after": 13908,
+        "before": 13973,
+        "delta": -65,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13701,
-        "before": 13698,
-        "delta": 3,
+        "after": 13908,
+        "before": 13973,
+        "delta": -65,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13701,
-        "before": 13698,
-        "delta": 3,
+        "after": 13908,
+        "before": 13973,
+        "delta": -65,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 14216,
-        "before": 14162,
-        "delta": 54,
+        "after": 14448,
+        "before": 14470,
+        "delta": -22,
         "immune_after": false,
         "immune_before": false,
         "type": "Chaos"
@@ -676,7 +678,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 0.27161272014333,
+      "mult": 0.24551380244108,
       "offhand": {
        "name": "Threaded Light, Woven Focus",
        "note": "not counted (two-handed)",
@@ -764,8 +766,8 @@
        "before": 165,
        "delta": 40
       },
-      "value_after": 59441.895819,
-      "value_before": 218847.982479
+      "value_after": 45369.598246875,
+      "value_before": 184794.49137188
      }
     ],
     "type": "Two Hand Mace",
@@ -793,9 +795,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 9840.4172790134,
-       "before": 10983.044823696,
-       "delta": -1142.6275446826
+       "after": 10048.614302978,
+       "before": 11210.373447581,
+       "delta": -1161.7591446035
       },
       "equipped": "Rift Circle, Amethyst Ring",
       "es": {
@@ -814,9 +816,9 @@
        "delta": 0
       },
       "life": {
-       "after": 3235,
-       "before": 3198,
-       "delta": 37
+       "after": 3313,
+       "before": 3275,
+       "delta": 38
       },
       "mana": {
        "after": 496,
@@ -825,41 +827,41 @@
       },
       "max_hit": [
        {
-        "after": 4254,
-        "before": 4217,
-        "delta": 37,
+        "after": 4333,
+        "before": 4294,
+        "delta": 39,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13830,
-        "before": 13698,
-        "delta": 132,
+        "after": 14108,
+        "before": 13973,
+        "delta": 135,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13830,
-        "before": 13698,
-        "delta": 132,
+        "after": 14108,
+        "before": 13973,
+        "delta": 135,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13830,
-        "before": 13698,
-        "delta": 132,
+        "after": 14108,
+        "before": 13973,
+        "delta": 135,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 8320,
-        "before": 14162,
-        "delta": -5842,
+        "after": 8501,
+        "before": 14470,
+        "delta": -5969,
         "immune_after": false,
         "immune_before": false,
         "type": "Chaos"
@@ -870,7 +872,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 1.003569480938,
+      "mult": 1.0033871195371,
       "requirements": {
        "own": [
         {
@@ -947,8 +949,8 @@
        "before": 165,
        "delta": 24
       },
-      "value_after": 31655.494353328,
-      "value_before": 31542.902563897
+      "value_after": 40423.464382262,
+      "value_before": 40287.007472162
      },
      {
       "dex": {
@@ -957,9 +959,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 10603.378199794,
-       "before": 10983.044823696,
-       "delta": -379.66662390211
+       "after": 10823.461733925,
+       "before": 11210.373447581,
+       "delta": -386.91171365574
       },
       "equipped": "Foe Twirl, Sapphire Ring",
       "es": {
@@ -978,8 +980,8 @@
        "delta": 0
       },
       "life": {
-       "after": 3238,
-       "before": 3198,
+       "after": 3315,
+       "before": 3275,
        "delta": 40
       },
       "mana": {
@@ -989,41 +991,41 @@
       },
       "max_hit": [
        {
-        "after": 4257,
-        "before": 4217,
-        "delta": 40,
+        "after": 4335,
+        "before": 4294,
+        "delta": 41,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13841,
-        "before": 13698,
+        "after": 14116,
+        "before": 13973,
         "delta": 143,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13841,
-        "before": 13698,
+        "after": 14116,
+        "before": 13973,
         "delta": 143,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13841,
-        "before": 13698,
+        "after": 14116,
+        "before": 13973,
         "delta": 143,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 9422,
-        "before": 14162,
-        "delta": -4740,
+        "after": 9625,
+        "before": 14470,
+        "delta": -4845,
         "immune_after": false,
         "immune_before": false,
         "type": "Chaos"
@@ -1034,7 +1036,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 0.99400128897923,
+      "mult": 0.9942607141177,
       "requirements": {
        "own": [
         {
@@ -1111,8 +1113,8 @@
        "before": 165,
        "delta": 24
       },
-      "value_after": 31353.68580666,
-      "value_before": 31542.902563897
+      "value_after": 40055.788818937,
+      "value_before": 40287.007472162
      }
     ],
     "type": "Ring",
@@ -1142,8 +1144,8 @@
        "delta": 0
       },
       "ehp": {
-       "after": 10983.044823696,
-       "before": 10983.044823696,
+       "after": 11210.373447581,
+       "before": 11210.373447581,
        "delta": 0
       },
       "equipped_items": [
@@ -1170,8 +1172,8 @@
       },
       "kind": "toggle",
       "life": {
-       "after": 3198,
-       "before": 3198,
+       "after": 3275,
+       "before": 3275,
        "delta": 0
       },
       "mana": {
@@ -1181,40 +1183,40 @@
       },
       "max_hit": [
        {
-        "after": 4217,
-        "before": 4217,
+        "after": 4294,
+        "before": 4294,
         "delta": 0,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13698,
-        "before": 13698,
+        "after": 13973,
+        "before": 13973,
         "delta": 0,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13698,
-        "before": 13698,
+        "after": 13973,
+        "before": 13973,
         "delta": 0,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13698,
-        "before": 13698,
+        "after": 13973,
+        "before": 13973,
         "delta": 0,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 14162,
-        "before": 14162,
+        "after": 14470,
+        "before": 14470,
         "delta": 0,
         "immune_after": false,
         "immune_before": false,
@@ -1303,8 +1305,8 @@
        "before": 165,
        "delta": 0
       },
-      "value_after": 218847.982479,
-      "value_before": 218847.982479
+      "value_after": 184794.49137188,
+      "value_before": 184794.49137188
      }
     ],
     "type": "Flask",
@@ -1338,9 +1340,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 12763.991762441,
-       "before": 10983.044823696,
-       "delta": 1780.9469387453
+       "after": 13028.182679369,
+       "before": 11210.373447581,
+       "delta": 1817.8092317884
       },
       "equipped_items": [
        {
@@ -1371,8 +1373,8 @@
       },
       "kind": "toggle",
       "life": {
-       "after": 3198,
-       "before": 3198,
+       "after": 3275,
+       "before": 3275,
        "delta": 0
       },
       "mana": {
@@ -1382,40 +1384,40 @@
       },
       "max_hit": [
        {
-        "after": 4557,
-        "before": 4217,
-        "delta": 340,
+        "after": 4636,
+        "before": 4294,
+        "delta": 342,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13763,
-        "before": 13698,
+        "after": 14038,
+        "before": 13973,
         "delta": 65,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13763,
-        "before": 13698,
+        "after": 14038,
+        "before": 13973,
         "delta": 65,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13763,
-        "before": 13698,
+        "after": 14038,
+        "before": 13973,
         "delta": 65,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 14162,
-        "before": 14162,
+        "after": 14470,
+        "before": 14470,
         "delta": 0,
         "immune_after": false,
         "immune_before": false,
@@ -1504,8 +1506,8 @@
        "before": 165,
        "delta": 0
       },
-      "value_after": 218847.982479,
-      "value_before": 218847.982479
+      "value_after": 184794.49137188,
+      "value_before": 184794.49137188
      }
     ],
     "type": "Charm",
@@ -1535,9 +1537,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 11045.043539301,
-       "before": 10983.044823696,
-       "delta": 61.998715604997
+       "after": 11272.372163186,
+       "before": 11210.373447581,
+       "delta": 61.998715604996
       },
       "equipped": "Carrion Spark, Ruby",
       "es": {
@@ -1556,8 +1558,8 @@
        "delta": 0
       },
       "life": {
-       "after": 3219,
-       "before": 3198,
+       "after": 3296,
+       "before": 3275,
        "delta": 21
       },
       "mana": {
@@ -1567,40 +1569,40 @@
       },
       "max_hit": [
        {
-        "after": 4238,
-        "before": 4217,
-        "delta": 21,
+        "after": 4316,
+        "before": 4294,
+        "delta": 22,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 14246,
-        "before": 14162,
+        "after": 14554,
+        "before": 14470,
         "delta": 84,
         "immune_after": false,
         "immune_before": false,
@@ -1612,7 +1614,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 0.98568598689138,
+      "mult": 0.98569312099891,
       "requirements": {
        "own": [],
        "unmet": []
@@ -1686,8 +1688,8 @@
        "before": 165,
        "delta": 8
       },
-      "value_after": 215715.389589,
-      "value_before": 218847.982479
+      "value_after": 182150.65894375,
+      "value_before": 184794.49137188
      },
      {
       "dex": {
@@ -1696,9 +1698,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 11045.043539301,
-       "before": 10983.044823696,
-       "delta": 61.998715604997
+       "after": 11272.372163186,
+       "before": 11210.373447581,
+       "delta": 61.998715604996
       },
       "equipped": "Brood Ember, Ruby",
       "es": {
@@ -1717,8 +1719,8 @@
        "delta": 0
       },
       "life": {
-       "after": 3219,
-       "before": 3198,
+       "after": 3296,
+       "before": 3275,
        "delta": 21
       },
       "mana": {
@@ -1728,40 +1730,40 @@
       },
       "max_hit": [
        {
-        "after": 4238,
-        "before": 4217,
-        "delta": 21,
+        "after": 4316,
+        "before": 4294,
+        "delta": 22,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 14246,
-        "before": 14162,
+        "after": 14554,
+        "before": 14470,
         "delta": 84,
         "immune_after": false,
         "immune_before": false,
@@ -1773,7 +1775,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 0.98261933145139,
+      "mult": 0.9826207228336,
       "requirements": {
        "own": [],
        "unmet": []
@@ -1847,8 +1849,8 @@
        "before": 165,
        "delta": 8
       },
-      "value_after": 215044.258233,
-      "value_before": 218847.982479
+      "value_after": 181582.8966875,
+      "value_before": 184794.49137188
      },
      {
       "dex": {
@@ -1857,9 +1859,9 @@
        "delta": 0
       },
       "ehp": {
-       "after": 11045.043539301,
-       "before": 10983.044823696,
-       "delta": 61.998715604997
+       "after": 11272.372163186,
+       "before": 11210.373447581,
+       "delta": 61.998715604996
       },
       "equipped": "Split Personality, Ruby",
       "es": {
@@ -1878,8 +1880,8 @@
        "delta": 0
       },
       "life": {
-       "after": 3219,
-       "before": 3198,
+       "after": 3296,
+       "before": 3275,
        "delta": 21
       },
       "mana": {
@@ -1889,40 +1891,40 @@
       },
       "max_hit": [
        {
-        "after": 4238,
-        "before": 4217,
-        "delta": 21,
+        "after": 4316,
+        "before": 4294,
+        "delta": 22,
         "immune_after": false,
         "immune_before": false,
         "type": "Physical"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Fire"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Cold"
        },
        {
-        "after": 13773,
-        "before": 13698,
+        "after": 14048,
+        "before": 13973,
         "delta": 75,
         "immune_after": false,
         "immune_before": false,
         "type": "Lightning"
        },
        {
-        "after": 14246,
-        "before": 14162,
+        "after": 14554,
+        "before": 14470,
         "delta": 84,
         "immune_after": false,
         "immune_before": false,
@@ -1934,7 +1936,7 @@
        "before": 1.248,
        "delta": 0
       },
-      "mult": 1.0102280935773,
+      "mult": 1.0102285711162,
       "requirements": {
        "own": [],
        "unmet": []
@@ -2008,8 +2010,8 @@
        "before": 165,
        "delta": 8
       },
-      "value_after": 221086.380123,
-      "value_before": 218847.982479
+      "value_after": 186684.67496875,
+      "value_before": 184794.49137188
      }
     ],
     "type": "Jewel",
@@ -2251,7 +2253,7 @@
  },
  "ready": {
   "pinnedStats": 1,
-  "version": "0.23.1"
+  "version": "0.25.0"
  },
  "second": {
   "index": 4,
@@ -2265,7 +2267,7 @@
     "result": {
      "ascendancy": "Gemling Legionnaire",
      "className": "Mercenary",
-     "latestTreeVersion": "0_5",
+     "latestTreeVersion": "1_0",
      "level": 95,
      "liveTargetVersion": "0_1",
      "mainSkill": {
@@ -2281,14 +2283,14 @@
      "normalized": [],
      "stats": {
       "Armour": 4422,
-      "AverageDamage": 218847.982479,
+      "AverageDamage": 184794.49137188,
       "BlockChance": 0,
-      "ChaosMaximumHitTaken": 14162,
+      "ChaosMaximumHitTaken": 14470,
       "ChaosResist": 75,
-      "ColdMaximumHitTaken": 13698,
+      "ColdMaximumHitTaken": 13973,
       "ColdResist": 75,
       "ColdResistOverCap": 6,
-      "CombinedDPS": 218847.982479,
+      "CombinedDPS": 184794.49137188,
       "CritChance": 28.67,
       "CritMultiplier": 3.15,
       "Dex": 30,
@@ -2296,38 +2298,38 @@
       "EnergyShield": 553,
       "EvadeChance": 6,
       "Evasion": 571,
-      "FireMaximumHitTaken": 13698,
+      "FireMaximumHitTaken": 13973,
       "FireResist": 75,
       "FireResistOverCap": 18,
       "FullDPS": 0,
       "HitChance": 100,
       "Int": 76,
-      "Life": 3198,
-      "LifeRegenRecovery": 95.9,
-      "LifeUnreserved": 3198,
-      "LightningMaximumHitTaken": 13698,
+      "Life": 3275,
+      "LifeRegenRecovery": 97.6,
+      "LifeUnreserved": 3275,
+      "LightningMaximumHitTaken": 13973,
       "LightningResist": 75,
       "LightningResistOverCap": 8,
       "Mana": 496,
       "ManaCost": 234,
       "ManaPerSecondCost": 1111.5,
       "ManaUnreserved": 496,
-      "PhysicalMaximumHitTaken": 4217,
+      "PhysicalMaximumHitTaken": 4294,
       "ReqDex": 10,
       "ReqInt": 61,
       "ReqStr": 156,
-      "Speed": 1.5718,
+      "Speed": 2.94,
       "SpellBlockChance": 0,
       "Spirit": 257,
       "SpiritUnreserved": 152,
       "Str": 165,
-      "TotalDPS": 343985.25886049,
+      "TotalDPS": 543295.80463331,
       "TotalDot": 0,
-      "TotalEHP": 10983.044823696,
+      "TotalEHP": 11210.373447581,
       "Ward": 66,
-      "WithBleedDPS": 218847.982479,
-      "WithIgniteDPS": 218847.982479,
-      "WithPoisonDPS": 218847.982479
+      "WithBleedDPS": 184794.49137188,
+      "WithIgniteDPS": 184794.49137188,
+      "WithPoisonDPS": 184794.49137188
      },
      "targetVersion": "0_1",
      "treeVersion": "0_5"
@@ -2351,8 +2353,6 @@
        "index": 1,
        "level": 20,
        "skill": "Mace Strike",
-       "slot": "Weapon 1",
-       "source": "Default Attack",
        "supports": [
         {
          "level": 1,
@@ -2361,7 +2361,7 @@
         },
         {
          "level": 1,
-         "mult": 1.3000164199761,
+         "mult": 1.2999821929395,
          "name": "Concentrated Area"
         },
         {
@@ -2371,7 +2371,7 @@
         },
         {
          "level": 1,
-         "mult": 0.069356967968594,
+         "mult": 0.071834002538901,
          "name": "Expanse"
         },
         {
@@ -2380,7 +2380,7 @@
          "name": "Ice Bite I"
         }
        ],
-       "value": 6702.7894878414,
+       "value": 7357.7519964304,
        "weaponSet": "Set 1"
       },
       {
@@ -2409,7 +2409,7 @@
         },
         {
          "level": 1,
-         "mult": 1.1209677419355,
+         "mult": 1.0806451612903,
          "name": "Rage III"
         },
         {
@@ -2418,7 +2418,7 @@
          "name": "Armour Break II"
         }
        ],
-       "value": 31542.902563897,
+       "value": 40287.007472162,
        "weaponSet": "Set 1"
       },
       {
@@ -2428,7 +2428,7 @@
        "supports": [
         {
          "level": 1,
-         "mult": 1.2999942389676,
+         "mult": 1,
          "name": "Brutality II"
         },
         {
@@ -2438,7 +2438,7 @@
         },
         {
          "level": 1,
-         "mult": 1.1937796258676,
+         "mult": 1.1937544867193,
          "name": "Heft"
         },
         {
@@ -2447,7 +2447,7 @@
          "name": "Urgent Totems III"
         }
        ],
-       "value": 218847.982479,
+       "value": 184794.49137188,
        "weaponSet": "Set 1"
       },
       {
@@ -2476,11 +2476,11 @@
          "name": "Deep Freeze"
         }
        ],
-       "value": 74.417060163709,
+       "value": 77.472316600073,
        "weaponSet": "Both"
       }
      ],
-     "useSecondWeaponSet": false
+     "weaponSet": 1
     }
    },
    {
@@ -2499,6 +2499,10 @@
       {
        "reason": "other weapon set",
        "slot": "Weapon 1"
+      },
+      {
+       "reason": "other weapon set",
+       "slot": "Weapon 1 Set 3"
       }
      ],
      "slots": [
@@ -2509,8 +2513,8 @@
         "delta": 0
        },
        "ehp": {
-        "after": 10985.997143487,
-        "before": 10681.908205043,
+        "after": 11157.231691348,
+        "before": 10853.142752905,
         "delta": 304.08893844356
        },
        "equipped": null,
@@ -2530,8 +2534,8 @@
         "delta": 0
        },
        "life": {
-        "after": 3224,
-        "before": 3121,
+        "after": 3282,
+        "before": 3179,
         "delta": 103
        },
        "mana": {
@@ -2541,40 +2545,40 @@
        },
        "max_hit": [
         {
-         "after": 4218,
-         "before": 4114,
+         "after": 4276,
+         "before": 4172,
          "delta": 104,
          "immune_after": false,
          "immune_before": false,
          "type": "Physical"
         },
         {
-         "after": 13701,
-         "before": 13333,
-         "delta": 368,
+         "after": 13908,
+         "before": 13541,
+         "delta": 367,
          "immune_after": false,
          "immune_before": false,
          "type": "Fire"
         },
         {
-         "after": 13701,
-         "before": 13333,
-         "delta": 368,
+         "after": 13908,
+         "before": 13541,
+         "delta": 367,
          "immune_after": false,
          "immune_before": false,
          "type": "Cold"
         },
         {
-         "after": 13701,
-         "before": 13333,
-         "delta": 368,
+         "after": 13908,
+         "before": 13541,
+         "delta": 367,
          "immune_after": false,
          "immune_before": false,
          "type": "Lightning"
         },
         {
-         "after": 14216,
-         "before": 13804,
+         "after": 14448,
+         "before": 14036,
          "delta": 412,
          "immune_after": false,
          "immune_before": false,

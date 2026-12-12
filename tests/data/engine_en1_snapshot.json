@@ -1,14 +1,14 @@
 {
- "about": "EN1: harness JSON on the sunder example, recorded from the harness Lua of baseline_commit and equal to this tree's when written, except the additive keys this tree adds (appraiser item compare phase 3a, P4): calls[cmd=load].result.treeVersion, calls[cmd=load].result.targetVersion, calls[cmd=load].result.latestTreeVersion, calls[cmd=load].result.liveTargetVersion, calls[cmd=checkup_groups].result.useSecondWeaponSet, calls[cmd=checkup_groups].result.groups[*].weaponSet; the results of the new reference calls (appraiser item compare phase 3b, edit 10: the flask, charm and jewel compares) are excluded: calls[6], calls[7], calls[8]; `python3 tests/test_engine_en1.py --record <commit>`",
+ "about": "EN1: harness JSON on the sunder example, recorded from the harness Lua of baseline_commit and equal to this tree's when written, except the additive keys this tree adds (appraiser item compare phase 3a, P4): calls[cmd=load].result.treeVersion, calls[cmd=load].result.targetVersion, calls[cmd=load].result.latestTreeVersion, calls[cmd=load].result.liveTargetVersion, calls[cmd=checkup_groups].result.weaponSet, calls[cmd=checkup_groups].result.groups[*].weaponSet; the results of the new reference calls (appraiser item compare phase 3b, edit 10: the flask, charm and jewel compares) are excluded: calls[6], calls[7], calls[8]; `python3 tests/test_engine_en1.py --record <commit>`; re-recorded on PoB 1.0 data (76a451c47) from this tree's harness Lua at baseline_commit, the older baselines' Lua not running on 1.0 data (docs/research/2026-12-12-pob-1-0-migration.md, Rebaseline)",
  "additive": [
   "calls[cmd=load].result.treeVersion",
   "calls[cmd=load].result.targetVersion",
   "calls[cmd=load].result.latestTreeVersion",
   "calls[cmd=load].result.liveTargetVersion",
-  "calls[cmd=checkup_groups].result.useSecondWeaponSet",
+  "calls[cmd=checkup_groups].result.weaponSet",
   "calls[cmd=checkup_groups].result.groups[*].weaponSet"
  ],
- "baseline_commit": "bc08487",
+ "baseline_commit": "cf4774a",
  "build": "examples/builds/sunder_gemling_pobbin_cbIdNpC1nKDX.code",
  "new_calls": [
   6,
@@ -36,14 +36,14 @@
      "normalized": [],
      "stats": {
       "Armour": 4422,
-      "AverageDamage": 218847.982479,
+      "AverageDamage": 184794.49137188,
       "BlockChance": 0,
-      "ChaosMaximumHitTaken": 14162,
+      "ChaosMaximumHitTaken": 14470,
       "ChaosResist": 75,
-      "ColdMaximumHitTaken": 13698,
+      "ColdMaximumHitTaken": 13973,
       "ColdResist": 75,
       "ColdResistOverCap": 6,
-      "CombinedDPS": 218847.982479,
+      "CombinedDPS": 184794.49137188,
       "CritChance": 28.67,
       "CritMultiplier": 3.15,
       "Dex": 30,
@@ -51,38 +51,38 @@
       "EnergyShield": 553,
       "EvadeChance": 6,
       "Evasion": 571,
-      "FireMaximumHitTaken": 13698,
+      "FireMaximumHitTaken": 13973,
       "FireResist": 75,
       "FireResistOverCap": 18,
       "FullDPS": 0,
       "HitChance": 100,
       "Int": 76,
-      "Life": 3198,
-      "LifeRegenRecovery": 95.9,
-      "LifeUnreserved": 3198,
-      "LightningMaximumHitTaken": 13698,
+      "Life": 3275,
+      "LifeRegenRecovery": 97.6,
+      "LifeUnreserved": 3275,
+      "LightningMaximumHitTaken": 13973,
       "LightningResist": 75,
       "LightningResistOverCap": 8,
       "Mana": 496,
       "ManaCost": 234,
       "ManaPerSecondCost": 1111.5,
       "ManaUnreserved": 496,
-      "PhysicalMaximumHitTaken": 4217,
+      "PhysicalMaximumHitTaken": 4294,
       "ReqDex": 10,
       "ReqInt": 61,
       "ReqStr": 156,
-      "Speed": 1.5718,
+      "Speed": 2.94,
       "SpellBlockChance": 0,
       "Spirit": 257,
       "SpiritUnreserved": 152,
       "Str": 165,
-      "TotalDPS": 343985.25886049,
+      "TotalDPS": 543295.80463331,
       "TotalDot": 0,
-      "TotalEHP": 10983.044823696,
+      "TotalEHP": 11210.373447581,
       "Ward": 66,
-      "WithBleedDPS": 218847.982479,
-      "WithIgniteDPS": 218847.982479,
-      "WithPoisonDPS": 218847.982479
+      "WithBleedDPS": 184794.49137188,
+      "WithIgniteDPS": 184794.49137188,
+      "WithPoisonDPS": 184794.49137188
      }
     }
    },
@@ -102,8 +102,6 @@
        "index": 1,
        "level": 20,
        "skill": "Mace Strike",
-       "slot": "Weapon 1",
-       "source": "Default Attack",
        "supports": [
         {
          "level": 1,
@@ -112,7 +110,7 @@
         },
         {
          "level": 1,
-         "mult": 1.3000164199761,
+         "mult": 1.2999821929395,
          "name": "Concentrated Area"
         },
         {
@@ -122,7 +120,7 @@
         },
         {
          "level": 1,
-         "mult": 0.069356967968594,
+         "mult": 0.071834002538901,
          "name": "Expanse"
         },
         {
@@ -131,7 +129,7 @@
          "name": "Ice Bite I"
         }
        ],
-       "value": 6702.7894878414
+       "value": 7357.7519964304
       },
       {
        "index": 3,
@@ -158,7 +156,7 @@
         },
         {
          "level": 1,
-         "mult": 1.1209677419355,
+         "mult": 1.0806451612903,
          "name": "Rage III"
         },
         {
@@ -167,7 +165,7 @@
          "name": "Armour Break II"
         }
        ],
-       "value": 31542.902563897
+       "value": 40287.007472162
       },
       {
        "index": 6,
@@ -176,7 +174,7 @@
        "supports": [
         {
          "level": 1,
-         "mult": 1.2999942389676,
+         "mult": 1,
          "name": "Brutality II"
         },
         {
@@ -186,7 +184,7 @@
         },
         {
          "level": 1,
-         "mult": 1.1937796258676,
+         "mult": 1.1937544867193,
          "name": "Heft"
         },
         {
@@ -195,7 +193,7 @@
          "name": "Urgent Totems III"
         }
        ],
-       "value": 218847.982479
+       "value": 184794.49137188
       },
       {
        "index": 7,
@@ -223,7 +221,7 @@
          "name": "Deep Freeze"
         }
        ],
-       "value": 74.417060163709
+       "value": 77.472316600073
       }
      ]
     }
@@ -245,9 +243,9 @@
         "delta": 0
        },
        "ehp": {
-        "after": 9840.4172790134,
-        "before": 10983.044823696,
-        "delta": -1142.6275446826
+        "after": 10048.614302978,
+        "before": 11210.373447581,
+        "delta": -1161.7591446035
        },
        "equipped": "Rift Circle, Amethyst Ring",
        "es": {
@@ -266,9 +264,9 @@
         "delta": 0
        },
        "life": {
-        "after": 3235,
-        "before": 3198,
-        "delta": 37
+        "after": 3313,
+        "before": 3275,
+        "delta": 38
        },
        "mana": {
         "after": 496,
@@ -277,41 +275,41 @@
        },
        "max_hit": [
         {
-         "after": 4254,
-         "before": 4217,
-         "delta": 37,
+         "after": 4333,
+         "before": 4294,
+         "delta": 39,
          "immune_after": false,
          "immune_before": false,
          "type": "Physical"
         },
         {
-         "after": 13830,
-         "before": 13698,
-         "delta": 132,
+         "after": 14108,
+         "before": 13973,
+         "delta": 135,
          "immune_after": false,
          "immune_before": false,
          "type": "Fire"
         },
         {
-         "after": 13830,
-         "before": 13698,
-         "delta": 132,
+         "after": 14108,
+         "before": 13973,
+         "delta": 135,
          "immune_after": false,
          "immune_before": false,
          "type": "Cold"
         },
         {
-         "after": 13830,
-         "before": 13698,
-         "delta": 132,
+         "after": 14108,
+         "before": 13973,
+         "delta": 135,
          "immune_after": false,
          "immune_before": false,
          "type": "Lightning"
         },
         {
-         "after": 8320,
-         "before": 14162,
-         "delta": -5842,
+         "after": 8501,
+         "before": 14470,
+         "delta": -5969,
          "immune_after": false,
          "immune_before": false,
          "type": "Chaos"
@@ -322,7 +320,7 @@
         "before": 1.248,
         "delta": 0
        },
-       "mult": 1.0033103925053,
+       "mult": 1.0031380009731,
        "requirements": {
         "own": [
          {
@@ -399,8 +397,8 @@
         "before": 165,
         "delta": 24
        },
-       "value_after": 219572.4552,
-       "value_before": 218847.982479
+       "value_after": 185374.37666563,
+       "value_before": 184794.49137188
       },
       {
        "dex": {
@@ -409,9 +407,9 @@
         "delta": 0
        },
        "ehp": {
-        "after": 10603.378199794,
-        "before": 10983.044823696,
-        "delta": -379.66662390211
+        "after": 10823.461733925,
+        "before": 11210.373447581,
+        "delta": -386.91171365574
        },
        "equipped": "Foe Twirl, Sapphire Ring",
        "es": {
@@ -430,8 +428,8 @@
         "delta": 0
        },
        "life": {
-        "after": 3238,
-        "before": 3198,
+        "after": 3315,
+        "before": 3275,
         "delta": 40
        },
        "mana": {
@@ -441,41 +439,41 @@
        },
        "max_hit": [
         {
-         "after": 4257,
-         "before": 4217,
-         "delta": 40,
+         "after": 4335,
+         "before": 4294,
+         "delta": 41,
          "immune_after": false,
          "immune_before": false,
          "type": "Physical"
         },
         {
-         "after": 13841,
-         "before": 13698,
+         "after": 14116,
+         "before": 13973,
          "delta": 143,
          "immune_after": false,
          "immune_before": false,
          "type": "Fire"
         },
         {
-         "after": 13841,
-         "before": 13698,
+         "after": 14116,
+         "before": 13973,
          "delta": 143,
          "immune_after": false,
          "immune_before": false,
          "type": "Cold"
         },
         {
-         "after": 13841,
-         "before": 13698,
+         "after": 14116,
+         "before": 13973,
          "delta": 143,
          "immune_after": false,
          "immune_before": false,
          "type": "Lightning"
         },
         {
-         "after": 9422,
-         "before": 14162,
-         "delta": -4740,
+         "after": 9625,
+         "before": 14470,
+         "delta": -4845,
          "immune_after": false,
          "immune_before": false,
          "type": "Chaos"
@@ -486,7 +484,7 @@
         "before": 1.248,
         "delta": 0
        },
-       "mult": 0.9943896159147,
+       "mult": 0.99468070566754,
        "requirements": {
         "own": [
          {
@@ -563,8 +561,8 @@
         "before": 165,
         "delta": 24
        },
-       "value_after": 217620.161241,
-       "value_before": 218847.982479
+       "value_after": 183811.51508125,
+       "value_before": 184794.49137188
       }
      ],
      "type": "Ring",
@@ -582,6 +580,10 @@
      "skipped": [
       {
        "reason": "other weapon set",
+       "slot": "Weapon 1 Set 3"
+      },
+      {
+       "reason": "other weapon set",
        "slot": "Weapon 1 Swap"
       }
      ],
@@ -593,9 +595,9 @@
         "delta": 0
        },
        "ehp": {
-        "after": 10985.997143487,
-        "before": 10983.044823696,
-        "delta": 2.9523197907129
+        "after": 11157.231691348,
+        "before": 11210.373447581,
+        "delta": -53.141756232855
        },
        "equipped": "Agony Knell, Akoyan Club",
        "es": {
@@ -614,9 +616,9 @@
         "delta": 0
        },
        "life": {
-        "after": 3224,
-        "before": 3198,
-        "delta": 26
+        "after": 3282,
+        "before": 3275,
+        "delta": 7
        },
        "mana": {
         "after": 496,
@@ -625,41 +627,41 @@
        },
        "max_hit": [
         {
-         "after": 4218,
-         "before": 4217,
-         "delta": 1,
+         "after": 4276,
+         "before": 4294,
+         "delta": -18,
          "immune_after": false,
          "immune_before": false,
          "type": "Physical"
         },
         {
-         "after": 13701,
-         "before": 13698,
-         "delta": 3,
+         "after": 13908,
+         "before": 13973,
+         "delta": -65,
          "immune_after": false,
          "immune_before": false,
          "type": "Fire"
         },
         {
-         "after": 13701,
-         "before": 13698,
-         "delta": 3,
+         "after": 13908,
+         "before": 13973,
+         "delta": -65,
          "immune_after": false,
          "immune_before": false,
          "type": "Cold"
         },
         {
-         "after": 13701,
-         "before": 13698,
-         "delta": 3,
+         "after": 13908,
+         "before": 13973,
+         "delta": -65,
          "immune_after": false,
          "immune_before": false,
          "type": "Lightning"
         },
         {
-         "after": 14216,
-         "before": 14162,
-         "delta": 54,
+         "after": 14448,
+         "before": 14470,
+         "delta": -22,
          "immune_after": false,
          "immune_before": false,
          "type": "Chaos"
@@ -670,7 +672,7 @@
         "before": 1.248,
         "delta": 0
        },
-       "mult": 0.27161272014333,
+       "mult": 0.24551380244108,
        "offhand": {
         "name": "Threaded Light, Woven Focus",
         "note": "not counted (two-handed)",
@@ -758,8 +760,8 @@
         "before": 165,
         "delta": 40
        },
-       "value_after": 59441.895819,
-       "value_before": 218847.982479
+       "value_after": 45369.598246875,
+       "value_before": 184794.49137188
       }
      ],
      "type": "Two Hand Mace",
@@ -783,9 +785,9 @@
         "delta": 0
        },
        "ehp": {
-        "after": 9840.4172790134,
-        "before": 10983.044823696,
-        "delta": -1142.6275446826
+        "after": 10048.614302978,
+        "before": 11210.373447581,
+        "delta": -1161.7591446035
        },
        "equipped": "Rift Circle, Amethyst Ring",
        "es": {
@@ -804,9 +806,9 @@
         "delta": 0
        },
        "life": {
-        "after": 3235,
-        "before": 3198,
-        "delta": 37
+        "after": 3313,
+        "before": 3275,
+        "delta": 38
        },
        "mana": {
         "after": 496,
@@ -815,41 +817,41 @@
        },
        "max_hit": [
         {
-         "after": 4254,
-         "before": 4217,
-         "delta": 37,
+         "after": 4333,
+         "before": 4294,
+         "delta": 39,
          "immune_after": false,
          "immune_before": false,
          "type": "Physical"
         },
         {
-         "after": 13830,
-         "before": 13698,
-         "delta": 132,
+         "after": 14108,
+         "before": 13973,
+         "delta": 135,
          "immune_after": false,
          "immune_before": false,
          "type": "Fire"
         },
         {
-         "after": 13830,
-         "before": 13698,
-         "delta": 132,
+         "after": 14108,
+         "before": 13973,
+         "delta": 135,
          "immune_after": false,
          "immune_before": false,
          "type": "Cold"
         },
         {
-         "after": 13830,
-         "before": 13698,
-         "delta": 132,
+         "after": 14108,
+         "before": 13973,
+         "delta": 135,
          "immune_after": false,
          "immune_before": false,
          "type": "Lightning"
         },
         {
-         "after": 8320,
-         "before": 14162,
-         "delta": -5842,
+         "after": 8501,
+         "before": 14470,
+         "delta": -5969,
          "immune_after": false,
          "immune_before": false,
          "type": "Chaos"
@@ -860,7 +862,7 @@
         "before": 1.248,
         "delta": 0
        },
-       "mult": 1.0033103925053,
+       "mult": 1.0031380009731,
        "requirements": {
         "own": [
          {
@@ -937,8 +939,8 @@
         "before": 165,
         "delta": 24
        },
-       "value_after": 219572.4552,
-       "value_before": 218847.982479
+       "value_after": 185374.37666563,
+       "value_before": 184794.49137188
       },
       {
        "dex": {
@@ -947,9 +949,9 @@
         "delta": 0
        },
        "ehp": {
-        "after": 10603.378199794,
-        "before": 10983.044823696,
-        "delta": -379.66662390211
+        "after": 10823.461733925,
+        "before": 11210.373447581,
+        "delta": -386.91171365574
        },
        "equipped": "Foe Twirl, Sapphire Ring",
        "es": {
@@ -968,8 +970,8 @@
         "delta": 0
        },
        "life": {
-        "after": 3238,
-        "before": 3198,
+        "after": 3315,
+        "before": 3275,
         "delta": 40
        },
        "mana": {
@@ -979,41 +981,41 @@
        },
        "max_hit": [
         {
-         "after": 4257,
-         "before": 4217,
-         "delta": 40,
+         "after": 4335,
+         "before": 4294,
+         "delta": 41,
          "immune_after": false,
          "immune_before": false,
          "type": "Physical"
         },
         {
-         "after": 13841,
-         "before": 13698,
+         "after": 14116,
+         "before": 13973,
          "delta": 143,
          "immune_after": false,
          "immune_before": false,
          "type": "Fire"
         },
         {
-         "after": 13841,
-         "before": 13698,
+         "after": 14116,
+         "before": 13973,
          "delta": 143,
          "immune_after": false,
          "immune_before": false,
          "type": "Cold"
         },
         {
-         "after": 13841,
-         "before": 13698,
+         "after": 14116,
+         "before": 13973,
          "delta": 143,
          "immune_after": false,
          "immune_before": false,
          "type": "Lightning"
         },
         {
-         "after": 9422,
-         "before": 14162,
-         "delta": -4740,
+         "after": 9625,
+         "before": 14470,
+         "delta": -4845,
          "immune_after": false,
          "immune_before": false,
          "type": "Chaos"
@@ -1024,7 +1026,7 @@
         "before": 1.248,
         "delta": 0
        },
-       "mult": 0.9943896159147,
+       "mult": 0.99468070566754,
        "requirements": {
         "own": [
          {
@@ -1101,8 +1103,8 @@
         "before": 165,
         "delta": 24
        },
-       "value_after": 217620.161241,
-       "value_before": 218847.982479
+       "value_after": 183811.51508125,
+       "value_before": 184794.49137188
       }
      ],
      "type": "Ring",
@@ -1137,7 +1139,7 @@
        "life": 0,
        "line": "Allocates Crushing Verdict",
        "measured": "addNodes",
-       "mult": 1.0538770858923,
+       "mult": 1.0538751382743,
        "name": "Crushing Verdict",
        "path": 11,
        "recipe": [
@@ -1158,7 +1160,7 @@
        "res": 0
       }
      ],
-     "base": 207659.873631,
+     "base": 175347.6144,
      "base_item": null,
      "candidates": 857,
      "current": {
@@ -1168,7 +1170,7 @@
       "life": 0,
       "line": "Allocates Crushing Verdict",
       "measured": "addNodes",
-      "mult": 1.0538770858923,
+      "mult": 1.0538751382743,
       "name": "Crushing Verdict",
       "path": 11,
       "recipe": [
@@ -1201,7 +1203,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.1666666666667,
+       "mult": 1.16,
        "name": "Watchtowers",
        "path": 12,
        "recipe": [
@@ -1224,38 +1226,11 @@
       {
        "beats_current": true,
        "es": 0,
-       "id": 53607,
-       "level": 73,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1.1077588421284,
-       "name": "Fortified Location",
-       "path": 10,
-       "recipe": [
-        {
-         "level": 73,
-         "name": "Concentrated Liquid Suffering"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Despair"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Disgust"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": true,
-       "es": 0,
        "id": 27513,
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.1069982766431,
+       "mult": 1.1123973889196,
        "name": "Material Solidification",
        "path": 17,
        "recipe": [
@@ -1270,6 +1245,33 @@
         {
          "level": 77,
          "name": "Concentrated Liquid Isolation"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": true,
+       "es": 0,
+       "id": 53607,
+       "level": 73,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.10776179941,
+       "name": "Fortified Location",
+       "path": 10,
+       "recipe": [
+        {
+         "level": 73,
+         "name": "Concentrated Liquid Suffering"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Despair"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Disgust"
         }
        ],
        "regen": 0,
@@ -1309,7 +1311,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.1000014011031,
+       "mult": 1.0999953908555,
        "name": "Dangerous Blossom",
        "path": 8,
        "recipe": [
@@ -1413,6 +1415,60 @@
       {
        "beats_current": true,
        "es": 0,
+       "id": 55149,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0672059365782,
+       "name": "Pure Chaos",
+       "path": 17,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Liquid Envy"
+        },
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Guilt"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": true,
+       "es": 0,
+       "id": 51129,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.06,
+       "name": "Pile On",
+       "path": 11,
+       "recipe": [
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Ire"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Ire"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": true,
+       "es": 0,
        "id": 57388,
        "level": 1,
        "life": 0,
@@ -1440,38 +1496,11 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 51129,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1.05,
-       "name": "Pile On",
-       "path": 11,
-       "recipe": [
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        },
-        {
-         "level": 1,
-         "name": "Diluted Liquid Ire"
-        },
-        {
-         "level": 1,
-         "name": "Diluted Liquid Ire"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 8831,
        "level": 77,
        "life": 26,
        "measured": "addNodes",
-       "mult": 1.0470876903749,
+       "mult": 1.0522001175332,
        "name": "Tempered Mind",
        "path": 15,
        "recipe": [
@@ -1494,11 +1523,38 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 23738,
+       "level": 73,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0488753687316,
+       "name": "Madness in the Bones",
+       "path": 14,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Diluted Liquid Ire"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Paranoia"
+        },
+        {
+         "level": 73,
+         "name": "Concentrated Liquid Suffering"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 36085,
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0457846194248,
+       "mult": 1.0457838777453,
        "name": "Serrated Edges",
        "path": 17,
        "recipe": [
@@ -1683,6 +1739,33 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 6544,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0366565265487,
+       "name": "Burning Strikes",
+       "path": 6,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Liquid Envy"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Disgust"
+        },
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 41811,
        "level": 1,
        "life": 0,
@@ -1714,7 +1797,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0344858185011,
+       "mult": 1.0344821626106,
        "name": "Spellblade",
        "path": 18,
        "recipe": [
@@ -1741,7 +1824,7 @@
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0323281196729,
+       "mult": 1.0323273875369,
        "name": "Potent Incantation",
        "path": 12,
        "recipe": [
@@ -1818,11 +1901,119 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 52245,
+       "level": 73,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.030544800885,
+       "name": "Distant Dreamer",
+       "path": 19,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Liquid Paranoia"
+        },
+        {
+         "level": 73,
+         "name": "Concentrated Liquid Suffering"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Envy"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
+       "id": 19644,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.030544800885,
+       "name": "Left Hand of Darkness",
+       "path": 10,
+       "recipe": [
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 73,
+         "name": "Concentrated Liquid Suffering"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Envy"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
+       "id": 28542,
+       "level": 73,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.03,
+       "name": "The Molten One's Gift",
+       "path": 12,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Diluted Liquid Guilt"
+        },
+        {
+         "level": 73,
+         "name": "Concentrated Liquid Suffering"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Greed"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
+       "id": 7809,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0273702064897,
+       "name": "Wild Storm",
+       "path": 21,
+       "recipe": [
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 69,
+         "name": "Concentrated Liquid Fear"
+        },
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 11774,
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0271206863537,
+       "mult": 1.0271117563913,
        "name": "The Spring Hare",
        "path": 11,
        "recipe": [
@@ -1849,7 +2040,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Blood Tearing",
        "path": 5,
        "recipe": [
@@ -1876,7 +2067,7 @@
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Concussive Attack",
        "path": 17,
        "recipe": [
@@ -1903,7 +2094,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Constricting",
        "path": 6,
        "recipe": [
@@ -1930,7 +2121,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Cruel Methods",
        "path": 5,
        "recipe": [
@@ -1957,7 +2148,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Crushing Judgement",
        "path": 7,
        "recipe": [
@@ -1984,7 +2175,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Giantslayer",
        "path": 9,
        "recipe": [
@@ -2011,7 +2202,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Impact Force",
        "path": 3,
        "recipe": [
@@ -2038,7 +2229,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Impair",
        "path": 9,
        "recipe": [
@@ -2065,7 +2256,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Maiming Strike",
        "path": 13,
        "recipe": [
@@ -2092,7 +2283,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Reaching Strike",
        "path": 16,
        "recipe": [
@@ -2119,7 +2310,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Staggering Palm",
        "path": 19,
        "recipe": [
@@ -2146,7 +2337,7 @@
        "level": 73,
        "life": 26,
        "measured": "addNodes",
-       "mult": 1.0269385429461,
+       "mult": 1.0269346884218,
        "name": "Stylebender",
        "path": 20,
        "recipe": [
@@ -2254,7 +2445,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0258643638758,
+       "mult": 1.0258630623156,
        "name": "Bestial Rage",
        "path": 4,
        "recipe": [
@@ -2281,7 +2472,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0258643638758,
+       "mult": 1.0258630623156,
        "name": "Blinding Strike",
        "path": 13,
        "recipe": [
@@ -2304,25 +2495,52 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 28542,
-       "level": 73,
+       "id": 47853,
+       "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.025,
-       "name": "The Molten One's Gift",
-       "path": 12,
+       "mult": 1.0244376843658,
+       "name": "Bond of the Mamba",
+       "path": 16,
        "recipe": [
         {
          "level": 1,
-         "name": "Diluted Liquid Guilt"
+         "name": "Diluted Liquid Ire"
         },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Greed"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Disgust"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
+       "id": 11366,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0244376843658,
+       "name": "Volcanic Skin",
+       "path": 9,
+       "recipe": [
         {
          "level": 73,
          "name": "Concentrated Liquid Suffering"
         },
         {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
          "level": 1,
-         "name": "Diluted Liquid Greed"
+         "name": "Liquid Paranoia"
         }
        ],
        "regen": 0,
@@ -2358,11 +2576,38 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 52568,
+       "level": 1,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0227241887906,
+       "name": "Bond of the Owl",
+       "path": 5,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Diluted Liquid Guilt"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Ire"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Despair"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 48565,
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Bringer of Order",
        "path": 5,
        "recipe": [
@@ -2389,7 +2634,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Carved Earth",
        "path": 9,
        "recipe": [
@@ -2416,7 +2661,7 @@
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Chakra of Impact",
        "path": 20,
        "recipe": [
@@ -2443,7 +2688,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Cut to the Bone",
        "path": 11,
        "recipe": [
@@ -2470,7 +2715,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Endured Suffering",
        "path": 16,
        "recipe": [
@@ -2497,7 +2742,7 @@
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Forcewave",
        "path": 17,
        "recipe": [
@@ -2524,7 +2769,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Hidden Barb",
        "path": 10,
        "recipe": [
@@ -2551,7 +2796,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Swift Flight",
        "path": 10,
        "recipe": [
@@ -2578,7 +2823,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Turn the Clock Forward",
        "path": 12,
        "recipe": [
@@ -2605,7 +2850,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0215489662194,
+       "mult": 1.0215535121681,
        "name": "Unexpected Finesse",
        "path": 4,
        "recipe": [
@@ -2713,7 +2958,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0172429092505,
+       "mult": 1.0172439620206,
        "name": "Blazing Arms",
        "path": 7,
        "recipe": [
@@ -2740,7 +2985,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0172429092505,
+       "mult": 1.0172439620206,
        "name": "Prolonged Assault",
        "path": 4,
        "recipe": [
@@ -2767,7 +3012,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0161640598364,
+       "mult": 1.0161608130531,
        "name": "Among the Hordes",
        "path": 3,
        "recipe": [
@@ -2794,7 +3039,7 @@
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0161640598364,
+       "mult": 1.0161608130531,
        "name": "Devastation",
        "path": 4,
        "recipe": [
@@ -2821,7 +3066,7 @@
        "level": 1,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0161640598364,
+       "mult": 1.0161608130531,
        "name": "Dizzying Sweep",
        "path": 19,
        "recipe": [
@@ -2848,7 +3093,7 @@
        "level": 1,
        "life": 39,
        "measured": "addNodes",
-       "mult": 1.0161640598364,
+       "mult": 1.0161608130531,
        "name": "Heavy Weaponry",
        "path": 7,
        "recipe": [
@@ -2875,7 +3120,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0161640598364,
+       "mult": 1.0161608130531,
        "name": "Turn the Clock Back",
        "path": 12,
        "recipe": [
@@ -2898,11 +3143,38 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 11392,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1.0152724004425,
+       "name": "Molten Being",
+       "path": 8,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Diluted Liquid Guilt"
+        },
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Disgust"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 54814,
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0150898807661,
+       "mult": 1.0150834255162,
        "name": "Profane Commander",
        "path": 7,
        "recipe": [
@@ -2929,7 +3201,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0129321819379,
+       "mult": 1.0129286504425,
        "name": "Arcane Intensity",
        "path": 14,
        "recipe": [
@@ -2956,7 +3228,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0129321819379,
+       "mult": 1.0129286504425,
        "name": "Jack of all Trades",
        "path": 8,
        "recipe": [
@@ -2983,7 +3255,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0118533325238,
+       "mult": 1.0118512629056,
        "name": "Brute Strength",
        "path": 13,
        "recipe": [
@@ -3010,7 +3282,7 @@
        "level": 69,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0107744831097,
+       "mult": 1.0107738753687,
        "name": "Encompassing Domain",
        "path": 5,
        "recipe": [
@@ -3037,7 +3309,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 1.0107744831097,
+       "mult": 1.0107738753687,
        "name": "Nimble Strength",
        "path": 10,
        "recipe": [
@@ -4116,7 +4388,7 @@
        "es": 0,
        "id": 25482,
        "level": 69,
-       "life": 64,
+       "life": 65,
        "measured": "addNodes",
        "mult": 1,
        "name": "Beef",
@@ -4143,7 +4415,7 @@
        "es": 0,
        "id": 5642,
        "level": 77,
-       "life": 74,
+       "life": 76,
        "measured": "addNodes",
        "mult": 1,
        "name": "Behemoth",
@@ -4565,60 +4837,6 @@
         {
          "level": 1,
          "name": "Diluted Liquid Ire"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
-       "id": 47853,
-       "level": 1,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Bond of the Mamba",
-       "path": 16,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Diluted Liquid Ire"
-        },
-        {
-         "level": 1,
-         "name": "Diluted Liquid Greed"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Disgust"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
-       "id": 52568,
-       "level": 1,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Bond of the Owl",
-       "path": 5,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Diluted Liquid Guilt"
-        },
-        {
-         "level": 1,
-         "name": "Diluted Liquid Ire"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Despair"
         }
        ],
        "regen": 0,
@@ -5140,33 +5358,6 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 6544,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Burning Strikes",
-       "path": 6,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Liquid Envy"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Disgust"
-        },
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 35324,
        "level": 77,
        "life": 0,
@@ -5412,7 +5603,7 @@
        "es": 0,
        "id": 35031,
        "level": 77,
-       "life": 74,
+       "life": 76,
        "measured": "addNodes",
        "mult": 1,
        "name": "Chakra of Life",
@@ -6922,33 +7113,6 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 52245,
-       "level": 73,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Distant Dreamer",
-       "path": 19,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Liquid Paranoia"
-        },
-        {
-         "level": 73,
-         "name": "Concentrated Liquid Suffering"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Envy"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 32721,
        "level": 1,
        "life": 0,
@@ -7518,7 +7682,7 @@
        "es": 15,
        "id": 3894,
        "level": 77,
-       "life": 74,
+       "life": 76,
        "measured": "addNodes",
        "mult": 1,
        "name": "Eldritch Will",
@@ -7975,6 +8139,33 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 40399,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1,
+       "name": "Energise",
+       "path": 16,
+       "recipe": [
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Guilt"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Paranoia"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 34541,
        "level": 73,
        "life": 0,
@@ -8001,10 +8192,10 @@
       },
       {
        "beats_current": false,
-       "es": 294,
+       "es": 298,
        "id": 44299,
        "level": 77,
-       "life": -160,
+       "life": -163,
        "measured": "addNodes",
        "mult": 1,
        "name": "Enhanced Barrier",
@@ -9270,10 +9461,10 @@
       },
       {
        "beats_current": false,
-       "es": 114,
+       "es": 117,
        "id": 21164,
        "level": 77,
-       "life": -128,
+       "life": -131,
        "measured": "addNodes",
        "mult": 1,
        "name": "Fleshcrafting",
@@ -10029,7 +10220,7 @@
        "es": 0,
        "id": 47316,
        "level": 77,
-       "life": 74,
+       "life": 76,
        "measured": "addNodes",
        "mult": 1,
        "name": "Goring",
@@ -11946,6 +12137,33 @@
       {
        "beats_current": false,
        "es": 0,
+       "id": 24491,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1,
+       "name": "Invocated Echoes",
+       "path": 16,
+       "recipe": [
+        {
+         "level": 1,
+         "name": "Diluted Liquid Guilt"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Greed"
+        },
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
        "id": 51934,
        "level": 77,
        "life": 0,
@@ -11965,6 +12183,33 @@
         {
          "level": 1,
          "name": "Liquid Paranoia"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
+       "id": 338,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1,
+       "name": "Invocated Limit",
+       "path": 16,
+       "recipe": [
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Ire"
+        },
+        {
+         "level": 1,
+         "name": "Diluted Liquid Greed"
         }
        ],
        "regen": 0,
@@ -12459,33 +12704,6 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 19644,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Left Hand of Darkness",
-       "path": 10,
-       "recipe": [
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        },
-        {
-         "level": 73,
-         "name": "Concentrated Liquid Suffering"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Envy"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 55375,
        "level": 69,
        "life": 0,
@@ -12972,33 +13190,6 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 23738,
-       "level": 73,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Madness in the Bones",
-       "path": 14,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Diluted Liquid Ire"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Paranoia"
-        },
-        {
-         "level": 73,
-         "name": "Concentrated Liquid Suffering"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 37742,
        "level": 69,
        "life": 0,
@@ -13426,33 +13617,6 @@
         }
        ],
        "regen": 3.9,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
-       "id": 11392,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Molten Being",
-       "path": 8,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Diluted Liquid Guilt"
-        },
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Disgust"
-        }
-       ],
-       "regen": 0,
        "res": 0
       },
       {
@@ -15207,33 +15371,6 @@
         {
          "level": 69,
          "name": "Concentrated Liquid Fear"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
-       "id": 55149,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Pure Chaos",
-       "path": 17,
-       "recipe": [
-        {
-         "level": 1,
-         "name": "Liquid Envy"
-        },
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        },
-        {
-         "level": 1,
-         "name": "Diluted Liquid Guilt"
         }
        ],
        "regen": 0,
@@ -17593,7 +17730,7 @@
        "es": 0,
        "id": 34473,
        "level": 77,
-       "life": 33,
+       "life": 34,
        "measured": "addNodes",
        "mult": 1,
        "name": "Spaghettification",
@@ -19781,7 +19918,7 @@
        "es": 0,
        "id": 1352,
        "level": 69,
-       "life": 74,
+       "life": 76,
        "measured": "addNodes",
        "mult": 1,
        "name": "Unbending",
@@ -20015,6 +20152,33 @@
         {
          "level": 1,
          "name": "Liquid Paranoia"
+        }
+       ],
+       "regen": 0,
+       "res": 0
+      },
+      {
+       "beats_current": false,
+       "es": 0,
+       "id": 51394,
+       "level": 77,
+       "life": 0,
+       "measured": "addNodes",
+       "mult": 1,
+       "name": "Unimpeded",
+       "path": 8,
+       "recipe": [
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
+        },
+        {
+         "level": 1,
+         "name": "Liquid Envy"
+        },
+        {
+         "level": 77,
+         "name": "Concentrated Liquid Isolation"
         }
        ],
        "regen": 0,
@@ -20509,33 +20673,6 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 11366,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Volcanic Skin",
-       "path": 9,
-       "recipe": [
-        {
-         "level": 73,
-         "name": "Concentrated Liquid Suffering"
-        },
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        },
-        {
-         "level": 1,
-         "name": "Liquid Paranoia"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 31955,
        "level": 77,
        "life": 0,
@@ -20995,33 +21132,6 @@
       {
        "beats_current": false,
        "es": 0,
-       "id": 7809,
-       "level": 77,
-       "life": 0,
-       "measured": "addNodes",
-       "mult": 1,
-       "name": "Wild Storm",
-       "path": 21,
-       "recipe": [
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        },
-        {
-         "level": 69,
-         "name": "Concentrated Liquid Fear"
-        },
-        {
-         "level": 77,
-         "name": "Concentrated Liquid Isolation"
-        }
-       ],
-       "regen": 0,
-       "res": 0
-      },
-      {
-       "beats_current": false,
-       "es": 0,
        "id": 44373,
        "level": 77,
        "life": 0,
@@ -21188,7 +21298,7 @@
        "level": 77,
        "life": 0,
        "measured": "addNodes",
-       "mult": 0.98383594016356,
+       "mult": 0.9838391869469,
        "name": "Casting Cascade",
        "path": 3,
        "recipe": [
@@ -21242,7 +21352,7 @@
        "level": 73,
        "life": 0,
        "measured": "addNodes",
-       "mult": 0.96767655067089,
+       "mult": 0.96766685103245,
        "name": "Apocalypse",
        "path": 9,
        "recipe": [
@@ -21263,7 +21373,7 @@
        "res": 0
       }
      ],
-     "unmeasured": 114,
+     "unmeasured": 110,
      "unmeasured_names": [
       "Adaptive Skin",
       "Aftershocks",
@@ -21301,7 +21411,6 @@
       "Empowering Remnants",
       "Endless Circuit",
       "Enduring Archon",
-      "Energise",
       "Energising Archon",
       "Engineered Blaze",
       "Enhancing Attacks",
@@ -21330,8 +21439,6 @@
       "Invigorating Archon",
       "Invigorating Grandeur",
       "Invigorating Hate",
-      "Invocated Echoes",
-      "Invocated Limit",
       "Irreparable",
       "Kaom's Blessing",
       "Left Ventricle",
@@ -21374,7 +21481,6 @@
       "Thirsting Ally",
       "Thrill of the Fight",
       "Tribal Fury",
-      "Unimpeded",
       "Unstable Bond",
       "Utmost Offering",
       "Vigorous Remnants",
@@ -21386,6 +21492,86 @@
     "cmd": "feel_skills",
     "result": {
      "groups": [
+      {
+       "always_on": false,
+       "button": "Mace Strike",
+       "casts_per_minute": null,
+       "index": 1,
+       "interval": "up to every 8.0 s",
+       "item": null,
+       "keep_type": null,
+       "kind": "cooldown",
+       "label": "Mace Strike",
+       "main": false,
+       "reason": "cooldown",
+       "skills": [
+        {
+         "base_cooldown": null,
+         "base_duration": null,
+         "calc_cooldown": 8.019,
+         "calc_duration": null,
+         "casts_per_minute": null,
+         "cooldown": 8.019,
+         "decided_by": "no trigger type or field",
+         "duration": null,
+         "id": "Melee1HMacePlayer",
+         "index": 1,
+         "interval": "up to every 8.0 s",
+         "keep_type": null,
+         "kind": "cooldown",
+         "name": "Mace Strike",
+         "needs_key": true,
+         "reason": "cooldown",
+         "types": [
+          "Area",
+          "Attack",
+          "AttackInPlace",
+          "Cooldown",
+          "Damage",
+          "Duration",
+          "Melee",
+          "MeleeSingleTarget",
+          "SupportedByExpanse"
+         ]
+        },
+        {
+         "base_cooldown": 0.2,
+         "base_duration": null,
+         "calc_cooldown": 0.2,
+         "calc_duration": null,
+         "casts_per_minute": null,
+         "cooldown": 0.2,
+         "decided_by": "Triggered",
+         "duration": null,
+         "id": "TriggeredDeadlyCurrentAttackPlayer",
+         "index": 2,
+         "interval": null,
+         "keep_type": null,
+         "kind": null,
+         "name": "Coursing Current",
+         "needs_key": false,
+         "reason": null,
+         "types": [
+          "Attack",
+          "AttackInPlace",
+          "Chains",
+          "Cooldown",
+          "Damage",
+          "Duration",
+          "InbuiltTrigger",
+          "Lightning",
+          "NonWeaponAttack",
+          "Projectile",
+          "ProjectilesNotFromUser",
+          "SkillGrantedBySupport",
+          "Triggerable",
+          "Triggered",
+          "UseGlobalStats"
+         ]
+        }
+       ],
+       "source": null
+      },
       {
        "always_on": true,
        "button": null,
@@ -21458,17 +21644,16 @@
          "needs_key": true,
          "reason": "other",
          "types": [
+          "ConsumesInfusion",
           "Damage",
           "Duration",
           "Invokable",
           "Lightning",
-          "Mineable",
           "Multicastable",
           "Projectile",
           "ProjectilesFromUser",
           "Spell",
           "Totemable",
-          "Trappable",
           "Triggerable",
           "Unleashable",
           "UsableWhileMoving"
@@ -21492,13 +21677,13 @@
        "skills": [
         {
          "base_cooldown": null,
-         "base_duration": 6,
+         "base_duration": 8,
          "calc_cooldown": null,
-         "calc_duration": 6.93,
+         "calc_duration": 9.207,
          "casts_per_minute": null,
          "cooldown": null,
          "decided_by": "no trigger type or field",
-         "duration": 6.93,
+         "duration": 9.207,
          "id": "EarthshatterPlayer",
          "index": 1,
          "interval": null,
@@ -21512,7 +21697,9 @@
           "Attack",
           "CanCreateStoneElementals",
           "CreatesFissure",
+          "Damage",
           "Duration",
+          "GeneratesCharges",
           "Limit",
           "Melee",
           "Slam",
@@ -21538,10 +21725,10 @@
         {
          "base_cooldown": null,
          "base_duration": null,
-         "calc_cooldown": 6.105,
+         "calc_cooldown": 5.643,
          "calc_duration": null,
          "casts_per_minute": null,
-         "cooldown": 6.105,
+         "cooldown": 5.643,
          "decided_by": "Persistent",
          "duration": null,
          "id": "TimeOfNeedPlayer",
@@ -21601,23 +21788,20 @@
           "HasUsageCondition",
           "Melee",
           "Meta",
-          "Mineable",
           "RequiresCharges",
           "SkillConsumesEnduranceChargesOnUse",
-          "SummonsAttackTotem",
-          "SummonsTotem",
-          "Trappable"
+          "SummonsTotem"
          ]
         },
         {
          "base_cooldown": null,
-         "base_duration": 6,
+         "base_duration": null,
          "calc_cooldown": null,
-         "calc_duration": 6.93,
+         "calc_duration": null,
          "casts_per_minute": null,
          "cooldown": null,
          "decided_by": "UsedByTotem",
-         "duration": 6.93,
+         "duration": null,
          "id": "SunderPlayer",
          "index": 2,
          "interval": null,
@@ -21631,6 +21815,7 @@
           "Attack",
           "ConsumesFullyBrokenArmour",
           "CreatesFissure",
+          "Damage",
           "Duration",
           "Melee",
           "Slam",
@@ -21710,6 +21895,7 @@
           "InbuiltTrigger",
           "Physical",
           "SkillGrantedBySupport",
+          "Spell",
           "Triggerable",
           "Triggered"
          ]
@@ -21723,74 +21909,74 @@
      "mainSocketGroup": 6,
      "states": [
       {
-       "at_current": 218847.982479,
+       "at_current": 184794.49137188,
        "current": 100,
        "enemy": false,
        "first": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 0
        },
-       "high": 218847.982479,
+       "high": 184794.49137188,
        "label": "Current Mana %:",
        "last": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 100
        },
-       "low": 218847.982479,
+       "low": 184794.49137188,
        "type": "count",
        "var": "multiplierCurrentManaPercentage"
       },
       {
-       "at_current": 218847.982479,
+       "at_current": 184794.49137188,
        "current": 10,
        "enemy": false,
        "first": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 0
        },
-       "high": 218847.982479,
+       "high": 184794.49137188,
        "label": "# of seconds since Inevitable Crit:",
        "last": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 20
        },
-       "low": 218847.982479,
+       "low": 184794.49137188,
        "type": "count",
        "var": "SecondsSinceInevitableCrit"
       },
       {
-       "at_current": 218847.982479,
+       "at_current": 184794.49137188,
        "current": 10,
        "enemy": false,
        "first": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 0
        },
-       "high": 218847.982479,
+       "high": 184794.49137188,
        "label": "Purple Flames collected:",
        "last": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 20
        },
-       "low": 218847.982479,
+       "low": 184794.49137188,
        "type": "count",
        "var": "purpleFlameStacks"
       },
       {
-       "at_current": 218847.982479,
+       "at_current": 184794.49137188,
        "current": 20,
        "enemy": false,
        "first": {
-        "dps": 174915.064422,
+        "dps": 147697.99662188,
         "value": 0
        },
-       "high": 218847.982479,
+       "high": 184794.49137188,
        "label": "Rage:",
        "last": {
-        "dps": 218847.982479,
+        "dps": 184794.49137188,
         "value": 20
        },
-       "low": 174915.064422,
+       "low": 147697.99662188,
        "type": "count",
        "var": "multiplierRage"
       }
@@ -21810,7 +21996,7 @@
   ],
   "ready": {
    "pinnedStats": 1,
-   "version": "0.23.1"
+   "version": "0.25.0"
   }
  }
 }
