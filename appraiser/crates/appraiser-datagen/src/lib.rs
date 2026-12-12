@@ -300,10 +300,16 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
             }
         }
     }
-    let mut out = Vec::new();
+    // PoB 1.0 keys bases by their `Metadata/` id and names them in `name`; 0.5 keyed them by name.
+    // Several ids share a display name (34 in 1.0): one entry per name, PoB's default
+    // (`Modules/Data.lua` `itemBasesByName` order: not hidden first, then the lowest `req.level`,
+    // missing as 1, then the lowest id), which is what `data.getItemBase(name)` returns.
+    let mut found: Vec<((bool, i64, String), BaseEntry)> = Vec::new();
     for pair in all.pairs::<Value, Table>() {
         let (k, t) = pair?;
-        let Some(name) = as_string(&k) else { continue };
+        let Some(id) = as_string(&k) else { continue };
+        let name = field_str(&t, "name")?.unwrap_or_else(|| id.clone());
+        let hidden = matches!(t.raw_get::<Value>("hidden")?, Value::Boolean(true));
         let mut tags = Vec::new();
         if let Ok(tt) = t.raw_get::<Table>("tags") {
             for p in tt.pairs::<Value, Value>() {
@@ -317,12 +323,14 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
         }
         tags.sort();
         let mut sig = appraiser_core::pack::BaseSignature::default();
+        let mut req_level = None;
         let level = match t.raw_get::<Value>("req")? {
             Value::Table(r) => {
                 sig.str = field_i64(&r, "str")?.unwrap_or(0).max(0) as u32;
                 sig.dex = field_i64(&r, "dex")?.unwrap_or(0).max(0) as u32;
                 sig.int = field_i64(&r, "int")?.unwrap_or(0).max(0) as u32;
-                field_i64(&r, "level")?.unwrap_or(0).max(0) as u32
+                req_level = field_i64(&r, "level")?;
+                req_level.unwrap_or(0).max(0) as u32
             }
             _ => 0,
         };
@@ -330,7 +338,7 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
             sig.attack_rate = w.raw_get::<Option<f64>>("AttackRateBase").ok().flatten();
             sig.crit = w.raw_get::<Option<f64>>("CritChanceBase").ok().flatten();
         }
-        out.push(BaseEntry {
+        let entry = BaseEntry {
             name,
             item_type: field_str(&t, "type")?.unwrap_or_default(),
             sub_type: field_str(&t, "subType")?.filter(|s| !s.is_empty()),
@@ -338,9 +346,16 @@ fn read_bases(lua: &Lua, data: &Path) -> Result<Vec<BaseEntry>, GenError> {
             implicit: field_str(&t, "implicit")?,
             level,
             sig: Some(sig),
-        });
+        };
+        found.push(((hidden, req_level.unwrap_or(1), id), entry));
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    found.sort_by(|(ka, a), (kb, b)| a.name.cmp(&b.name).then_with(|| ka.cmp(kb)));
+    let mut out: Vec<BaseEntry> = Vec::with_capacity(found.len());
+    for (_, e) in found {
+        if out.last().is_none_or(|l| l.name != e.name) {
+            out.push(e);
+        }
+    }
     Ok(out)
 }
 

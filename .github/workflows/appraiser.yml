@@ -108,7 +108,7 @@ jobs:
           --skip ti8_round_trip_mid_range_finds_each_tier
           --skip ti9_d8_production_local_rule_agrees_with_d7
           --skip cf2_bases_export_sub_type_and_quarterstaves_map
-          --skip d10_luajit_pack_equals_the_lua54_hashes
+          --skip d10_pack_hashes_at_the_pob_pin
       # holdings round 2: the evaluation's dev command, behind appraiser-cli's `dev-tools` feature
       # (no release build enables it)
       - name: Dev tools
