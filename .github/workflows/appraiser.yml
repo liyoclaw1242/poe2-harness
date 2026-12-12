@@ -22,7 +22,7 @@ permissions:
 env:
   # appraiser engine phase 1 (edit 9): Path of Building at the release workflow's pin, and lua-utf8
   # (compiled into appraiser-tray) at its pin
-  POB_COMMIT: 601768bd105869618c3d6581b883e5d7aeec91b2
+  POB_COMMIT: 76a451c47424c483ed5efb1e90d8ce1db524119a
   POB_REPO: https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git
   LUAUTF8_COMMIT: a845c5b7f89995b7e1f10e34608fd2fa37ea9d87
   LUAUTF8_REPO: https://github.com/starwing/luautf8.git

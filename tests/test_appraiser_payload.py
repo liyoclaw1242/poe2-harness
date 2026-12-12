@@ -13,11 +13,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "appraiser" / "release" / "release.py"
 POB = ROOT / "vendor" / "PathOfBuilding-PoE2"
-PIN = "601768bd105869618c3d6581b883e5d7aeec91b2"
+PIN = "76a451c47424c483ed5efb1e90d8ce1db524119a"
 
 # files per folder at the pin (src/ by its first sub-folder; files directly in src/ as "src")
 COUNTS = {"manifest.xml": 1, "harness": 2, "runtime/lua": 3, "runtime/lua/sha1": 6, "src": 8, "src/Classes": 79,
-          "src/Data": 874, "src/Modules": 31, "src/TreeData": 6}
+          "src/Data": 1147, "src/Modules": 30, "src/TreeData": 7}
 
 
 def release(*args, cwd=None):
@@ -61,7 +61,7 @@ def test_payload_file_list(payload):
     assert {n for n in names if n.startswith("harness/")} == {"harness/pob_headless.lua", "harness/rpc.lua"}
     # every old tree is kept (PassiveTree.lua reads tree.lua)
     assert [n for n in names if n.startswith("src/TreeData/")] == [
-        f"src/TreeData/{v}/tree.lua" for v in ("0_1", "0_2", "0_3", "0_4", "0_5")] + ["src/TreeData/legion/tree-legion.lua"]
+        f"src/TreeData/{v}/tree.lua" for v in ("0_1", "0_2", "0_3", "0_4", "0_5", "1_0")] + ["src/TreeData/legion/tree-legion.lua"]
     assert all(n.endswith((".lua", ".txt", ".json")) for n in names if n.startswith("src/"))
     # the payload's harness files are the repository's
     for n in ("pob_headless.lua", "rpc.lua"):

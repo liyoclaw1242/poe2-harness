@@ -411,7 +411,7 @@ fn rl1_z2_release_workflow_shape() {
         "no secret besides the built-in token"
     );
     // RL3: the pinned PoB commit, checked after the fetch
-    assert!(w.contains("POB_COMMIT: 601768bd105869618c3d6581b883e5d7aeec91b2"));
+    assert!(w.contains("POB_COMMIT: 76a451c47424c483ed5efb1e90d8ce1db524119a"));
     assert!(w.contains("rev-parse HEAD"));
     // RL2: release build, locked, after the CI steps; the datagen tests are not skipped here
     assert!(

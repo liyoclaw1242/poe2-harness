@@ -157,7 +157,7 @@ fn rl4_rl6_the_zip_check_on_a_stand_in_zip() {
     let data = dir.join("data");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&data).unwrap();
-    let pin = "601768bd105869618c3d6581b883e5d7aeec91b2";
+    let pin = "76a451c47424c483ed5efb1e90d8ce1db524119a";
     for e in ["appraiser-tray.exe", "appraiser.exe"] {
         std::fs::write(bin.join(e), b"MZ stand-in").unwrap();
     }
