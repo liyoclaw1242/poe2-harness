@@ -306,7 +306,9 @@ def test_guide_zh_table_keys_coverage_and_licence():
     for ty in checkup.ZH_TYPES:
         of = [n for n, b in bases.items() if b["type"] == ty]
         assert of and sum(bool(checkup.zh_name(n, names)) for n in of) >= 0.85 * len(of), ty
-    assert types - set(checkup.ZH_TYPES) <= set(checkup.ZH_UNCOVERED) | {"Flask", "Fishing Rod", "Transcendent Limb"}
+    # Prospero's Coin (PoB 1.0, Prospero's Blade's coins): no gear slot of its own; not in the guide (round 2 note)
+    assert types - set(checkup.ZH_TYPES) <= set(checkup.ZH_UNCOVERED) | {"Flask", "Fishing Rod", "Transcendent Limb",
+                                                                          "Prospero's Coin"}
     assert {bases[n]["type"] for n in names} <= set(checkup.ZH_TYPES)
     assert checkup.zh_name("Keyblade", names) is None   # missing names stay English
     want = names.get("Shrine Sceptre")

@@ -2,7 +2,7 @@ base_names_zh_tw.json
 
 Source: https://poe2db.tw/tw/ (base item category pages for every equippable item type: weapons, off-hands,
 armour, jewellery, jewels and charms; trap tools not included)
-Fetched: 2026-11-28
+Fetched: 2026-12-13 (re-extracted against Path of Building's 1.0 base names; first fetched 2026-11-28)
 Licence: CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)
 
 The Traditional Chinese base item names are Grinding Gear Games' in-game text, collected by poe2db. This file is
@@ -19,7 +19,7 @@ names_zh_tw.json
 
 Source: https://poe2db.tw/tw/ (gem, passive and ascendancy list pages: Skill_Gems, Support_Gems, Spirit_Gems, Keystone,
 Notable, Ascendancy_class)
-Fetched: 2026-11-29
+Fetched: 2026-12-13 (re-extracted against Path of Building's 1.0 names; first fetched 2026-11-29)
 Licence: CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)
 
 The Traditional Chinese names of skill, support and Spirit gems, passive notables and keystones, classes and
