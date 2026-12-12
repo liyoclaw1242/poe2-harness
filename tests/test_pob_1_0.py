@@ -124,6 +124,13 @@ def test_readiness_items_follow_the_active_weapon_set():
 
 # --- item 4: no anoint recipes in the 1_0 tree --------------------------------------------------------------------
 
+def test_recipes_0_5_tree_has_them_1_0_has_none():
+    from pob_agent.engine import POB_SRC
+    t = json.loads((POB_SRC / "TreeData" / "0_5" / "tree.json").read_text(encoding="utf-8"))
+    assert sum(1 for n in t["nodes"].values() if isinstance(n, dict) and n.get("recipe")) == 875
+    assert "recipe=" not in (POB_SRC / "TreeData" / "1_0" / "tree.lua").read_text(encoding="utf-8")
+
+
 def test_anoint_refusal_on_a_1_0_build():
     from pob_agent import cli, report_html
     from test_guide import _render
