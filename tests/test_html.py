@@ -340,9 +340,10 @@ def test_names_table_keys_coverage_tiers_and_licence():
     assert set(d["gems"]) <= gem_names | skill_names
     assert set(d["passives"]) <= set(nodes) | options | classes
     assert set(d["classes"]) <= classes
-    assert len(set(d["gems"]) & gem_names) >= 0.95 * len(gem_names)
+    # 1.0 data (2026-12-13): gems 92%, notables 93%; Gems.lua now also lists item- and tree-granted skills that
+    # poe2db's gem list pages do not, and poe2db's zh Notable list lacks the new Duelist notables (both >= 95% on 0.5)
+    assert len(set(d["gems"]) & gem_names) >= 0.90 * len(gem_names)
     notables = {k for k, n in nodes.items() if n.get("isNotable") or n.get("isKeystone")}
-    # 1_0 tree: 92% (2026-12-13), poe2db's zh Notable list does not list the new Duelist notables yet (was >= 95% on 0_5)
     assert len(set(d["passives"]) & notables) >= 0.90 * len(notables)
     tier = lambda s: (re.search(r"(?<![A-Za-z])([IVX]+|[Ⅰ-Ⅻ])\s*$", s) or [None, None])[1]
     for kind in ("gems", "passives", "classes"):

@@ -154,8 +154,9 @@ What each item became, and every place the code did not take the plan's exact sh
   the file's bytes as a WebP data URI, each icon a class with percentage `background-size`/`-position` (sheet size
   read from the WebP header, no decoding). **Deviation (names tables):** no saved poe2db pages existed, so the six
   list pages were fetched again (2026-12-13) for `extract_zh_names.py`; poe2db's zh Notable list does not yet list the
-  new 1.0 Duelist notables, so passive coverage on the 1_0 tree is 92% and the names-table test gate moved from 95%
-  to 90% (owner: re-fetch when poe2db lists them). `base_names_zh_tw.json` (not in the plan) was re-extracted the
+  new 1.0 Duelist notables, and Gems.lua now also names item- and tree-granted skills its gem pages do not list, so
+  coverage on 1.0 names is 93% of notables and 92% of gem names; both names-table gates moved from 95% to 90% (owner:
+  re-fetch when poe2db lists them). `base_names_zh_tw.json` (not in the plan) was re-extracted the
   same way from poe2db's base category pages (plus the three shield-kind pages): 1.0 renamed 43 bases and added
   daggers/swords, which broke the guide's per-type coverage gate; 11 names now carry another zh name because 1.0
   reuses old names for other bases (`RenamedBases_1_0.lua`).
