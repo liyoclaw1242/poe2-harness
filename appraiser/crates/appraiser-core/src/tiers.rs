@@ -46,8 +46,9 @@ pub const BASE_TYPE_CLASSES: &[(&str, &str)] = &[
 ];
 
 /// PoB base types with no single item class here (flasks split by sub-type in the game; trap
-/// tools and limbs have no trade category in this tool).
-pub const NO_CLASS_TYPES: &[&str] = &["Flask", "TrapTool", "Transcendent Limb"];
+/// tools and limbs have no trade category in this tool; PoB 1.0's Prospero's Coin has none on the
+/// trade site).
+pub const NO_CLASS_TYPES: &[&str] = &["Flask", "TrapTool", "Transcendent Limb", "Prospero's Coin"];
 
 pub fn class_for_base_type(base_type: &str) -> Option<&'static str> {
     BASE_TYPE_CLASSES
@@ -57,9 +58,14 @@ pub fn class_for_base_type(base_type: &str) -> Option<&'static str> {
 }
 
 /// CF2: the item class of a base, using its sub-type (`Staff` + `Warstaff` → Quarterstaves).
+/// Bucklers are `type = "Shield"` in PoB and carry the `buckler` tag (PoB's own test,
+/// `Modules/CalcSetup.lua:710`), so a tagged shield is a Buckler.
 pub fn class_for_base(b: &crate::pack::BaseEntry) -> Option<&'static str> {
     if b.item_type == "Staff" && b.sub_type.as_deref() == Some("Warstaff") {
         return Some("Quarterstaves");
+    }
+    if b.item_type == "Shield" && b.tags.iter().any(|t| t == "buckler") {
+        return Some("Bucklers");
     }
     class_for_base_type(&b.item_type)
 }
