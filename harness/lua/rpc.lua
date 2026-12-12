@@ -3717,6 +3717,15 @@ end
 
 -- req.group: the check-up's main group (default: the build's selected group). The build's state is restored.
 function commands.anoint_candidates(req)
+	-- PoB 1.0's tree.lua carries no node.recipe, so PoB's own Anoint dialog lists nothing either: refuse rather than
+	-- serve an empty table (no recipe table of our own)
+	local hasRecipe = false
+	for _, node in pairs(build.spec.tree.nodes) do
+		if node.recipe and #node.recipe >= 1 then hasRecipe = true break end
+	end
+	if not hasRecipe then
+		return { refused = true, reason = "no-recipes", treeVersion = build.spec.treeVersion }
+	end
 	local savedMain = build.mainSocketGroup
 	if req.group then build.mainSocketGroup = req.group end
 	recalc()

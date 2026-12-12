@@ -304,6 +304,7 @@ L = {
     "an_foot": "主技能 = {skill} 的價值；共 {n} 個天賦可以灌注，主技能組依倍數排序，其他組依各自的增益排序。",
     "an_unmeasured": "{n} 個天賦 PoB 無法計算（不排名）：{names}。",
     "an_notes": "灌注註解：",
+    "an_refused_no-recipes": "PoB 1.0 資料尚無灌注配方；灌注建議已關閉。",
     # anoint notes, same order and content as cli.ANOINT_NOTES, then cli.ANOINT_ENCHANT_NOTE
     "an_note_0": "每一列都單獨量測：該天賦不需路徑、直接賦予在項鍊上，對比移除將被取代之灌注的 build；各列不可相加。",
     "an_note_1": "不查詢情緒的價格（不連網）。",
@@ -1606,6 +1607,9 @@ def render_anoint(p, a) -> str:
     """The anoint section from r["anoint"] (the dict the text section prints), in zh-TW; notable names as "中文 English",
     emotion and item names in English."""
     out = [f'<section class="sec" id="anoint"><h2><span class="n">+</span>{L["h_anoint"]}</h2>']
+    if a.get("refused"):
+        msg = L.get("an_refused_" + str(a.get("reason"))) or esc(a.get("reason"))
+        return "".join(out) + f'<p class="small">{msg}</p></section>'
     am = a["amulet"]
 
     def en(t):

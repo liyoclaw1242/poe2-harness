@@ -76,13 +76,20 @@ NOT_ANOINTABLE = ("local r = { asc = {}, norecipe = {} } for id, n in pairs(buil
 VERDICT_WORDS = re.compile(r"\b(better|worse|recommended|should)\b", re.I)
 
 
+# PoB 1.0's tree (1_0) carries no anoint recipes (node.recipe), so the measuring path runs on the 0_5 tree, which does;
+# a new build starts on the newest tree and is converted (PoB's own tree version switch)
+TREE = "build.treeTab:ConvertToVersion(req.tree, true) recalc() return build.spec.treeVersion"
+
+
 @contextmanager
-def _witch(groups=SPARK, items=(ANOINTED,), level=90, alloc=False):
-    """A synthetic Witch build: one socket group per pasted text, then the items."""
+def _witch(groups=SPARK, items=(ANOINTED,), level=90, alloc=False, tree="0_5"):
+    """A synthetic Witch build on `tree` (None: the newest): one socket group per pasted text, then the items."""
     eng = Engine()
     eng.start()
     try:
         eng.call("new", level=level)
+        if tree:
+            assert eng.call("eval", code=TREE, tree=tree) == tree
         eng.call("eval", code=WITCH)
         for g in groups:
             eng.call("paste_skill", text=g, main=False)

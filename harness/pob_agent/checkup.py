@@ -694,6 +694,8 @@ def anoint_shown(raw: dict, top: int = ANOINT_TOP) -> list[dict]:
 def anoint_section(eng, group: int | None, main_skill: str | None, top: int = ANOINT_TOP) -> dict:
     """anoint_candidates on the loaded build (its state is restored by the RPC), with only the shown rows kept."""
     raw = eng.call("anoint_candidates", **({"group": group} if group else {}))
+    if raw.get("refused"):
+        return dict(raw, main_skill=main_skill)
     out = {k: v for k, v in raw.items() if k != "rows"}
     out["main_skill"] = main_skill
     out["rows"] = anoint_shown(raw, top)
