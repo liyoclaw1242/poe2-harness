@@ -92,8 +92,12 @@ jobs:
           echo "APPRAISER_ENGINE_PAYLOAD=$p" >> "$GITHUB_ENV"
       - name: Engine parity
         run: cargo test -p appraiser-app --test engine -- --nocapture en2_
+      # round 2: the data pack from the pinned PoB, as the release workflow makes it, so the tests
+      # that read data/generated (U7b fails without it when CI is set) run here too
+      - name: Generate the data pack
+        run: cargo run --locked -p appraiser-datagen -- --pob ../vendor/PathOfBuilding-PoE2 --out data/generated
       # the datagen tests run in the release workflow (edit 10 of the engine gates); here they are
-      # skipped by name and nothing else is
+      # skipped by name and nothing else is (D7 is #[ignore]d in the code, round 2)
       - name: Test
         run: >
           cargo test --workspace --
@@ -101,7 +105,6 @@ jobs:
           --skip d2_stats_have_fields_prefixes_unique_ids_and_alt_texts
           --skip d3_mods_have_fields_and_strength_tiers
           --skip d4_bases_have_types_and_iron_ring
-          --skip d7_text_matching_agrees_with_pob_trade_hashes
           --skip uu1_uniques_json_shape_and_determinism
           --skip ti1_every_base_type_has_a_class_or_is_listed
           --skip ri4_every_boss_of_the_table_has_a_source_line

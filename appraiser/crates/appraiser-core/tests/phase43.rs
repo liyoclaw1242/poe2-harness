@@ -211,6 +211,12 @@ fn u7b_counts_on_the_1_0_pack_are_pinned() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));
     let Ok((pack, meta)) = appraiser_data::load_pack(&dir) else {
+        // CI generates the pack before testing (appraiser.yml), so there it is never skipped
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "U7b: no generated pack at {} in CI (the workflow generates it before Test)",
+            dir.display()
+        );
         println!("U7b: no generated pack here; skipped (run appraiser-datagen first)");
         return;
     };
@@ -222,9 +228,14 @@ fn u7b_counts_on_the_1_0_pack_are_pinned() {
     assert_eq!(
         (u.n, u.itself, u.offered_with, u.offered_without, u.none),
         (419, 393, 26, 0, 0),
-        "U7 counts (uniques, itself, offered with, offered without, neither) moved"
+        "U7 counts (uniques, itself, offered with, offered without, neither) moved: run U7 with \
+         --ignored; if it identifies >= 95% as itself, remove its #[ignore], else re-record here"
     );
-    assert_eq!(u.shared_tested, 390);
+    assert_eq!(
+        u.shared_tested, 390,
+        "U7 shared-line count moved: run U7 with --ignored; if it identifies >= 95% as itself, \
+         remove its #[ignore], else re-record here"
+    );
     assert!(u.wrong.is_empty(), "{:?}", u.wrong);
     assert!(u.loo_all.is_empty(), "{:?}", u.loo_all);
     assert!(u.loo_shared.is_empty(), "{:?}", u.loo_shared);
