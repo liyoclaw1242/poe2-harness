@@ -454,7 +454,6 @@ UNMODELLED = (
     {"kind": "line", "match": "#% increased speed of Recoup Effects"},
     {"kind": "line", "match": "Recover #% of maximum Energy Shield on Kill"},
     {"kind": "line", "match": "Leech Life #% less quickly"},
-    {"kind": "line", "match": "Life Recharges"},
     {"kind": "line", "match": "Life Leech can Overflow Maximum Life"},
     {"kind": "line", "match": "Flasks do not recover Life"},
     {"kind": "skill", "match": "ConvalescencePlayer"},

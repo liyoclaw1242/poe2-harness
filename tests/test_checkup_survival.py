@@ -47,12 +47,12 @@ REGISTRY_INSTANCES = {
     "#% increased speed of Recoup Effects": "20% increased speed of Recoup Effects",
     "Recover #% of maximum Energy Shield on Kill": "Recover 4% of maximum Energy Shield on Kill",
     "Leech Life #% less quickly": "Leech Life 67% less quickly",
-    "Life Recharges": "Life Recharges",
     "Life Leech can Overflow Maximum Life": "Life Leech can Overflow Maximum Life",
     "Flasks do not recover Life": "Flasks do not recover Life",
     "ConvalescencePlayer": "Convalescence",
     "GhostDancePlayer": "Ghost Dance",
-    "LifeRemnantsPlayer": "Life Remnants",
+    # PoB 1.0: no gem; the Blood Mage notable Sanguimancy grants it (a group with source "Tree:<id>")
+    "LifeRemnantsPlayer": ("Blood Mage", "Sanguimancy"),
     ZEALOT: ZEALOT,
 }
 
@@ -87,9 +87,19 @@ def _direct(eng, keys):
     return eng.call("eval", code=DIRECT, keys=list(keys))
 
 
-def _sv(extra="", gem=None):
+# a Witch ascendancy chosen, and with `req.node` its notable allocated
+ASC = ("for cid, c in pairs(build.spec.tree.classes) do if c.name == 'Witch' then build.spec:SelectClass(cid) "
+       "for aid, a in pairs(c.classes) do if a.name == req.asc then build.spec:SelectAscendClass(aid) end end end end "
+       "build.spec:BuildAllDependsAndPaths() local n if req.node then for _, x in pairs(build.spec.nodes) do "
+       "if x.dn == req.node then n = x end end build.spec:AllocNode(n) build.spec:BuildAllDependsAndPaths() end "
+       "recalc() return true")
+
+
+def _sv(extra="", gem=None, asc=None, node=None):
     with Engine() as eng:
         _es(eng, extra)
+        if asc:
+            eng.call("eval", code=ASC, asc=asc, **({"node": node} if node else {}))
         if gem:
             eng.call("paste_skill", text=f"{gem} 10/0  1\n", main=False)
         return checkup.survival_section(eng)
@@ -338,8 +348,11 @@ def es_numbers():
 def test_g2c_registry_entry_changes_no_survival_number(entry, es_numbers):
     kind = next(e["kind"] for e in checkup.UNMODELLED if e["match"] == entry)
     inst = REGISTRY_INSTANCES[entry]
-    sv = _sv(gem=inst) if kind == "skill" else _sv(inst)
-    assert _numbers(sv) == es_numbers
+    if isinstance(inst, tuple):     # a skill granted by an ascendancy notable: against the same ascendancy without it
+        sv, base = _sv(asc=inst[0], node=inst[1]), _numbers(_sv(asc=inst[0]))
+    else:
+        sv, base = (_sv(gem=inst) if kind == "skill" else _sv(inst)), es_numbers
+    assert _numbers(sv) == base
     assert [h["text"] for h in sv["unmodelled"]] == [entry if kind == "skill" else inst]
 
 
@@ -411,13 +424,13 @@ def test_g2c_plain_es_build_and_sunder_list_nothing(sunder):
 
 def test_g2c_two_runs_are_byte_identical():
     with Engine() as eng:
-        _es(eng, NOT_INTERRUPTED + "\nLeech Life 67% less quickly\nLife Recharges")
+        _es(eng, NOT_INTERRUPTED + "\nLeech Life 67% less quickly\nLife Leech can Overflow Maximum Life")
         eng.call("paste_skill", text="Convalescence 10/0  1\n", main=False)
         a = checkup.survival_section(eng)
         b = checkup.survival_section(eng)
     assert json.dumps(a) == json.dumps(b) and _text(a) == _text(b)
-    assert [h["text"] for h in a["unmodelled"]] == [NOT_INTERRUPTED, "Leech Life 67% less quickly", "Life Recharges",
-                                                   "ConvalescencePlayer"]
+    assert [h["text"] for h in a["unmodelled"]] == [NOT_INTERRUPTED, "Leech Life 67% less quickly",
+                                                   "Life Leech can Overflow Maximum Life", "ConvalescencePlayer"]
 
 
 def test_g2d_zealots_oath_listed_as_conditional():
