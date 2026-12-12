@@ -13,6 +13,11 @@ import { setStrings } from "../ui/strings.js";
 import { tables, walkTree } from "./walk.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// the PoB version the views were made with: the committed harness reference's, read here (never
+// from the view under test)
+const POB_VERSION = JSON.parse(
+  fs.readFileSync(path.join(here, "../../../../harness/tests/data/engine_reference.json"), "utf8"),
+).ready.version;
 function dir() {
   const d = process.env.APPRAISER_UI_VIEWS;
   assert.ok(d, "APPRAISER_UI_VIEWS is set by the Rust test");
@@ -82,7 +87,7 @@ test("P7: the build line and the compare header say automatic or chosen and the 
       assert.ok(tx.includes(header), `${lang} ${name}: the header rendered`);
       const app = walkTree(renderSettings(s.settings, null, "", { web: false }));
       assert.ok(app.some((n2) => n2.text === s.settings.build.line && n2.text.includes(mark)), `${lang} ${name}: the build line`);
-      assert.ok(s.settings.build.line.includes("PoB 0.23.1"), `${lang} ${name}: the PoB version`);
+      assert.ok(s.settings.build.line.includes(`PoB ${POB_VERSION}`), `${lang} ${name}: the PoB version`);
     }
     // the Set 2 group's option names its weapon set
     const p = view(lang, "set2").settings.build.picker;
@@ -99,7 +104,7 @@ test("P7: starting PoB…, the newer-build sentence and a stale choice's note re
     assert.equal(st.view.compare.state, "calculating");
     assert.ok(texts(section(st.view)).includes(t["cmp.starting"]), `${lang}: starting`);
     const nw = view(lang, "newer");
-    const sentence = fill(t["build.newer"], { version: "0.23.1" });
+    const sentence = fill(t["build.newer"], { version: POB_VERSION });
     assert.equal(nw.pasted, sentence, `${lang}: the paste window's message`);
     assert.ok(texts(section(nw.view)).includes(sentence), `${lang}: the compare section`);
     assert.ok(walkTree(renderSettings(nw.settings, null, "", { web: false })).some((n) => n.text === sentence), `${lang}: the settings build line`);

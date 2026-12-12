@@ -737,7 +737,11 @@ fn en2_cp3_compare_rows_equal_the_reference() {
     assert_eq!(first[0], "Sunder <×1.01");
     assert_eq!(first[1], "Full DPS n/a");
     assert_eq!(first[2], "EHP -10.4%");
-    assert_eq!(first[3], "Life +37");
+    // the printed format stays a literal; the number is the reference's (it moves with PoB data:
+    // 1.0's Greater Body Rune moved sunder's life)
+    let life = &reference["calls"][3]["result"]["slots"][0]["life"]["delta"];
+    assert!(life.is_i64(), "{life}");
+    assert_eq!(first[3], format!("Life +{life}"));
     assert!(first
         .as_array()
         .unwrap()

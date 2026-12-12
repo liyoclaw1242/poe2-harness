@@ -9,7 +9,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { render, renderSettings } from "../ui/render.js";
 import { setStrings } from "../ui/strings.js";
+import { fileURLToPath } from "node:url";
 import { tables, walkTree } from "./walk.js";
+
+// the two-hand compare's skipped slots, from the committed harness reference (PoB 1.0: one per
+// other weapon set)
+const here = path.dirname(fileURLToPath(import.meta.url));
+const TWO_HAND_SKIPPED = JSON.parse(
+  fs.readFileSync(path.join(here, "../../../../harness/tests/data/engine_reference.json"), "utf8"),
+).calls[4].result.skipped;
 
 function dir() {
   const d = process.env.APPRAISER_UI_VIEWS;
@@ -65,7 +73,12 @@ test("CP8: the compare section renders in both languages, in every state", () =>
     if (s.name === "rows_two_hand") {
       // the off-hand note and the other weapon set
       assert.ok(tx.some((x) => x.includes("Threaded Light, Woven Focus")), `${f}: the off-hand`);
-      assert.equal(walkTree(sec).filter((n) => n.cls === "cmp-skip").length, 1, `${f}: the skipped line`);
+      const skips = walkTree(sec).filter((n) => n.cls === "cmp-skip");
+      assert.equal(skips.length, TWO_HAND_SKIPPED.length, `${f}: one line per skipped slot`);
+      assert.ok(TWO_HAND_SKIPPED.length >= 1, `${f}: the other weapon set`);
+      // every skipped weapon slot is named (set 3 too), never "another slot"
+      const other = tables[s.lang]["cmp.slot.other"];
+      assert.ok(!texts(sec).some((x) => x.includes(other)), `${f}: a skipped slot without a name`);
     }
     if (s.name === "slot_error") {
       const err = walkTree(sec).filter((n) => n.cls === "cmp-row error");
