@@ -397,3 +397,23 @@ dc96d56 (0.4.0). What each item became, and every place the code did not take th
   `cargo test --workspace` 781 passed, 0 failed, 3 ignored (cp6 helper, D7, U7); `dev_tiles` and `--self-test` green;
   `python3 -m pytest -q tests` 321 passed, 1 skipped, 2 xfailed (en8/cr1 and the payload notice test pass once the
   crates are fetched). Not run here: the Windows CI leg and the Windows smoke job.
+
+## Code review (round 2, 2026-12-13): pass with fixes — each finding and what was done
+1. *(high)* d7b hashed the raw bytes of `TradeSiteStats.lua`; a Windows checkout (`core.autocrlf`, PoB's
+   `* text=auto`) is CRLF, so the check and release jobs would go red. d7b now hashes with CRLF read as LF
+   (`lf_sha256`; a lone CR stays content); new `d7c_a_crlf_checkout_hashes_as_the_lf_file` checks a CRLF copy of the
+   file hashes as the LF file (the raw CRLF hash is 907d3fa2..., not the pinned aaa6a77e...). 389bb69.
+2. *(medium)* u7b skipped silently without `data/generated/`, which `appraiser.yml` never made, so it never ran in CI.
+   The check job now generates the pack before Test (the release workflow's command); u7b fails instead of skipping
+   when `CI` is set and the pack is missing (checked: `CI=1` with no pack fails, without `CI` it skips). With the
+   pack present in CI, the other pack-reading tests (U7b, loader and CLI checks that skipped there) run too. fa82989.
+3. *(low)* u7b's failure messages now say: run U7 with `--ignored`; if >= 95% as itself, remove its `#[ignore]`, else
+   re-record. fa82989.
+4. *(nits)* CHANGELOG 0.4.0 now also says a small share of lines (about 0.9%, up from 0.3%) may match a different trade
+   stat and six uniques are offered as candidates instead of identified, until PoB refreshes its list (zh keeps the
+   unique names in English, not guessed zh names) (4d9696e). New `r2_an_identified_buckler_is_searched_in_the_buckler_category`:
+   the query uses `armour.buckler` and keeps the instant-buyout default; it passes on the old code too (the
+   category comes from the copied class line), so it is a pin, not a red-on-old fix (bf91f29). The
+   `--skip d7_text_matching...` entry is gone from `appraiser.yml` (D7 is ignored in the code). fa82989.
+After the fixes (macOS): fmt and clippy -D warnings green; `cargo test --workspace` 783 passed, 0 failed, 3 ignored;
+`python3 -m pytest -q tests` 321 passed, 1 skipped, 2 xfailed. The Windows legs (CRLF path, pack step) run on push.
