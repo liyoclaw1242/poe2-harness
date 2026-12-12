@@ -1582,7 +1582,15 @@ local skillTypeName
 local function mainSkillTypes()
 	if not skillTypeName then
 		skillTypeName = {}
-		for k, v in pairs(SkillType) do skillTypeName[v] = k end
+		-- aliases share a value (1.0: Damage/Hit, MeleeSingleTarget/Strike): the first name in sorted order, so the
+		-- name does not follow `pairs` order from run to run
+		local names = {}
+		for k in pairs(SkillType) do names[#names + 1] = k end
+		table.sort(names)
+		for _, k in ipairs(names) do
+			local v = SkillType[k]
+			if skillTypeName[v] == nil then skillTypeName[v] = k end
+		end
 	end
 	local ms = build.calcsTab.mainEnv and build.calcsTab.mainEnv.player.mainSkill
 	local t = {}
@@ -3484,7 +3492,15 @@ local FEEL_GROUP_FIELDS = { "source", "item", "button", "kind", "interval", "cas
 local function feelTypeNames(as)
 	if not skillTypeName then
 		skillTypeName = {}
-		for k, v in pairs(SkillType) do skillTypeName[v] = k end
+		-- aliases share a value (1.0: Damage/Hit, MeleeSingleTarget/Strike): the first name in sorted order, so the
+		-- name does not follow `pairs` order from run to run
+		local names = {}
+		for k in pairs(SkillType) do names[#names + 1] = k end
+		table.sort(names)
+		for _, k in ipairs(names) do
+			local v = SkillType[k]
+			if skillTypeName[v] == nil then skillTypeName[v] = k end
+		end
 	end
 	local t = {}
 	for k, on in pairs(as.skillTypes or {}) do
