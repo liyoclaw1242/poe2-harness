@@ -1,0 +1,131 @@
+# Moving the harness and the appraiser to PoB-PoE2 1.0 data (registered 2026-12-12, before implementation)
+
+Why: owner request 2026-12-12 (「可以把 1.0 修正進去嗎」). The 2026-12-07 hold ("wait for the 1.0 PoB data") is lifted:
+upstream PoB-PoE2 shipped "1.0 Export (#2725)" (d6633d642, 2026-12-11), release v0.25.0, then five 1.0 fixes up to
+76a451c47 (triggers, shield-type runes, implicit skills, five crashes, Bone Shrapnel/Frozen Spite).
+
+## Facts (measured 2026-12-12)
+- Local vendor: 601768bd1 (2026-11-10, 0.5 data), a plain clone (not a submodule, not committed). 107 commits behind
+  origin/dev 76a451c47.
+- Python suite on a scratch 1.0 checkout: 65 failed + 7 errors of 299 (0.5: 1 failure, the known cargo-offline one in
+  `test_appraiser_payload::test_notices_carry_the_engine_texts`). Root causes (independent triage):
+
+| # | Cause | Tests | Kind |
+|---|---|---|---|
+| 1 | `data.itemBases` is keyed by `Metadata/Items/...` id in 1.0; the display name is `base.name`; name lookups go through `data.itemBasesByName` / `data.getItemBase` (PoB `Modules/Data.lua:1164-1199`). Harness picks bases with `pairs(data.itemBases)` and by name (`rpc.lua:724, 1766, 3173, 3237`): template weapon is an id → item text fails to parse → `AddItem(nil)` crash; every off-hand probe fails → all off-hands "blocked"; Emerald jewel lookup nil; "highest base: Metadata/…" | guide ×8, retro switch row, smoke twister / offhand ×2 | harness |
+| 2 | `activeItemSet.useSecondWeaponSet` → `activeItemSet.weaponSet` (1/2/3); the active set follows the main group (`CalcSetup.lua:1090`) | compare_3a weapon_set_label[on], s123 swap, smoke weapon_set_two | harness |
+| 3 | 1.0 `tree.lua` carries no `node.recipe` (0_5: 875). PoB's own Anoint dialog filters on it too, so it is empty in PoB 1.0 | anoint ×10 | upstream gap |
+| 4 | `TreeData/1_0` has no `tree.json`; node art is `skills.webp` + `spriteCoords` (no `ddsCoords`) | html icons ×3, names table | harness |
+| 5 | `SkillType` aliases share values (Damage/Hit = 7, MeleeSingleTarget/Strike = 21); `feelTypeNames` reverses with `pairs` (`rpc.lua:3442`) → names vary run to run | html byte-identical | harness |
+| 6 | `LifeLeechRate` → `LifeLeechRateTotal` (and ES) (`CalcOffence.lua:5230-5269`); harness reads the old keys (`checkup.py:484-495`, `rpc.lua:2952`) → no survival statement | survival ×6 | harness |
+| 7 | Gems that are no longer gems in 1.0: Skeletal Warrior, Sigil of Power (item skills), Life Remnants, Supporting Fire (tree skills); "Shred" now only Wolf Shred | play_feel ×6, smoke mana, readiness tier0 ×2, survival g2c | test fixture |
+| 8 | Thunderstep's base changed (Steeltoe → Studded Boots) | readiness ×2 errors | test fixture |
+| 9 | Bows get no Default Attack (`CharacterMeleeSkills.lua:22-25` key "Any", `CalcSetup.lua:1915` never looks it up) | play_feel bow | upstream bug |
+| 10 | Snapshots/numbers pinned on the 0.5 "sunder" fixture (smoke known numbers 199K vs 344K, survival, compare j3 4-6 = 67 sockets now, engine_en1, engine_reference, compare_3a, anoint text, play_feel fl6/fl8, cooldown supports, blasphemy ×3: Heightened Curse moved tier 1 → 5) | ~22 | value drift |
+| 11 | `test_retro_fixes.py:285` starts the CLI with an env without `POB_SRC` | retro instant buyout | test env |
+| 12 | Radius jewels give zero deltas on sunder (0_5 tree, while PoB inits the radius table from the newest tree, `Build.lua:521`) — not confirmed | compare j3 edit9 | open |
+
+- Known from 2026-12-12 play: Living Bomb could not be made main; checkup then reported Fireball's value under its
+  name and called its supports dead. **Not** a gem-id prefix problem (review): all 967 0.5 gameIds exist unchanged in
+  1.0 and `gemsByGameId` resolves Living Bomb. Likelier: Living Bomb is `fromItem = true` (`act_int.lua:15261`), so
+  `FindSkillGem` rejects it by name (`SkillsTab.lua:1266`), the same class as cause 7. To be reproduced first.
+- Appraiser pins 601768bd1 in: `tests/test_appraiser_payload.py:16` (+ counts :19-20, TreeData list :63-64),
+  `.github/workflows/appraiser.yml:25`, `.github/workflows/appraiser-release.yml:28`,
+  `appraiser-app/tests/round_s.rs:414`, `appraiser-cli/tests/round_s.rs:160`; `harness/tests/data/engine_reference.json`.
+- Appraiser datagen on 1.0: new `Bases/coin.lua` (`type = "Prospero's Coin"`, 2 bases) is in neither
+  `BASE_TYPE_CLASSES` nor `NO_CLASS_TYPES` → `ti1` fails.
+- Shields: trade2 (intl and tw, fetched 2026-12-12) still has only `armour.shield` 盾 / `armour.buckler` 輕盾 /
+  `armour.focus` 法器. PoB 1.0 keeps `type = "Shield"` and names the kind by subType (`Item.lua`, #2748): Armour =
+  tower shield, Armour/Evasion = targe, Armour/Energy Shield = crest shield, Evasion = buckler. **Pre-existing bug:**
+  bucklers have been `type = "Shield", subType = "Evasion"` since 0.5, so `class_for_base` classes them as Shields and
+  the Buckler row of `BASE_TYPE_CLASSES` never matches (the in-game clipboard class line is unaffected; only paths that
+  go from a base to a class are).
+
+## Plan (three rounds, each its own review → implement → red-on-old → code review → commit)
+
+### Round 1 — harness on 1.0 (this spec)
+1. **Vendor**: `git -C vendor/PathOfBuilding-PoE2 checkout 76a451c47` (fetch only; no edits inside vendor). The
+   clone is not committed, so the pin lives in the repo's existing pin sites, all moved in round 1:
+   `tests/test_appraiser_payload.py:16` (+ its counts and TreeData list), both workflows' `POB_COMMIT`, and the two
+   Rust `round_s.rs` asserts (text-only changes; the appraiser code change stays in round 2).
+2. **Bases (cause 1)**: "base by name" is `data.getItemBase(name)` alone (it already takes the first
+   `itemBasesByName` entry, `Data.lua:1195-1198`). "Iterate bases" goes through one helper that yields each display
+   name **once**, with the base `getItemBase` returns for it (34 names map to several ids, e.g. Studded Boots =
+   `FourBootsDex4` / `FourBootsDex4Cruel`; hidden unique-only bases are skipped as today), so name-keyed maps and
+   "highest base" are not silently overwritten. Every site goes through it: `rpc.lua:522, 527, 567, 724, 1766, 3173,
+   3214, 3237` and any other `itemBases` use found by grep. Display text always shows `base.name`, never an id.
+   `commands.add_item` raises a clear error when the item text did not parse (no more `AddItem(nil)`).
+3. **Weapon sets (cause 2)**: slots carry `slot.weaponSet` (set 3 slots are named "Weapon 1 Set 3",
+   `Common.lua:603`), so every `match("Swap")`-style test becomes a `weaponSet` comparison: `rpc.lua:1868, 1944, 2139,
+   2918-2920, 4035-4055, 4126`, `trade.py:20`, `report_html.py:662`. "Active" = `build.itemsTab.activeItemSet.weaponSet`
+   as resolved for the main group (`CalcSetup.lua:1090`, `env.weaponSet` when present); "inactive" = any other set.
+   The RPC field `useSecondWeaponSet` is replaced by `weaponSet` (1/2/3); Python readers updated in the same commit.
+   Labels name set 1/2/3. New test: a set-3 case (flag `AdditionalWeaponSet`, `ItemsTab.lua:1610`).
+4. **Anoint (cause 3)**: when the loaded tree has no node with `recipe`, `anoint_candidates` returns a refusal
+   (`reason: "no-recipes"`), the checkup section prints one line (EN/zh) "PoB 1.0 data has no anoint recipes yet; anoint
+   advice is off" and the HTML section the same; no empty table, no crash. We do **not** build our own recipe table.
+   Tests: 0_5 keeps 875 recipes, 1_0 has none. The synthetic anoint builds (12 of 19 tests fail today because they
+   default to the 1_0 tree) are pinned to `treeVersion="0_5"` so the measuring path stays covered; new tests on a 1_0
+   build cover the refusal (checkup text, HTML, RPC).
+5. **Tree data (cause 4)**: all tree lookups (`icons.py:251`, `extract_zh_names.py:39`, `test_html.py:334`) are
+   keyed by **the build's** tree version, not the latest (a 0_5 build such as sunder keeps `tree.json` + DDS; a 1_0
+   build gets `tree.lua` + `skills.webp`; both paths coexist). Read `tree.lua` through the engine (a small luajit dump in `harness/tools`, same loader PoB
+   uses) when `tree.json` is absent. Names table (`extract_zh_names.py`) uses it; `names_zh_tw.json` regenerated
+   against 1.0 names. Node icons: emit the one `skills.webp` sheet once per HTML report and crop with CSS from
+   `spriteCoords` (sheet → icon path → `{x,y,w,h}`; no image decoding in Python, no new dependency; ~530 KB per report,
+   only when a 1_0 node icon is shown); when the sheet or a coord is missing the node has no icon (today's fallback;
+   53 of 713 1_0 node icons, the masteries, have none). Gem icons unchanged.
+6. **Deterministic type names (cause 5)**: build the reverse map sorted by name and take the first name per value.
+7. **Leech keys (cause 6)**: read `*LeechRateTotal`, fall back to the old key.
+8. **Unresolved gems**: first reproduce the Living Bomb case on 1.0 with a synthetic group (no private build). Whatever
+   the cause, a socket group whose active gem did not resolve is reported as such in checkup ("gem not found in PoB
+   data") and is never measured or labelled as another skill; its supports are not called dead. No gem-id rewriting.
+9. **Fixtures (7, 8, 10, 11)**: swap the removed gems for 1.0 gems that keep each test's intent (a minion, a
+   persistent buff, a cooldown skill, a tree-granted skill stays covered via its new form); Thunderstep with its 1.0
+   base; pass `POB_SRC` through in retro. The sunder fixture stays a 0.5 export (it is our "old build on new data"
+   case and the compare/refusal tests need its `targetVersion="0_1"`); its pinned numbers and the committed snapshots
+   (`engine_reference.json`, `engine_en1_snapshot.json`, `play_feel_reference.json`, `anoint_reference.json`) are
+   regenerated once on 76a451c47 with their own `--write` paths, **in a separate commit after items 2-8 are green**.
+   That commit adds a "Rebaseline" note to this doc classifying each moved key by cause (data change in the 1.0 notes /
+   recomputed quantity such as `*LeechRateTotal` / renamed base, checked against `RenamedBases_1_0.lua`, which reuses
+   some old names for different bases); a move with no cause is a finding, not a rebaseline.
+   **Plus a 1_0 fixture**: a synthetic build made through the engine on the 1_0 tree (no private build) that carries
+   smoke known numbers, HTML icons (sprite path), byte-identical determinism, the anoint refusal and id-keyed bases.
+10. **Bow default attack (9)**: upstream bug; mark that test `xfail(strict=True)` with the PoB line cited, so it turns
+    red when upstream fixes it. **Radius jewel (12)**: investigate in this round; fix if harness, xfail-with-cite if PoB.
+11. Memory follow-ups: 1.0 findings already noted (Price of Power wording, Pyromantic Pact, Covenant of Ghorr, two
+    stat sets on ED/Fireball) are **not** in scope.
+
+### Round 2 — appraiser on 1.0 (separate addendum before implementation)
+Datagen reads the base **name** (`appraiser-datagen/src/lib.rs:304-306` takes the table key, which is a `Metadata/`
+id in 1.0) with a rule for the 34 duplicate names (one entry per name, the `getItemBase` default); `Prospero's Coin` →
+no class (one shared name; trade2 has no coin category); `class_for_base` uses PoB's `buckler` tag (all 51 Evasion
+shields carry it, no other shield does; PoB uses it at `CalcSetup.lua:710`) → Bucklers, other shields → Shields
+(fixes the pre-existing buckler bug; trade categories unchanged because trade2 has no split), pack
+regenerated, smoke, version 0.4.0, CHANGELOG. Draft release only.
+
+### Round 3 — patchdiff past skill gates (separate spec, later)
+
+## Not in scope
+Editing vendor files; fixing PoB bugs upstream (we cite them); a hand-made anoint recipe table; new 1.0 mechanics the
+harness does not read today (Decay, Guard, Prospero's coins).
+
+## Acceptance (round 1)
+- Full Python suite green on 76a451c47 (xfails listed above only, each with a PoB file:line).
+- Red-on-old: each code fix (items 2-8) has a test that fails on the pre-change harness against 1.0 data.
+- Determinism: `checkup --html` twice → byte-identical.
+- No private build, path or name in fixtures, snapshots or docs.
+
+## Fable review (2026-12-12): approve with required edits — all applied above
+1. Gem-id prefix retry dropped: every 0.5 gameId exists in 1.0; Living Bomb is `fromItem` (cause-7 class); reproduce
+   first, keep only "unresolved is reported, not mis-measured".
+2. Bases: `getItemBase` alone; one entry per display name (34 duplicates); missed sites `rpc.lua:522, 527, 567, 3214`.
+3. Weapon sets: compare `slot.weaponSet`, not slot names ("Weapon 1 Set 3"); define active; replace the
+   `useSecondWeaponSet` RPC field; add a set-3 test.
+4. Anoint: 12 of 19 tests fail because synthetic builds default to 1_0; pin them to 0_5, add refusal tests on 1_0.
+5. Tree data keyed by the build's tree version; both paths coexist; 53 mastery icons have no sprite coord.
+6. Add a 1_0-tree synthetic fixture.
+7. Rebaseline in its own commit with a per-key cause note.
+8. The payload pin test asserts vendor HEAD: move the pin sites in round 1.
+9. Round 2: datagen keys bases by `name`, not the table key; rule for duplicate names.
+Optional, taken: buckler via the `buckler` tag. Noted: `*LeechRateTotal` is recomputed, so leech numbers are value drift.
