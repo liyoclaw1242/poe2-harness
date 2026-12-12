@@ -2710,7 +2710,10 @@ function commands.checkup_groups()
 	build.mainSocketGroup = saved
 	recalc()
 	-- phase 3a, edit 2: which set a "Both" group uses, additive
-	return { groups = out, weaponSet = itemSetWeaponSet(), unresolved = #unresolved > 0 and unresolved or nil }
+	-- useSecondWeaponSet: kept for the appraiser's compare (it reads it until round 2), true iff set 2 is active
+	local ws = itemSetWeaponSet()
+	return { groups = out, weaponSet = ws, useSecondWeaponSet = ws == 2,
+		unresolved = #unresolved > 0 and unresolved or nil }
 end
 
 -- Value of the group's skill at higher gem levels.

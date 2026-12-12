@@ -221,6 +221,7 @@
       "weaponSet": "Both"
      }
     ],
+    "useSecondWeaponSet": false,
     "weaponSet": 1
    }
   },
@@ -2480,6 +2481,7 @@
        "weaponSet": "Both"
       }
      ],
+     "useSecondWeaponSet": false,
      "weaponSet": 1
     }
    },

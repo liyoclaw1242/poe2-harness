@@ -299,7 +299,7 @@ def test_reference_shape():
     # P3: the additive fields; every sunder group is "Both" (PoB 1.0 no longer makes sunder's saved Mace Strike its
     # mace-and-focus Default Attack, which was "Set 1" on 0.5 data: the lookup of cause 9, CalcSetup.lua:1915-1916)
     groups = ref["calls"][2]["result"]
-    assert groups["weaponSet"] == 1 and "useSecondWeaponSet" not in groups
+    assert groups["weaponSet"] == 1 and groups["useSecondWeaponSet"] is False
     assert {g["index"]: g["weaponSet"] for g in groups["groups"]} == {1: "Both", 3: "Both", 4: "Both", 6: "Both",
                                                                        7: "Both"}
     load = ref["calls"][0]["result"]

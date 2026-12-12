@@ -92,7 +92,8 @@ def test_checkup_groups_weapon_set_label(weapon_set):
         labels = eng.call("eval", code="local out = {} for i, g in ipairs(build.skillsTab.socketGroupList) do "
                                        "out[i] = build.skillsTab:GetSocketGroupWeaponSetLabel(g) end return out")
         all_groups = skills_of(eng)
-    assert res["weaponSet"] == weapon_set and "useSecondWeaponSet" not in res
+    # useSecondWeaponSet stays for the appraiser's compare (round 2 moves it to weaponSet): true iff set 2 is active
+    assert res["weaponSet"] == weapon_set and res["useSecondWeaponSet"] is (weapon_set == 2)
     rows = {g["index"]: g for g in res["groups"]}
     # each row's label is PoB's own for that group
     for i, g in rows.items():

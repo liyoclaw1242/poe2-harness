@@ -269,3 +269,17 @@ def test_checkup_html_on_the_1_0_fixture_is_byte_identical(tmp_path):
     page = a.decode("utf-8")
     assert page.count("data:image/webp;base64,") == 1             # node icons from the one skills.webp sheet
     assert "PoB 1.0 資料尚無灌注配方" in page
+
+
+# --- code review (round 1) -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("weapon_set", [1, 2, 3])
+def test_checkup_groups_keeps_use_second_weapon_set_next_to_weapon_set(weapon_set):
+    # the appraiser's compare reads useSecondWeaponSet until round 2: kept, true iff set 2 is active
+    with Engine() as eng:
+        eng.call("new", level=60)
+        eng.call("eval", code=WITCH)
+        eng.call("paste_skill", text="Fireball 12/0  1\n", main=True)
+        eng.call("eval", code="build.itemsTab.activeItemSet.weaponSet = req.set recalc() return true", set=weapon_set)
+        res = eng.call("checkup_groups")
+    assert res["weaponSet"] == weapon_set and res["useSecondWeaponSet"] is (weapon_set == 2)
