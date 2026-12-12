@@ -244,3 +244,86 @@ No key moved without a cause found.
 7. *(nits)* `load_tree`'s luajit call decodes as UTF-8; the SkillType reverse map is one helper (`skillTypeName`);
    the anoint refusal says the build's tree has no recipes and names PoB 1.0 only for the 1_0 tree (zh likewise).
 Not acted on (owner decision): Brutality II reading x1.00 on Sunder.
+
+## Round 2 addendum (registered 2026-12-13, before implementation)
+Measured on macOS with vendor at 76a451c47, appraiser at 0566d14 (0.3.4), no code changed.
+
+### Facts
+- **CI steps run on macOS:** `cargo fmt --check` green; `cargo clippy --workspace --all-targets -D warnings` green;
+  engine payload built (49 MB, TreeData 0_1..1_0 + legion); dev-tools clippy + `dev_tiles` green; `--self-test` green.
+  Not run here (Windows only): the windows-latest `check` leg and the `smoke` job (decoy window, faults).
+- **`cargo test --workspace` (nothing skipped): 10 failures**, by cause:
+
+| # | Test (file:line) | Cause | Kind |
+|---|---|---|---|
+| A | `d4_bases_have_types_and_iron_ring` (datagen `tests/pack.rs:157`) | bases.json `name` is the `Metadata/` id: 1910 of 1910 (datagen `lib.rs:304-306` takes the table key) | code |
+| B | `ti1_every_base_type_has_a_class_or_is_listed` (`pack.rs:319`) | `Prospero's Coin` type (2 bases, `Bases/coin.lua`) in neither table | code |
+| C | `d10_luajit_pack_equals_the_lua54_hashes` (`pack.rs:666`) | SHA-256 of the 601768bd pack; mods.json differs first | pin |
+| D | `d7_text_matching_agrees_with_pob_trade_hashes` (`pack.rs:254`) | hit+ambiguous 93.85% < 95% (0.5 on the same code: 96.27%); wrong 0.93% (0.5: 0.27%); denominator 6584 (6012). `Data/TradeSiteStats.lua` is unchanged since before 601768bd (stats.json byte-identical, 8213), while the 1.0 mod texts moved ("inflict" vs "cause Bleeding", "fire an additional Arrow", "Surpassing chance ... Projectile") | upstream gap |
+| E | `en2_cp3_compare_rows_equal_the_reference` (app `tests/engine.rs:740`) | literal "Life +37", now "Life +38" (rows equal the regenerated reference; sunder Life 3198 -> 3275, Greater Body Rune) | value drift |
+| F | `ui2_node_tests_render_and_mount` (`tests/tauri_gates.rs:233`): `ui-tests/compare.test.js:68` | one skipped line expected, two now: compare skips "Weapon 1 Set 3" too (third set, #2684) | value drift + code (G2) |
+| G | same, `ui-tests/compare3a.test.js:85, :103` | literal "PoB 0.23.1"; the engine reports 0.25.0 | value drift |
+| H | `en8_engine_crate_has_no_network_or_tauri_dependency` (`engine.rs:459`), `cr1_dependency_rules` (`sources.rs:56`) | `cargo tree --offline` needs every target's crates; CI runs `cargo fetch --locked` first | local env |
+
+  Python `tests/test_appraiser_payload.py`: 3 pass, 1 known cargo-offline failure (as in round 1).
+  The release workflow regenerates the pack and runs all of the above, so today it would fail at A-D.
+- **Pack on 1.0** (`appraiser-datagen` into scratch): 8213 stats (=), 10753 mods (0.5: 9569), 1910 bases (1769),
+  435 uniques (=). Bases: 1842 display names, **34 shared by 102 ids** (all same `type`; 11 differ in level, Shrine
+  Sceptre's three Purity variants now share one name, 0.5 had "Shrine Sceptre (Purity of X)"); 301 bases are
+  `hidden`. PoB's default per name: not hidden, lowest level, lowest id (`Data.lua:1183-1192`, `getItemBase`).
+  vs 0.5: 51 names gone (29 in `RenamedBases_1_0.lua`, 7 more reused there for other bases; the rest are removed
+  greatswords, traps, daggers, Shrine variants), 124 new. 5 uniques moved base (Thunderstep, Hyrri's Ire, Vis Mortis,
+  Alpha's Howl, Collapsing Horizon); 6 unique base lines unresolved, the same 6 as on 0.5 (variant-prefixed lines).
+  No appraiser source, test or fixture names a removed or renamed base.
+- **Shields:** 202; the `buckler` tag is on exactly the 51 `subType = "Evasion"` shields and nothing else; 2 shields
+  (Golden Flame, Golden Shield) have no subType. Old pack: 49 buckler-tagged, all classed Shields.
+- **Weapon sets in the app:** `compare.rs:437` reads `useSecondWeaponSet` (the RPC still returns it, true iff set 2);
+  `weapon_set_number` (`:602`) maps "Set 1"/"Set 2"/else, so "All", "Set 3" and "Sets 1, 2"/"Sets 2, 3" (labels from
+  `SkillsTab.lua:1447-1465`) fall to set 1 or 2; `weapon_set_msg` (`:775`) shows "All" as "Both (uses set N)";
+  `slot_key` (`:871`) has no "Weapon 1/2 Set 3" (falls to `cmp.slot.other`). Used by the compare header
+  (`:1240`), the spirit line (`spirit.rs:302`) and the picker (`:804`). A saved choice keyed on "Both" stops matching
+  a three-set build's "All" (falls back to automatic; acceptable).
+- Not PoB-shaped / unaffected: `lang.rs` holds class tables only (輕盾 = Bucklers already), `ninja.rs` maps classes,
+  `query.rs:31` already has `armour.buckler`; `release.py`'s payload list needs no change.
+
+### Plan (each code change red on the old code first)
+1. **Base names** (`appraiser-datagen/src/lib.rs` `read_bases`): `name` = the base's `name` field; group by name and
+   keep one entry, PoB's default (not hidden < lowest `req.level` < lowest id); schema stays 4 (no id field). Test:
+   `Iron Ring` found (A turns green), no name starts with `Metadata/`, names unique, `Studded Boots` is
+   `FourBootsDex4`'s level 28, a hidden-only name (Runemastered Torment Club) still present once.
+2. **Coin** (`appraiser-core/src/tiers.rs`): `"Prospero's Coin"` into `NO_CLASS_TYPES` (one shared name, no trade2
+   category). Test: B.
+3. **Bucklers** (`tiers.rs` `class_for_base`): a `Shield` with the `buckler` tag -> "Bucklers", other shields ->
+   "Shields" (cite `CalcSetup.lua:710`); the unused `("Buckler", "Bucklers")` row stays (no constant edits). Tests:
+   Leather Buckler -> Bucklers, Golden Shield -> Shields; `ilvl_cap` for class Bucklers finds a cap (None today);
+   an identified buckler's trade query uses `armour.buckler`.
+4. **Weapon sets** (`appraiser-app/src/compare.rs`): `BuildFacts.weapon_set: u8` from the RPC's `weaponSet`
+   (fallback `useSecondWeaponSet` -> 2/1); `weapon_set_number(label, active)`: "Set N" -> N, "Sets a, b" -> active if
+   listed else the first, "Both"/"All" -> active. `weapon_set_msg`: "Set 3" and "Sets ..." shown as such, "All" gets
+   `ws.all` (EN/zh). `slot_key`: Set 3 slots get `cmp.slot.weapon1_set3/weapon2_set3`. Tests (`compare_3a_app.rs`):
+   set-3 cases for every label, a three-set build's header says set 3; ui-tests count one skip line per other set.
+5. **Pinned literals** (E, F count, G): read from the committed reference (`ready.version`, the row's life delta)
+   instead of literals, so the next PoB move does not repeat this; each change noted with its cause (table above).
+6. **d10 (C)**: the lua54/luajit gate did its job at the switch; replace its hashes with "the generated pack equals
+   the committed `data/generated/` (meta without `generated_at`)", which guards later datagen edits.
+7. **D7 (D)** — owner decision, recommended (a): keep 95% and mark D7 `#[ignore]` citing upstream
+   (`TradeSiteStats.lua` not re-exported for 1.0), plus a strict companion test that fails once that file carries
+   1.0 texts (e.g. hash 1519615863's text is no longer "chance to cause Bleeding on Hit"); release.yml runs the
+   companion. Alternative (b), larger: datagen takes a committed trade2 `data/stats` snapshot (refresh.rs format,
+   fetched once, offline afterwards) as the stats source. Until then the in-app list download (UL2) supplies 1.0 texts.
+8. **Pack**: regenerate `data/generated/` on 76a451c47 after 1-3; workspace tests rerun on it; `meta.pob_commit`
+   = 76a451c47.
+9. **Release**: version 0.4.0 in the workspace; CHANGELOG (zh first, then EN): 1.0 data, bucklers, third weapon set.
+
+### Not in scope
+Vendor edits; PoB bugs (cited only); a hand-made stats or base table; Prospero's Coin pricing; new 1.0 item classes
+beyond today's unknown-class handling; changing thresholds (D7 95%, D7 hit 92%, wrong 1%) or other constants.
+
+### Acceptance
+- macOS: `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`
+  green after `cargo fetch --locked` (only D7's ignore, if the owner takes (a)); `test_appraiser_payload.py` green
+  but for the known offline case.
+- Red-on-old: plan items 1-4 each have a test that fails at 0566d14 against 1.0 data.
+- CI `appraiser` green on both legs and the Windows smoke job; the release workflow's datagen tests green.
+- Tests offline; no private build, path or name; no game art; no other tools named; trade links stay instant buyout.
+- Version 0.4.0 + CHANGELOG; **draft release only** — publishing waits for the owner's explicit 「可以」.
