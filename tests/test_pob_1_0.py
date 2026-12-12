@@ -342,3 +342,16 @@ def test_survival_skills_follow_the_active_weapon_set_three():
         on = [x["id"] for x in eng.call("checkup_survival")["skills"]]
     assert state == [3, True, True, False]
     assert "SparkPlayer" not in off and "SparkPlayer" in on and "FireballPlayer" in off
+
+
+def test_anoint_refusal_names_the_tree_and_pob_1_0_only_for_1_0():
+    from pob_agent import cli, report_html
+    from test_guide import _render
+    old = {"refused": True, "reason": "no-recipes", "treeVersion": "0_4", "main_skill": "Spark"}
+    text = _render(cli.render_anoint, old)
+    assert "This build's passive tree (0_4) has no anoint recipes in PoB's data; anoint advice is off." in text
+    assert "PoB 1.0" not in text
+    r = {"level": 60, "gem_max": 14, "support_tier": 5, "groups": [], "main": [], "minions": {}, "next": None,
+         "thresholds": {}, "tree": None, "anoint": old}
+    page = report_html.render(r, None)
+    assert "天賦樹（0_4）在 PoB 資料中沒有灌注配方" in page and "PoB 1.0 資料" not in page

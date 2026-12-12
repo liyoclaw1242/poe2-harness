@@ -1578,24 +1578,28 @@ local function probeOutputs()
 	return r
 end
 
-local skillTypeName
-local function mainSkillTypes()
-	if not skillTypeName then
-		skillTypeName = {}
-		-- aliases share a value (1.0: Damage/Hit, MeleeSingleTarget/Strike): the first name in sorted order, so the
-		-- name does not follow `pairs` order from run to run
+-- SkillType value -> name. Aliases share a value (1.0: Damage/Hit, MeleeSingleTarget/Strike): the first name in
+-- sorted order, so the name does not follow `pairs` order from run to run
+local skillTypeNames
+local function skillTypeName(v)
+	if not skillTypeNames then
+		skillTypeNames = {}
 		local names = {}
 		for k in pairs(SkillType) do names[#names + 1] = k end
 		table.sort(names)
 		for _, k in ipairs(names) do
-			local v = SkillType[k]
-			if skillTypeName[v] == nil then skillTypeName[v] = k end
+			local value = SkillType[k]
+			if skillTypeNames[value] == nil then skillTypeNames[value] = k end
 		end
 	end
+	return skillTypeNames[v]
+end
+
+local function mainSkillTypes()
 	local ms = build.calcsTab.mainEnv and build.calcsTab.mainEnv.player.mainSkill
 	local t = {}
 	for k, on in pairs(ms and ms.skillTypes or {}) do
-		if on and skillTypeName[k] then t[#t + 1] = skillTypeName[k] end
+		if on and skillTypeName(k) then t[#t + 1] = skillTypeName(k) end
 	end
 	table.sort(t)
 	return t, ms and ms.activeEffect.grantedEffect.name
@@ -3522,21 +3526,9 @@ local FEEL_SKILL_FIELDS = { "base_duration", "calc_duration", "duration", "base_
 local FEEL_GROUP_FIELDS = { "source", "item", "button", "kind", "interval", "casts_per_minute", "reason", "keep_type" }
 
 local function feelTypeNames(as)
-	if not skillTypeName then
-		skillTypeName = {}
-		-- aliases share a value (1.0: Damage/Hit, MeleeSingleTarget/Strike): the first name in sorted order, so the
-		-- name does not follow `pairs` order from run to run
-		local names = {}
-		for k in pairs(SkillType) do names[#names + 1] = k end
-		table.sort(names)
-		for _, k in ipairs(names) do
-			local v = SkillType[k]
-			if skillTypeName[v] == nil then skillTypeName[v] = k end
-		end
-	end
 	local t = {}
 	for k, on in pairs(as.skillTypes or {}) do
-		if on and skillTypeName[k] then t[#t + 1] = skillTypeName[k] end
+		if on and skillTypeName(k) then t[#t + 1] = skillTypeName(k) end
 	end
 	table.sort(t)
 	return t

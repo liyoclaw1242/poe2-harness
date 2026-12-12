@@ -1019,8 +1019,16 @@ ANOINT_NOTES = (
 )
 ANOINT_ENCHANT_NOTE = ("This build counts allocated notables, so every row is measured with the amulet's "
                        "`Allocates <notable>` line itself (PoB does not count an anoint as an allocated notable).")
-# the RPC's refusals (anoint_candidates `reason`)
-ANOINT_REFUSED = {"no-recipes": "PoB 1.0 data has no anoint recipes yet; anoint advice is off."}
+# the RPC's refusal (anoint_candidates `reason` "no-recipes"): the loaded tree has no node with a recipe
+ANOINT_NO_RECIPES = "This build's passive tree ({tree}) has no anoint recipes in PoB's data; anoint advice is off."
+ANOINT_NO_RECIPES_1_0 = "PoB 1.0 data has no anoint recipes yet; anoint advice is off."
+
+
+def anoint_refused_line(a) -> str:
+    if a.get("reason") != "no-recipes":
+        return str(a.get("reason"))
+    tree = a.get("treeVersion")
+    return ANOINT_NO_RECIPES_1_0 if tree == "1_0" else ANOINT_NO_RECIPES.format(tree=tree)
 ANOINT_CORRUPTED = "corrupted: can it still be instilled? not modelled"
 ANOINT_ALSO = "can also be instilled; not ranked separately — the same list applies"
 ANOINT_RESOLVES_ELSEWHERE = " (its name resolves to another node in PoB)"
@@ -1087,7 +1095,7 @@ def render_anoint(a, heading="### Anoint (amulet)"):
     """The anoint section (gates AN6/AN7/AN9/AN12): the current anoint, the shown rows, the unmeasured line, notes."""
     print(f"\n{heading}")
     if a.get("refused"):
-        print(ANOINT_REFUSED.get(a.get("reason"), a.get("reason")))
+        print(anoint_refused_line(a))
         return
     for line in _anoint_current(a):
         print(line)

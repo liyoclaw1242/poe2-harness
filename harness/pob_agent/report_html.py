@@ -307,6 +307,7 @@ L = {
     "an_unmeasured": "{n} 個天賦 PoB 無法計算（不排名）：{names}。",
     "an_notes": "灌注註解：",
     "an_refused_no-recipes": "PoB 1.0 資料尚無灌注配方；灌注建議已關閉。",
+    "an_refused_no-recipes_tree": "此 build 的天賦樹（{tree}）在 PoB 資料中沒有灌注配方；灌注建議已關閉。",
     # anoint notes, same order and content as cli.ANOINT_NOTES, then cli.ANOINT_ENCHANT_NOTE
     "an_note_0": "每一列都單獨量測：該天賦不需路徑、直接賦予在項鍊上，對比移除將被取代之灌注的 build；各列不可相加。",
     "an_note_1": "不查詢情緒的價格（不連網）。",
@@ -1613,7 +1614,12 @@ def render_anoint(p, a) -> str:
     emotion and item names in English."""
     out = [f'<section class="sec" id="anoint"><h2><span class="n">+</span>{L["h_anoint"]}</h2>']
     if a.get("refused"):
-        msg = L.get("an_refused_" + str(a.get("reason"))) or esc(a.get("reason"))
+        if a.get("reason") != "no-recipes":
+            msg = esc(a.get("reason"))
+        elif a.get("treeVersion") == "1_0":
+            msg = L["an_refused_no-recipes"]
+        else:
+            msg = L["an_refused_no-recipes_tree"].format(tree=esc(a.get("treeVersion")))
         return "".join(out) + f'<p class="small">{msg}</p></section>'
     am = a["amulet"]
 

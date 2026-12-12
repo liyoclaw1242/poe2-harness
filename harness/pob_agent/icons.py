@@ -241,7 +241,7 @@ def load_tree(src: Path | str, version: str | None = None) -> dict | None:
             elif (d / "tree.lua").exists():
                 from .engine import find_luajit
                 out = subprocess.run([find_luajit(), str(TOOLS / "tree_dump.lua"), str(src), version],
-                                     capture_output=True, text=True, check=True).stdout
+                                     capture_output=True, text=True, encoding="utf-8", check=True).stdout
                 t = json.loads(out)
         except (OSError, ValueError, subprocess.CalledProcessError, RuntimeError):
             t = None
