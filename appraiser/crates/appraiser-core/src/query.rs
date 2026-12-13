@@ -153,6 +153,9 @@ pub struct QueryOptions {
     /// B12b U5: a unique not recognised: searched by `rarity: unique`, its class's category and
     /// its matched modifiers (no name, no base).
     pub unique_by_mods: bool,
+    /// 0.4.1 R2: a zh unique named from the table is searched by its English name with no
+    /// `type` (many names sit on more than one base).
+    pub unique_name_only: bool,
     /// WT3: a waystone's tier filter (on by default).
     pub map_tier: bool,
     /// WT3: a minimum typed for the tier row (the maximum stays the copied tier).
@@ -201,6 +204,7 @@ impl Default for QueryOptions {
             zh_resolved: false,
             english_type: None,
             unique_by_mods: false,
+            unique_name_only: false,
             map_tier: true,
             map_tier_min: None,
             map_filters: Vec::new(),
@@ -748,7 +752,7 @@ pub fn build_query(item: &Item, opts: &QueryOptions) -> Result<BuiltQuery, Query
         } else {
             type_filters.insert("rarity".into(), json!({ "option": "unique" }));
         }
-        if let Some(b) = &item.base_type {
+        if let Some(b) = item.base_type.as_ref().filter(|_| !opts.unique_name_only) {
             query.insert("type".into(), json!(b));
         }
     } else if equipment {

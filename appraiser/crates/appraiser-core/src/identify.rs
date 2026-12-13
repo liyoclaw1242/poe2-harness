@@ -115,6 +115,32 @@ pub fn candidates(class: &str, ids: &[&str], pack: &Pack) -> Vec<Candidate> {
     }
 }
 
+/// 0.4.1 Z3: one pack unique by name, scored as `score` scores it (its variants and bases
+/// merged, the first base kept), whatever its class; `None` when the pack lacks the name.
+pub fn score_name(name: &str, ids: &[&str], pack: &Pack) -> Option<Candidate> {
+    let mut mine: Vec<&str> = ids.iter().map(|i| hash_of(i)).collect();
+    mine.sort_unstable();
+    mine.dedup();
+    let mut base: Option<&str> = None;
+    let mut hs: Vec<&str> = Vec::new();
+    for (u, stats) in pack.uniques().iter().zip(pack.unique_stats()) {
+        if u.name == name {
+            base.get_or_insert(u.base_type.as_str());
+            hs.extend(stats.iter().map(|s| hash_of(s)));
+        }
+    }
+    let base = base?;
+    hs.sort_unstable();
+    hs.dedup();
+    Some(Candidate {
+        name: name.to_string(),
+        base_type: base.to_string(),
+        agree: mine.iter().filter(|h| hs.binary_search(h).is_ok()).count(),
+        of: mine.len(),
+        own: hs.len(),
+    })
+}
+
 fn offered_of(scored: Vec<Candidate>) -> Vec<Candidate> {
     scored
         .into_iter()

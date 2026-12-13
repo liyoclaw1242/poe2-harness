@@ -230,7 +230,8 @@ pub fn filter_names() -> Vec<&'static str> {
 /// reversible in the panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ZhUniqueView {
-    /// `identified`, `chosen`, `offered` or `none`.
+    /// `identified`, `named` (0.4.1: from the zh → English name table), `chosen`, `offered` or
+    /// `none`.
     pub state: String,
     /// The English name and base searched (identified or chosen).
     pub english: Option<(String, String)>,
@@ -243,6 +244,9 @@ pub struct ZhUniqueView {
     pub candidates: Vec<appraiser_core::identify::Candidate>,
     /// U5: the name and base as copied, restored by "none of these".
     pub as_copied: (Option<String>, Option<String>),
+    /// 0.4.1 R5: the unique named from the table (the first candidate); choosing it again
+    /// returns to the named state and its name-only search.
+    pub named: Option<String>,
 }
 
 /// V1: the Search options block: everything the request sends besides the modifier rows and
@@ -862,6 +866,14 @@ impl PanelSession {
                     return PanelEffect::Nothing;
                 };
                 match u.candidates.get(*i).cloned() {
+                    Some(c) if u.named.as_deref() == Some(c.name.as_str()) => {
+                        appraiser_core::zh_intl::named_unique(&mut self.item, &mut self.opts, &c);
+                        u.state = "named".into();
+                        u.english = Some((c.name.clone(), c.base_type.clone()));
+                        u.agree = c.agree;
+                        u.of = c.of;
+                        u.own = c.own;
+                    }
                     Some(c) => {
                         appraiser_core::zh_intl::english_unique(&mut self.item, &mut self.opts, &c);
                         u.state = "chosen".into();

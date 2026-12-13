@@ -637,5 +637,6 @@
  "xr.properties": "Properties",
  "xr.property_line": "{name}: {value}",
  "xr.sockets": "Sockets: {count}",
- "xr.unidentified": "Unidentified"
+ "xr.unidentified": "Unidentified",
+ "zh.named": "Matched by name: {en}"
 }

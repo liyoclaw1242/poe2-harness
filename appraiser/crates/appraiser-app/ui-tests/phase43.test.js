@@ -18,7 +18,7 @@ const texts = (d) => walkTree(d).filter((n) => typeof n.text === "string").map((
 
 test("T2: the phase-4.3 states, lines and controls are in the rendered tree, in both languages", () => {
   const all = files();
-  assert.equal(all.length, 20);
+  assert.equal(all.length, 22);
   const gates = new Set();
   for (const [f, s] of all) {
     setStrings(s.lang, tables[s.lang]);
@@ -29,7 +29,7 @@ test("T2: the phase-4.3 states, lines and controls are in the rendered tree, in 
     for (const a of s.actions) assert.ok(acts.includes(JSON.stringify(a)), `${f}: control ${JSON.stringify(a)} missing`);
     for (const g of s.gate.split(" ")) gates.add(g);
   }
-  for (const g of ["A5", "A6", "U3", "U4", "U5", "C2", "S1", "S2", "S3"]) assert.ok(gates.has(g), `no rendered check for ${g}`);
+  for (const g of ["A5", "A6", "U3", "U4", "U5", "Z4", "C2", "S1", "S2", "S3"]) assert.ok(gates.has(g), `no rendered check for ${g}`);
 });
 
 test("A5: the matched id is not shown; S2: Search is in the top bar, the primary control", () => {
@@ -62,7 +62,7 @@ test("U5: \"none of these: search by its modifiers\" is the last choice in every
     assert.ok(texts(last).includes(tables[s.lang]["search.zh_by_mods"]), `${f}: its text`);
     seen += 1;
   }
-  assert.equal(seen, 8, "identified, offered, none and by choice, in two languages");
+  assert.equal(seen, 10, "identified, named, offered, none and by choice, in two languages");
 });
 
 test("A6: no Search where the item search would name no item; the reason is shown", () => {

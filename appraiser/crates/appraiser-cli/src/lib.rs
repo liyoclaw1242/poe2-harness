@@ -437,7 +437,7 @@ fn in_release_folder() -> bool {
     release_folder(exe.as_deref().and_then(std::path::Path::parent))
 }
 
-fn load_base_pack(dir: &Option<PathBuf>, io: &mut Io, env: &Env) -> Result<Pack, i32> {
+fn load_base_pack(dir: &Option<PathBuf>, io: &mut Io, env: &Env) -> Result<(Pack, PathBuf), i32> {
     let checkout = fallback_data_dir();
     let envdir = env.vars.get("APPRAISER_DATA_DIR").map(OsStr::new);
     let release = in_release_folder();
@@ -456,7 +456,7 @@ fn load_base_pack(dir: &Option<PathBuf>, io: &mut Io, env: &Env) -> Result<Pack,
         return Err(exit::USAGE);
     };
     match load_pack(&d) {
-        Ok((p, _)) => Ok(p),
+        Ok((p, _)) => Ok((p, d)),
         Err(e) => {
             if release {
                 say!(io.err, "error: {}", e.release_text());
@@ -475,6 +475,8 @@ struct Catalog {
     realm_ids: Option<Arc<HashSet<String>>>,
     static_entries: Option<Vec<StaticEntry>>,
     trade_items: Option<Vec<TradeItemEntry>>,
+    /// 0.4.1 R11: the zh → English unique name table from the data folder, when there is one.
+    zh_names: Option<appraiser_core::zh_intl::ZhUniqueNames>,
 }
 
 /// Loads the pack and the refreshed lists. `lang` is the copied text's language; `strict`
@@ -487,7 +489,7 @@ fn load_catalog(
     io: &mut Io,
     env: &Env,
 ) -> Result<Catalog, i32> {
-    let pob = load_base_pack(data_dir, io, env)?;
+    let (pob, pack_dir) = load_base_pack(data_dir, io, env)?;
     let now = env.clock.now_ms();
     let cache = cache_dir(env);
     let mut load_stats = |r: &str| -> Option<Vec<appraiser_core::pack::StatEntry>> {
@@ -544,12 +546,28 @@ fn load_catalog(
         ),
         None => (None, None),
     };
+    // only zh text on the international realm uses the table (Z8)
+    let zh_names = if realm == Realm::Intl && lang == Language::ZhTw {
+        match appraiser_data::load_zh_unique_names(&pack_dir) {
+            Ok(t) => t.map(|(t, _)| t),
+            Err(e) => {
+                say!(
+                    io.err,
+                    "warning: the zh unique name table is not used ({e}); uniques are identified by their modifiers"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     Ok(Catalog {
         pack,
         realm,
         realm_ids: Some(Arc::new(realm_list)),
         static_entries,
         trade_items: items,
+        zh_names,
     })
 }
 
@@ -910,9 +928,54 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
         realm == Realm::Intl,
         tw_static.as_deref(),
         catalog.static_entries.as_deref(),
+        catalog.zh_names.as_ref(),
     );
+    let named_candidates = matches!(zh, ZhResolution::NamedUnique { .. })
+        .then(|| zh_intl::unique_candidates(&item, &catalog.pack, &zh))
+        .unwrap_or_default();
     let (mut item, mut opts) = zh_intl::apply(&item, &opts, &zh);
     match &zh {
+        ZhResolution::NamedUnique { c, by_mods } => {
+            // Z4: the same line as the panel; R5: without "N of M" when no modifier agrees
+            if c.of > 0 && c.agree > 0 {
+                say!(
+                    io.err,
+                    "note: named by its name: {} (identified from {} of its {} modifiers)",
+                    c.name,
+                    c.agree,
+                    c.own
+                );
+            } else {
+                say!(io.err, "note: named by its name: {}", c.name);
+            }
+            // Z5: the modifiers point at another unique with confidence: the name wins, and
+            // the other is listed
+            if let UniqueMatch::Identified(w) = by_mods {
+                if w.name != c.name {
+                    say!(
+                        io.err,
+                        "note: its modifiers point at {} ({} of {} modifiers); the name wins. Search that one with --unique \"{}\"",
+                        w.name,
+                        w.agree,
+                        w.of,
+                        w.name
+                    );
+                }
+            }
+            // U4: --unique still picks another candidate
+            if let Some(other) = q.unique.as_deref().filter(|n| *n != c.name) {
+                match named_candidates.iter().find(|x| x.name == other) {
+                    Some(x) => zh_intl::english_unique(&mut item, &mut opts, x),
+                    None => {
+                        say!(
+                            io.err,
+                            "error: --unique {other} is not a candidate of this item"
+                        );
+                        return Err(exit::USAGE);
+                    }
+                }
+            }
+        }
         ZhResolution::Unique(UniqueMatch::Identified(c)) => say!(
             io.err,
             "note: identified as {} by {} of {} modifiers (identified from {} of its {} modifiers)",

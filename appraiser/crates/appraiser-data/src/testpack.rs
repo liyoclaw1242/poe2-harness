@@ -197,6 +197,21 @@ pub fn bases() -> Vec<BaseEntry> {
             Some("+(20-30)% to Cold Resistance"),
             0,
         ),
+        // 0.4.1 R7: the rings of F2 (Andvarius and Thief's Torment share a line)
+        base(
+            "Gold Ring",
+            "Ring",
+            &["default", "ring"],
+            Some("(6-15)% increased Rarity of Items found"),
+            20,
+        ),
+        base(
+            "Emerald Ring",
+            "Ring",
+            &["default", "ring"],
+            Some("+(120-160) to Accuracy Rating"),
+            0,
+        ),
         base(
             "Sapphire",
             "Jewel",
@@ -263,7 +278,7 @@ pub fn mini_pack() -> Pack {
 }
 
 /// B12b test uniques: the phase-2 amulet twin with its lines, a ring, and a decoy amulet that
-/// shares one line with it (synthetic; written for these tests).
+/// shares one line with it (synthetic; written for these tests); 0.4.1 adds two rings.
 pub fn uniques() -> Vec<appraiser_core::pack::UniqueEntry> {
     let u = |name: &str, base: &str, implicits: usize, lines: &[&str]| {
         appraiser_core::pack::UniqueEntry {
@@ -298,6 +313,33 @@ pub fn uniques() -> Vec<appraiser_core::pack::UniqueEntry> {
             "Sapphire Ring",
             0,
             &["+(40-60) to maximum Life"],
+        ),
+        // 0.4.1 R7: the owner's report (F2): a zh Andvarius ties with Thief's Torment on its
+        // modifiers; lines as the 1.0 pack's uniques.json gives them
+        u(
+            "Andvarius",
+            "Gold Ring",
+            1,
+            &[
+                "(6-15)% increased Rarity of Items found",
+                "(50-70)% increased Rarity of Items found",
+                "+10 to Dexterity",
+                "-20% to all Elemental Resistances",
+            ],
+        ),
+        u(
+            "Thief's Torment",
+            "Emerald Ring",
+            1,
+            &[
+                "+(120-160) to Accuracy Rating",
+                "(30-40)% increased Rarity of Items found",
+                "+(10-15)% to all Elemental Resistances",
+                "Gain 25 Life per Enemy Hit with Attacks",
+                "Can't use other Rings",
+                "Gain 15 Mana per Enemy Hit with Attacks",
+                "50% reduced Duration of Curses on you",
+            ],
         ),
     ]
 }

@@ -94,6 +94,31 @@ pub fn shown(lang: &str) -> Vec<Shown> {
         ],
         vec![json!({"action": "choose_unique", "index": 1})],
     );
+    // 0.4.1 Z4/R5: named from the table: the named unique first, "none of these" last
+    let mut a = app_intl_named(&format!("r5-un-{lang}"), lang);
+    a.open_text(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/items/zh/unique_ring_andvarius.txt"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    push(
+        "u_named",
+        "Z4",
+        "panel",
+        bridge::get_view(&a),
+        vec![
+            r(&t, "zh.named", &[("en", "Andvarius".into())]),
+            r(&t, "search.zh_by_mods", &[]),
+            "貪慾之記".into(),
+        ],
+        vec![
+            json!({"action": "choose_unique", "index": 0}),
+            json!({"action": "choose_unique", "index": 1}),
+        ],
+    );
     let mut a = app_intl_both(&format!("r5-u4-{lang}"), lang, None, None);
     a.open_text(&zh_amulet("+40 最大魔力")).unwrap();
     push(

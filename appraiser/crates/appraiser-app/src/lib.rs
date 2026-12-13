@@ -260,6 +260,9 @@ pub struct AppState {
     skeletons_logged: std::collections::HashSet<String>,
     /// B12a: the zh stackable of the open check (id route), for poe.ninja's lookup.
     zh_stack: Option<appraiser_core::zh_intl::Stackable>,
+    /// 0.4.1 R11: the zh → English unique name table from the data folder (none: the modifier
+    /// route, as in 0.4.0).
+    zh_names: Option<Arc<appraiser_core::zh_intl::ZhUniqueNames>>,
     /// SC5: "site changed" answers in a row, per kind of response.
     site_changed_run: HashMap<String, u32>,
     /// UL3: the Data line's facts (pack date, PoB commit, per-realm stat fetch time), read once
@@ -396,6 +399,7 @@ impl AppState {
             skeletons_logged: std::collections::HashSet::new(),
             site_changed_run: HashMap::new(),
             zh_stack: None,
+            zh_names: None,
             data_info: std::cell::RefCell::new(None),
             update: update::Tracker {
                 started_ms: now,
@@ -434,6 +438,23 @@ impl AppState {
             .unwrap_or_default();
         app.load_background();
         app.log(LogCategory::Settings, "started");
+        // R11: the name table is read once, at start, from the data folder beside the pack
+        if let Some(d) = app.cfg.data_dir.clone() {
+            match appraiser_data::load_zh_unique_names(&d) {
+                Ok(Some((t, _))) => {
+                    app.log(
+                        LogCategory::Settings,
+                        &format!("zh unique name table: {} entries", t.entries.len()),
+                    );
+                    app.zh_names = Some(Arc::new(t));
+                }
+                Ok(None) => {}
+                Err(e) => app.log(
+                    LogCategory::Error,
+                    &format!("zh unique name table not used: {e}"),
+                ),
+            }
+        }
         app.load_saved_build();
         app.first_launch = first_launch;
         if first_launch {
@@ -2698,6 +2719,7 @@ impl AppState {
             .and_then(|c| appraiser_data::refresh::load_static(c, "tw", now_ms).0)
             .map(|l| l.value);
         let auto_search = self.settings.auto_search;
+        let zh_names = self.zh_names.clone();
         let catalog = self.catalog(realm)?;
         let item =
             parse(text, &catalog.pack).map_err(|e| ErrorState::Unsupported(e.to_string()))?;
@@ -2709,6 +2731,7 @@ impl AppState {
             realm == Realm::Intl,
             tw_static.as_deref(),
             catalog.static_entries.as_deref(),
+            zh_names.as_deref(),
         );
         let copied_name = match (&item.name, &item.base_type) {
             (Some(n), Some(b)) => format!("{n}, {b}"),
@@ -2716,20 +2739,39 @@ impl AppState {
             (Some(n), None) => n.clone(),
             (None, None) => String::new(),
         };
+        use appraiser_core::identify::UniqueMatch;
+        use appraiser_core::zh_intl::ZhResolution;
+        let as_copied = (item.name.clone(), item.base_type.clone());
+        // Z5: the name wins over a confident modifier-route winner; both go to the log
+        let mut disagreement = None;
         let zh_view = match &zh_res {
-            appraiser_core::zh_intl::ZhResolution::Unique(m) => {
-                let ids: Vec<&str> = item
-                    .modifiers
-                    .iter()
-                    .filter_map(|x| x.stat.as_ref().map(|s| s.id.as_str()))
-                    .collect();
-                let cands = appraiser_core::identify::candidates(
-                    item.item_class.as_deref().unwrap_or(""),
-                    &ids,
-                    &catalog.pack,
-                );
-                use appraiser_core::identify::UniqueMatch;
-                let as_copied = (item.name.clone(), item.base_type.clone());
+            ZhResolution::NamedUnique { c, by_mods } => {
+                if let UniqueMatch::Identified(w) = by_mods {
+                    if w.name != c.name {
+                        disagreement = Some(format!(
+                            "zh unique named {} by its name; its modifiers point at {}",
+                            c.name, w.name
+                        ));
+                    }
+                }
+                Some(appraiser_shell::model::ZhUniqueView {
+                    state: "named".into(),
+                    english: Some((c.name.clone(), c.base_type.clone())),
+                    agree: c.agree,
+                    of: c.of,
+                    own: c.own,
+                    candidates: appraiser_core::zh_intl::unique_candidates(
+                        &item,
+                        &catalog.pack,
+                        &zh_res,
+                    ),
+                    as_copied,
+                    named: Some(c.name.clone()),
+                })
+            }
+            ZhResolution::Unique(m) => {
+                let cands =
+                    appraiser_core::zh_intl::unique_candidates(&item, &catalog.pack, &zh_res);
                 Some(match m {
                     UniqueMatch::Identified(c) => appraiser_shell::model::ZhUniqueView {
                         state: "identified".into(),
@@ -2739,6 +2781,7 @@ impl AppState {
                         own: c.own,
                         candidates: cands,
                         as_copied,
+                        named: None,
                     },
                     UniqueMatch::Offered(cs) => appraiser_shell::model::ZhUniqueView {
                         state: "offered".into(),
@@ -2753,11 +2796,13 @@ impl AppState {
                     },
                 })
             }
-            _ => None,
+            ZhResolution::Stackable(_) | ZhResolution::Untouched => None,
         };
         let zh_stack = match &zh_res {
-            appraiser_core::zh_intl::ZhResolution::Stackable(s) => Some(s.clone()),
-            _ => None,
+            ZhResolution::Stackable(s) => Some(s.clone()),
+            ZhResolution::Unique(_)
+            | ZhResolution::NamedUnique { .. }
+            | ZhResolution::Untouched => None,
         };
         let (item, opts_zh) =
             appraiser_core::zh_intl::apply(&item, &QueryOptions::default(), &zh_res);
@@ -2775,6 +2820,7 @@ impl AppState {
             zh_resolved: opts_zh.zh_resolved,
             english_type: opts_zh.english_type.clone(),
             unique_by_mods: opts_zh.unique_by_mods,
+            unique_name_only: opts_zh.unique_name_only,
             ..QueryOptions::default()
         };
         let group = item
@@ -2831,6 +2877,9 @@ impl AppState {
         if zh_stack.is_some() || zh_view.is_some() {
             session.set_copied_name(Some(copied_name.clone()));
             session.set_zh(zh_stack.is_some(), zh_view);
+        }
+        if let Some(line) = disagreement {
+            self.log(LogCategory::Price, &line);
         }
         // UL2: half or more of the counted lines not understood: the patch-day note with the
         // age of each list in use, and Update the lists for this realm

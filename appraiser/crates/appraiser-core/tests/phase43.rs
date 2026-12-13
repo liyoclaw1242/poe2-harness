@@ -365,7 +365,7 @@ fn u2_thresholds_identify_offer_and_never_guess() {
 fn u8_u9_the_zh_amulet_twin_on_intl_resolves_and_english_and_tw_are_untouched() {
     let zh_pack = testpack::mini_pack_zh().with_uniques(testpack::uniques());
     let zh = parse(&fixture("zh/unique_amulet.txt"), &zh_pack).unwrap();
-    match resolve(&zh, &zh_pack, true, None, None) {
+    match resolve(&zh, &zh_pack, true, None, None, None) {
         ZhResolution::Unique(UniqueMatch::Identified(c)) => {
             assert_eq!(
                 (c.name.as_str(), c.base_type.as_str()),
@@ -375,14 +375,14 @@ fn u8_u9_the_zh_amulet_twin_on_intl_resolves_and_english_and_tw_are_untouched() 
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        resolve(&zh, &zh_pack, false, None, None),
+        resolve(&zh, &zh_pack, false, None, None, None),
         ZhResolution::Untouched,
         "TW keeps Chinese names"
     );
     let pack = testpack::mini_pack_with_uniques();
     let en = parse(&fixture("unique_amulet.txt"), &pack).unwrap();
     assert_eq!(
-        resolve(&en, &pack, true, None, None),
+        resolve(&en, &pack, true, None, None, None),
         ZhResolution::Untouched,
         "English keeps its name"
     );
@@ -394,7 +394,7 @@ fn a1_a2_a7_stackables_by_id_and_the_three_list_cases() {
     let item = parse(&fixture("zh/currency_stack.txt"), &zh_pack).unwrap();
     let tw = testpack::static_entries("tw");
     let intl = testpack::static_entries("intl");
-    match resolve(&item, &zh_pack, true, Some(&tw), Some(&intl)) {
+    match resolve(&item, &zh_pack, true, Some(&tw), Some(&intl), None) {
         ZhResolution::Stackable(s) => {
             assert_eq!(s.id, "exalted");
             assert_eq!(s.english.as_deref(), Some("Exalted Orb"));
@@ -404,13 +404,13 @@ fn a1_a2_a7_stackables_by_id_and_the_three_list_cases() {
     }
     let lacking: Vec<_> = intl.iter().filter(|e| e.id != "exalted").cloned().collect();
     assert!(
-        matches!(resolve(&item, &zh_pack, true, Some(&tw), Some(&lacking)), ZhResolution::Stackable(s) if s.on_intl == Some(false))
+        matches!(resolve(&item, &zh_pack, true, Some(&tw), Some(&lacking), None), ZhResolution::Stackable(s) if s.on_intl == Some(false))
     );
     assert!(
-        matches!(resolve(&item, &zh_pack, true, Some(&tw), None), ZhResolution::Stackable(s) if s.on_intl.is_none() && s.english.is_none())
+        matches!(resolve(&item, &zh_pack, true, Some(&tw), None, None), ZhResolution::Stackable(s) if s.on_intl.is_none() && s.english.is_none())
     );
     assert_eq!(
-        resolve(&item, &zh_pack, true, None, Some(&intl)),
+        resolve(&item, &zh_pack, true, None, Some(&intl), None),
         ZhResolution::Untouched,
         "no TW list: NeedZhData applies"
     );

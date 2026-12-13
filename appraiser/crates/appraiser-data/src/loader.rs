@@ -185,3 +185,26 @@ pub fn write_pack_full(
     write_sorted(&dir.join("bases.json"), &bases)?;
     write_sorted(&dir.join("meta.json"), meta)
 }
+
+/// 0.4.1 R11: the zh → English unique name table, read at run time from the data folder: the
+/// pack's own folder (the release zip's `data/`), else its parent (a checkout's `data/` beside
+/// `data/generated`). `Ok(None)` when there is none (the modifier route is used, as in 0.4.0);
+/// `Err` when one is there and cannot be used.
+pub fn load_zh_unique_names(
+    pack_dir: &Path,
+) -> Result<Option<(appraiser_core::zh_intl::ZhUniqueNames, PathBuf)>, String> {
+    use appraiser_core::zh_intl::{ZhUniqueNames, ZH_UNIQUE_NAMES_FILE};
+    let candidates = std::iter::once(pack_dir.join(ZH_UNIQUE_NAMES_FILE))
+        .chain(pack_dir.parent().map(|p| p.join(ZH_UNIQUE_NAMES_FILE)));
+    for path in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        return ZhUniqueNames::from_json(&text)
+            .map(|t| Some((t, path.clone())))
+            .map_err(|e| format!("{}: {e}", path.display()));
+    }
+    Ok(None)
+}

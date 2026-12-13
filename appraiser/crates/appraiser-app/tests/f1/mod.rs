@@ -226,6 +226,50 @@ pub fn app_intl_both(
     )
 }
 
+/// 0.4.1: an intl app like [`app_intl_both`] whose data folder also holds the fixture zh unique
+/// name table (no network).
+pub fn app_intl_named(name: &str, lang: &str) -> AppState {
+    static D: OnceLock<PathBuf> = OnceLock::new();
+    let named = D
+        .get_or_init(|| {
+            let d = tmp("pack-named");
+            for f in appraiser_data::PACK_FILES {
+                std::fs::copy(data_dir().join(f), d.join(f)).unwrap();
+            }
+            std::fs::copy(
+                fixtures().join("zh/unique_names.json"),
+                d.join("unique_names_zh_tw.json"),
+            )
+            .unwrap();
+            d
+        })
+        .clone();
+    let settings_dir = tmp(&format!("{name}-{lang}-settings"));
+    let cache = tmp(&format!("{name}-{lang}-cache"));
+    let mut s = Settings {
+        ui_language: lang.into(),
+        ..Settings::default()
+    };
+    s.leagues.insert("intl".into(), L.into());
+    settings::save(&settings_dir, &s).unwrap();
+    refreshed(&cache, "intl");
+    refreshed(&cache, "tw");
+    AppState::new(
+        AppConfig {
+            settings_dir,
+            cache_dir: Some(cache),
+            data_dir: Some(named),
+            transport: no_net(),
+            clock: Arc::new(SystemClock),
+            trade_base: None,
+            ninja_base: None,
+            release: Default::default(),
+            engine: None,
+        },
+        Box::new(FakePlatform::default()),
+    )
+}
+
 /// The cache folder of an app made by [`app_intl_both`] or [`app_in`].
 pub fn cache_of(name: &str, lang: &str) -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("f1-{name}-{lang}-cache"))

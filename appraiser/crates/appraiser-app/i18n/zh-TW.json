@@ -637,5 +637,6 @@
  "xr.properties": "屬性",
  "xr.property_line": "{name}：{value}",
  "xr.sockets": "插槽：{count}",
- "xr.unidentified": "未鑑定"
+ "xr.unidentified": "未鑑定",
+ "zh.named": "依名稱對照：{en}"
 }

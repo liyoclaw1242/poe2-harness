@@ -669,6 +669,20 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
     // B12b U3–U5: the tool's conclusion, visible and reversible
     if let Some(u) = &so.zh_unique {
         let text = match (u.state.as_str(), &u.english) {
+            // 0.4.1 Z4, R5: named from the table; "N of M" only when a modifier agrees
+            ("named", Some((name, _))) if u.of == 0 || u.agree == 0 => {
+                t(lang, &Msg::new("zh.named").p("en", name))
+            }
+            ("named", Some((name, _))) => format!(
+                "{} {}",
+                t(lang, &Msg::new("zh.named").p("en", name)),
+                t(
+                    lang,
+                    &Msg::new("search.zh_evidence")
+                        .p("agree", u.agree)
+                        .p("own", u.own),
+                ),
+            ),
             ("identified" | "chosen", Some((name, _))) => format!(
                 "{} {}",
                 t(
