@@ -29,6 +29,12 @@ REPO = WORKSPACE.parent
 TAG_PREFIX = "appraiser-v"
 EXES = ["appraiser-tray", "appraiser"]
 PACK_FILES = ["bases.json", "meta.json", "mods.json", "stats.json", "uniques.json"]
+# 0.4.1 R11: the zh -> English unique name table (poe2db, CC BY-NC-SA 3.0), read at run time from
+# the zip's data/ folder; it ships from the repository's appraiser/data/ with its NOTICE in
+# THIRD-PARTY-NOTICES.txt
+ZH_NAMES = "unique_names_zh_tw.json"
+ZH_NAMES_SRC = WORKSPACE / "data" / ZH_NAMES
+ZH_NAMES_NOTICE = WORKSPACE / "data" / "NOTICE"
 DOCS = ["README.txt", "CHANGELOG.md", "LICENSE", "PRIVACY.md", "THIRD-PARTY-NOTICES.txt"]
 # RL4/RL6: build-machine paths that must not be in anything shipped
 FORBIDDEN = ["D:\\a\\", "C:\\Users\\", "/Users/", "/home/"]
@@ -138,6 +144,7 @@ def expected_entries(version, platform, exe_suffix):
     names = [root + e + exe_suffix for e in EXES]
     names += [root + d for d in DOCS]
     names += [root + "data/" + f for f in PACK_FILES]
+    names.append(root + "data/" + ZH_NAMES)
     return root, sorted(names)
 
 
@@ -303,8 +310,9 @@ def cmd_notices(a):
         "THIRD-PARTY NOTICES",
         "===================",
         "",
-        "appraiser ships data generated from Path of Building Community (PoE2) and is built",
-        "with the Rust crates listed below. Their licences follow.",
+        "appraiser ships data generated from Path of Building Community (PoE2), a table of",
+        "Traditional Chinese unique item names from poe2db.tw (section 5), and is built with the",
+        "Rust crates listed below. Their licences follow.",
         "",
         "1. Path of Building Community (PathOfBuilding-PoE2), MIT licence",
         "-----------------------------------------------------------------",
@@ -339,6 +347,9 @@ def cmd_notices(a):
               "-------------------------------------------------------------------------------", ""]
     for title, text in engine_notices(a.pob, meta):
         lines += [title, "", text, "", "-" * 72, ""]
+    lines += ["5. Data source: poe2db.tw (data/" + ZH_NAMES + ")",
+              "-" * 51, "",
+              ZH_NAMES_NOTICE.read_text(encoding="utf-8").replace("\r\n", "\n").strip(), ""]
     # every crate's licence has a full text: all identifiers of an AND expression, at least one
     # alternative of an OR expression (the one the crate is used under)
     ids = sorted({i for p in pkgs for i in spdx_ids(p.get("license"))})
@@ -379,6 +390,7 @@ def cmd_assemble(a):
         sources.append((docs[name], root + name))
     for f in PACK_FILES:
         sources.append((Path(a.data) / f, root + "data/" + f))
+    sources.append((ZH_NAMES_SRC, root + "data/" + ZH_NAMES))
     engine = Path(a.engine)
     for p in sorted(engine.rglob("*")):
         if p.is_file():
@@ -456,6 +468,10 @@ def cmd_check(a):
                 errors.append(f"meta.json pob_commit {meta.get('pob_commit')} is not the pin {a.pob_commit}")
             if meta.get("schema_version") != schema_version():
                 errors.append(f"meta.json schema_version {meta.get('schema_version')} is not SCHEMA_VERSION {schema_version()}")
+        if root + "data/" + ZH_NAMES in names:
+            t = json.loads(z.read(root + "data/" + ZH_NAMES))
+            if not (t.get("source") and t.get("licence") and t.get("entries")):
+                errors.append(f"data/{ZH_NAMES}: no source, licence or entries")
         for n in names:
             # RL4/RL6: both exes and every text file; the pack is data generated here, checked too
             hits = forbidden_hits(z.read(n))

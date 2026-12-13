@@ -3,6 +3,20 @@
 每個版本先寫繁體中文，再寫英文。發行說明就是該版本的這一段。
 Each version is written in Traditional Chinese first, then in English. A release's notes are its entry here.
 
+## 0.4.1
+
+國際服、遊戲用繁體中文時，傳奇物品改用名稱對照查價；聯盟清單在啟動時自動更新一次。
+
+On the international realm with the game in Traditional Chinese, uniques are now priced by their name; the league list is refreshed once at start.
+
+- 繁體中文的已鑑定傳奇在國際服先依名稱對照表（取自 poe2db.tw，CC BY-NC-SA 3.0，放在 data 資料夾）找出英文名稱，只以名稱搜尋，不再要你從候選中挑選。面板顯示「依名稱對照：（英文名稱）」；「選擇其他」與「都不是」照舊可用。若詞綴明確指向另一件傳奇，仍以名稱為準，另一件列在候選第二位。對照表中沒有的名稱照舊依詞綴辨識。
+- 啟動約 5 秒後，若已選聯盟，會向交易網站取得一次聯盟清單，讓新聯盟（例如 1.0 的聯盟）出現。可在設定取消勾選「啟動時更新聯盟清單」。第一次啟動（尚未選聯盟）時照舊不送任何請求。
+- 若已選聯盟不在最新清單中，設定視窗與下一次查價會提示「已選聯盟「…」已不在最新清單，請到設定選新聯盟」；程式不會自動更換聯盟。
+
+- A Traditional Chinese unique on the international realm is first looked up in a name table (from poe2db.tw, CC BY-NC-SA 3.0, in the data folder) and searched by its English name only, instead of asking you to pick among candidates. The panel says "Matched by name: (English name)"; "choose another" and "none of these" still work. If its modifiers point at another unique with confidence, the name still wins and the other is listed second. A name the table lacks is identified by its modifiers as before.
+- About 5 s after start, when a league is chosen, the league list is fetched once from the trade site so a new league (such as 1.0's) appears. Untick "Refresh the league list at start" in the settings to turn it off. The first start (no league chosen yet) still sends nothing.
+- When the chosen league is not in the fresh list, the settings window and the next check say "The chosen league “…” is no longer in the latest list; choose a new league in the settings"; the league is never changed by itself.
+
 ## 0.4.0
 
 改用 Path of Building 1.0 的遊戲資料（PoB 0.25.0，76a451c47）：物品基底、詞綴、傳奇與物品比較都依 1.0 計算。

@@ -8,7 +8,7 @@ appraiser 是在你自己的電腦上執行的查價工具。它沒有自己的�
 
 | 主機 | 何時連線 | 對方收到什麼 |
 |---|---|---|
-| 交易網站：`www.pathofexile.com`（國際服）或 `pathofexile.tw`（台服） | 你查價、按「搜尋」、更新聯盟或資料清單時 | 你要求的物品搜尋條件（例如詞綴與數值範圍）與聯盟名稱，以及程式的 User-Agent（`poe2-harness-appraiser/版本`） |
+| 交易網站：`www.pathofexile.com`（國際服）或 `pathofexile.tw`（台服） | 你查價、按「搜尋」、更新聯盟或資料清單時；以及啟動約 5 秒後取得一次聯盟清單（只在已選聯盟時；可在設定取消勾選「啟動時更新聯盟清單」關閉） | 你要求的物品搜尋條件（例如詞綴與數值範圍）與聯盟名稱，以及程式的 User-Agent（`poe2-harness-appraiser/版本`） |
 | `poe.ninja` | 查價時（只在國際服） | 要查的聯盟與物品種類，以及 User-Agent |
 | `api.github.com` | 檢查更新：啟動 30 秒後，之後每天最多一次；或你在系統匣選單按「檢查更新」 | 只有一個讀取發行清單的請求與 User-Agent（以及上次回應的 ETag，用來判斷有沒有變動）。不含任何關於你或你電腦的資料 |
 | `github.com` 與 GitHub 的下載主機 | 只有在你按「開啟下載頁面」、「所有版本」或「回報問題」時，由**你的瀏覽器**開啟 | 與一般瀏覽網頁相同；程式本身不會從這些主機下載任何東西 |
@@ -33,7 +33,7 @@ The app connects only to the hosts below, and each receives only what is listed:
 
 | Host | When | What it receives |
 |---|---|---|
-| Trade site: `www.pathofexile.com` (international) or `pathofexile.tw` (Taiwan) | When you check a price, press Search, or refresh the league or data lists | The item search you asked for (for example modifiers and value ranges) and the league, plus the app's User-Agent (`poe2-harness-appraiser/version`) |
+| Trade site: `www.pathofexile.com` (international) or `pathofexile.tw` (Taiwan) | When you check a price, press Search, or refresh the league or data lists; and once about 5 s after start for the league list (only when a league is chosen; untick "Refresh the league list at start" in the settings to turn it off) | The item search you asked for (for example modifiers and value ranges) and the league, plus the app's User-Agent (`poe2-harness-appraiser/version`) |
 | `poe.ninja` | When you check a price (international realm only) | The league and the kind of item looked up, plus the User-Agent |
 | `api.github.com` | The update check: 30 s after start and then at most once a day, or when you choose "Check for updates" in the tray menu | One request for the release list with the User-Agent (and the ETag of the last answer, to tell whether it changed). Nothing about you or your computer |
 | `github.com` and GitHub's download hosts | Only when you press "Open the download page", "All versions" or "Report a problem", opened by **your browser** | The same as visiting any web page; the app itself downloads nothing from them |

@@ -48,8 +48,20 @@ site's own stat list, and the Traditional Chinese item-class names off the TW si
 ## Game data
 
 Path of Exile item, modifier and stat data is (c) Grinding Gear Games. The repository commits none
-of it beyond the hand-written test mini pack in `crates/appraiser-data/src/testpack.rs`. This project
+of it beyond the hand-written test mini pack in `crates/appraiser-data/src/testpack.rs` and one data
+table, `data/unique_names_zh_tw.json` (see "Traditional Chinese unique names" below). This project
 is not affiliated with or endorsed by Grinding Gear Games.
+
+## Traditional Chinese unique names (poe2db.tw)
+
+`data/unique_names_zh_tw.json` pairs the Traditional Chinese name and base of each unique with its
+English name. Source: https://poe2db.tw/tw/Unique_item, fetched 2026-12-13; licence CC BY-NC-SA 3.0
+(https://creativecommons.org/licenses/by-nc-sa/3.0/), not the repository's MIT licence;
+non-commercial use only. The names are Grinding Gear Games' in-game text, collected by poe2db. The
+table is built by `tools/extract_zh_unique_names.py` from a saved copy of the page (it fetches
+nothing), ships in the release zip's `data/` folder beside the pack, and is read at run time; it is
+not compiled into the programs. Its notice is `data/NOTICE`, and the release's
+THIRD-PARTY-NOTICES.txt carries it.
 
 ## Direct dependencies
 

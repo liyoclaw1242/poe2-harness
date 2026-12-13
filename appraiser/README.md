@@ -597,7 +597,7 @@ challenge or block.
   fetched at start-up.
 - Requests are anonymous: no login, no OAuth, and no cookies are sent or stored (no cookie store
   exists). The tool never uses POESESSID or any other session id.
-- Every request carries exactly the User-Agent `poe2-harness-appraiser/0.4.0` (the crate version follows
+- Every request carries exactly the User-Agent `poe2-harness-appraiser/0.4.1` (the crate version follows
   the product name; no other token).
 - Rate limiting follows the `X-Rate-Limit-Policy`, `X-Rate-Limit-Rules`, `X-Rate-Limit-<rule>`
   and `X-Rate-Limit-<rule>-State` headers the site sends, keeps one request per window free for
@@ -629,3 +629,11 @@ challenge or block.
 The data pack (`data/generated/`) is generated locally from `vendor/PathOfBuilding-PoE2` and is
 never committed. Game data belongs to Grinding Gear Games. Tests use a small hand-written mini pack
 and synthetic item texts. See `NOTICE.md` for credits and licences.
+
+Data source: `data/unique_names_zh_tw.json` pairs the Traditional Chinese name and base of each
+unique with its English name. It comes from [poe2db.tw](https://poe2db.tw/tw/Unique_item) (fetched
+2026-12-13; licence CC BY-NC-SA 3.0, not the repository's MIT licence; the names are Grinding Gear
+Games' in-game text, collected by poe2db; see `data/NOTICE`). It is built by
+`tools/extract_zh_unique_names.py` from a saved copy of the page (no fetch), ships in the release
+zip's `data/` folder and is read at start from the data folder; without it, a unique copied in
+Traditional Chinese on the international realm is identified by its modifiers as before.

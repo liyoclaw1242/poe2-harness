@@ -49,7 +49,8 @@ api.github.com（檢查更新），以及你自己按下按鈕時，由瀏覽器
 詳細內容請看同一資料夾中的 PRIVACY.md。
 
 其他檔案：CHANGELOG.md（更新紀錄）、LICENSE（本程式授權）、
-THIRD-PARTY-NOTICES.txt（Path of Building 資料與所用 Rust 套件的授權）。
+THIRD-PARTY-NOTICES.txt（Path of Building 資料、poe2db.tw 的傳奇中文名稱對照表 data/unique_names_zh_tw.json
+與所用 Rust 套件的授權）。
 本工具與 Grinding Gear Games 無關，亦未獲其認可。
 
 
@@ -106,5 +107,6 @@ when you press a button. It never sends account data, uses no cookies and has no
 See PRIVACY.md in this folder for the details.
 
 Other files: CHANGELOG.md (changes), LICENSE (this program's licence),
-THIRD-PARTY-NOTICES.txt (licences of the Path of Building data and the Rust crates used).
+THIRD-PARTY-NOTICES.txt (licences of the Path of Building data, the poe2db.tw table of Chinese
+unique names in data/unique_names_zh_tw.json, and the Rust crates used).
 This tool is not affiliated with or endorsed by Grinding Gear Games.

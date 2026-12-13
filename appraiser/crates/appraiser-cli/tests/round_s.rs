@@ -240,6 +240,8 @@ fn rl4_rl6_the_zip_check_on_a_stand_in_zip() {
         "PRIVACY.md",
         "THIRD-PARTY-NOTICES.txt",
         "data/meta.json",
+        // 0.4.1 R11: the zh unique name table ships in data/
+        "data/unique_names_zh_tw.json",
         "engine/manifest.xml",
         "engine/harness/rpc.lua",
         "engine/runtime/lua/dkjson.lua",
