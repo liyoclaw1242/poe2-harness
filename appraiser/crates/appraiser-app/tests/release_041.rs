@@ -274,6 +274,29 @@ fn tz9_a_name_only_unique_asks_poe_ninja_by_its_name_with_no_base() {
 }
 
 #[test]
+fn tz10_the_named_unique_with_no_modifier_matched_shows_no_n_of_m_on_its_button() {
+    let m = trade(LEAGUES);
+    let s = Setup {
+        table: true,
+        auto_leagues: false,
+        ..Default::default()
+    };
+    let mut a = app("tz10", s, Some(m.url()), FakeClock::new(NOW));
+    // the ring with its modifier lines removed: named by its name alone, nothing to agree
+    let ring: String = zh_ring()
+        .lines()
+        .filter(|l| !(l.contains('%') || l.starts_with('+')))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    a.open_text(&ring).unwrap();
+    settle(&mut a);
+    let u = bridge::get_view(&a)["search"]["zh_unique"].clone();
+    assert_eq!(u["state"], "named", "{u}");
+    let first = u["choices"][0]["text"].as_str().unwrap();
+    assert_eq!(first, "Andvarius", "{u}");
+}
+
+#[test]
 fn tz8b_without_the_table_in_the_data_folder_the_ring_is_offered_as_in_0_4_0() {
     let m = trade(LEAGUES);
     let s = Setup {

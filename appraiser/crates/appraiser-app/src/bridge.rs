@@ -707,10 +707,22 @@ fn search_json(so: &SearchOptionsView, class_text: Option<&str>, lang: &str) -> 
             .candidates
             .iter()
             .enumerate()
-            .map(|(i, c)| json!({
-                "index": i,
-                "text": t(lang, &Msg::new("search.zh_candidate").p("name", &c.name).p("agree", c.agree).p("of", c.of)),
-            }))
+            .map(|(i, c)| {
+                // 0.4.1 R5: the named unique with no modifier agreeing shows no "N of M"
+                let text =
+                    if u.named.as_deref() == Some(c.name.as_str()) && (c.of == 0 || c.agree == 0) {
+                        c.name.clone()
+                    } else {
+                        t(
+                            lang,
+                            &Msg::new("search.zh_candidate")
+                                .p("name", &c.name)
+                                .p("agree", c.agree)
+                                .p("of", c.of),
+                        )
+                    };
+                json!({ "index": i, "text": text })
+            })
             .collect();
         // U5: always offered, in every state
         choices.push(json!({
