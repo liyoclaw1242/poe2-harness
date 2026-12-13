@@ -184,3 +184,51 @@ The fetch is submitted on the first tick at least 5 s after start, from the time
 **Nits recorded.**
 - 死亡之聲 maps to two uniques, so the name-alone fallback skips it, correctly.
 - Two entries are untranslated on poe2db (Vow of Noama, Horns of Bynden). They are kept; they match only if the client text is English, which is harmless.
+
+## Implementation notes (2026-12-14)
+
+**What was built.** The review's revisions were followed where they differ from the plan.
+- Table: `appraiser/tools/extract_zh_unique_names.py` reads the saved page and a pack, matches normalised slugs (R1), stores the pack's spelling, and writes `appraiser/data/unique_names_zh_tw.json` (`source`, `fetched` 2026-12-13, `licence`, `entries`). Its notice is `appraiser/data/NOTICE`. The table is not compiled in (R11).
+- Core: `ZhUniqueNames` (`from_json`, `lookup`: the pair first, then the name alone only when it has one entry). `resolve` gains `names` (R6). `ZhResolution::NamedUnique { c, by_mods }` (R4). `score_name` gives `agree`/`of`/`own`. `QueryOptions::unique_name_only` drops `type` (R2). `unique_candidates` puts the named unique first, then the modifier winner, then the rest, at most `MAX_OFFERED` (R5).
+- Loading: `appraiser_data::load_zh_unique_names` reads the file from the pack's folder (the zip's `data/`), else from its parent (a checkout's `data/` beside `data/generated`). An absent file means the modifier route. A broken file is logged and the modifier route is used.
+- Tray: the table is read once at start. The panel state is `named`. The text is 「依名稱對照：{en}」, with "N of M" only when `of > 0 && agree > 0`. Choosing the named candidate again goes back to `named` and its name-only search. Z5 is logged. Every match site is explicit, and `bridge.rs` handles `named`.
+- CLI: prints `note: named by its name: …`. On Z5 it also names the other unique. `--unique` can still pick another candidate.
+- Leagues: one `Job::Leagues` from `tick` at the first tick 5 s or more after start. It is gated by `cfg.release.auto_leagues` (set only in `main.rs`, beside `unattended`), by the `league_refresh` setting (default on; the checkbox under the league field) and by a saved league. A fresh list without the saved league sets `league_saved_missing` in the settings view and adds a note once on the next check. The league is never changed. The notice clears when another league is chosen or a later list has it.
+- Release: `release.py` assembles and checks `data/unique_names_zh_tw.json`, and puts its notice in THIRD-PARTY-NOTICES as section 5. PRIVACY, NOTICE.md (the former line 50), README, release README.txt, the CHANGELOG and the version (0.4.1) are updated.
+
+**Tests.**
+| Id | Where |
+|---|---|
+| tz1–tz6, tz2b | `appraiser-core/tests/zh_names.rs` |
+| tz7, tz7b | `appraiser-cli/tests/zh_names.rs` |
+| tz8, tz8b (panel), tl1, tl1b, tl2, tl3, tl4 | `appraiser-app/tests/release_041.rs` |
+| Settings checkbox and notice render | `ui-tests/release041.test.js` |
+| The named view | `r5` (phase43.test.js: 22 views; the U5 count goes from 8 to 10) |
+
+Fixtures: `tests/fixtures/items/zh/unique_ring_andvarius.txt` and `tests/fixtures/zh/unique_names.json`. R7's rings are in `testpack.rs`.
+
+Final run: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace`: 116 targets, 799 passed, 0 failed, 3 ignored. The UI tests (node) ran inside `tauri_gates` ui2.
+
+**Red on 0.4.0.** Run in a separate worktree at 5000e11 with only the new test files copied in.
+
+| Test | Result on 0.4.0 | Why |
+|---|---|---|
+| tz1, tz2, tz2b, tz3–tz6 | red (compile) | `ZhUniqueNames`, `unique_candidates` and `NamedUnique` are missing; `resolve` takes 5 arguments |
+| tz7 | red (behaviour) | "this unique was not recognised; searching by its modifiers": no `name` in the query |
+| tz7b (guard) | red | old `testpack` has no Andvarius, so the item was not offered (`exit 0`, not 2). With this round's testpack it passes. |
+| tz8, tz8b, tl1–tl4 | red (compile) | `ReleaseConfig::auto_leagues` and `Settings::league_refresh` are missing |
+
+Guards tz3/tz5/tl3/tl4 share their file with compile-red tests, so they could not run on 0.4.0 on their own.
+
+**Generator counts** (saved page, 1.0 pack 76a451c47):
+- 507 links and 507 entries; no pair was dropped as ambiguous.
+- 421 entries name a pack unique.
+- Pack coverage is 421 of 433. The 12 missing are Aerisvane's Wings, Blessed Bonds, Forbidden Gaze, Guiding Palm, Infernoclasp, Kingsguard, Merit of Service, The Dancing Mirage, The Deepest Tower, The Road Warrior, The Wailing Wall and Wylund's Stake.
+- 86 entries are not in the pack. They keep the slug's spelling and are unused at run time.
+- Intl trade unique names: 505 of 523 covered.
+
+**Deviations.**
+- The start-fetch flag lives in `cfg.release.auto_leagues` (`ReleaseConfig`, beside `unattended`), not as a new top-level `cfg.auto_leagues`. This avoids touching 22 `AppConfig` literals. The behaviour is the same.
+- The table is also found in the pack folder's parent, so a checkout run with `data/generated` uses `appraiser/data/`.
+- The panel's choice of the named candidate after another candidate is answered from the search cache, because it is the same name-only body.
+- The new constant is `LEAGUES_START_DELAY_MS = 5_000`. No existing constant changed.
