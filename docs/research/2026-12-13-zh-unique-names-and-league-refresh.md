@@ -232,3 +232,21 @@ Guards tz3/tz5/tl3/tl4 share their file with compile-red tests, so they could no
 - The table is also found in the pack folder's parent, so a checkout run with `data/generated` uses `appraiser/data/`.
 - The panel's choice of the named candidate after another candidate is answered from the search cache, because it is the same name-only body.
 - The new constant is `LEAGUES_START_DELAY_MS = 5_000`. No existing constant changed.
+
+## Code review (0.4.1)
+
+Seven findings on 5000e11..db54e2a. Each fix has a test. "Red" means the test failed with only the fix's `src` files stashed, and passed again once they were restored.
+
+| # | Finding | What was done | Test, red before the fix |
+|---|---|---|---|
+| 1 | A named unique drops `type` from the trade query, but poe.ninja was still asked with the pack's first base. The right line could be missed, or the wrong base's line priced. | `PanelSession::open_plan` asks poe.ninja with no base when the session searches by name only (`unique_name_only`). The app's open and unique-change paths use it. The CLI skips the base filter in the same case (`Prepared::name_only`). | tz9 (`release_041.rs`): red, "poe.ninja has no price for this unique" for a line on another base |
+| 2 | The named unique's candidate button read "(0 of 0 modifiers)". | `bridge.rs` shows the bare name on the named candidate's button when no modifier agrees, as `zh.named` does. | tz10: red, `"Andvarius (0 of 0 modifiers)"` |
+| 3 | A name-alone table hit (the base is not the table's) named a unique even when the modifiers confidently identified another one. | `ZhUniqueNames::lookup_by` also reports whether the pair matched. A name-alone hit now yields to a modifier route that `Identified` a different unique. A pair hit still wins, as in tz6. | tz12 (`appraiser-core/tests/zh_names.rs`): red, `NamedUnique` "Decoy Choir" instead of `Identified` Hollow Choir |
+| 4 | The parent-folder fallback for the table applied to any folder, and `--data-dir data` read the current folder. | The pack folder is made absolute first. The parent is read only when the pack folder is `generated` inside a folder named `data`. | tz11 (`appraiser-data/tests/zh_names_dir.rs`, a binary of its own because it changes the current folder): red on both the other-parent case and the relative `data` case |
+| 5 | With `--unique Other` on a named item, the CLI still printed "named by its name: X". | With an override, the CLI prints "its name names X; searched as Y (base) as chosen with --unique", and nothing else. | tz7c (`appraiser-cli/tests/zh_names.rs`): red, "named by its name: Andvarius" |
+| 6 | The `lg.saved_missing` notice cleared on any change of league. | The notice now clears only when the new league is in the stored list. Otherwise it names the new league, in the settings view and in the next check's note. | tl2c: red, the notice was null after a typed unlisted league |
+| 7 | `help.league` described the 0.4.0 behaviour. | The en and zh-TW texts now cover the start fetch, its setting, and the typed unlisted league: it is kept, but checks stop until a league is chosen from the list. Both languages say the same. | none (text only) |
+
+No vendor files or existing constants changed, and every test is offline. The core test from finding 3 was first named tz7, which clashed with the CLI's tz7, so it was renamed tz12.
+
+Final run: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace`: 117 targets, 805 passed, 0 failed, 3 ignored. That is six new tests (tz7c, tz9, tz10, tz11, tz12, tl2c) and one new target. The UI tests ran inside `tauri_gates`.
