@@ -187,15 +187,22 @@ pub fn write_pack_full(
 }
 
 /// 0.4.1 R11: the zh → English unique name table, read at run time from the data folder: the
-/// pack's own folder (the release zip's `data/`), else its parent (a checkout's `data/` beside
-/// `data/generated`). `Ok(None)` when there is none (the modifier route is used, as in 0.4.0);
-/// `Err` when one is there and cannot be used.
+/// pack's own folder (the release zip's `data/`), else, in a checkout's layout only (the pack in
+/// `data/generated`), the `data/` folder above it. A relative pack folder is made absolute first,
+/// so no other folder (such as the current one) is ever read. `Ok(None)` when there is none
+/// (the modifier route is used, as in 0.4.0); `Err` when one is there and cannot be used.
 pub fn load_zh_unique_names(
     pack_dir: &Path,
 ) -> Result<Option<(appraiser_core::zh_intl::ZhUniqueNames, PathBuf)>, String> {
     use appraiser_core::zh_intl::{ZhUniqueNames, ZH_UNIQUE_NAMES_FILE};
+    let pack_dir =
+        std::path::absolute(pack_dir).map_err(|e| format!("{}: {e}", pack_dir.display()))?;
+    let checkout_data = Some(pack_dir.as_path())
+        .filter(|d| d.file_name().is_some_and(|n| n == "generated"))
+        .and_then(Path::parent)
+        .filter(|p| p.file_name().is_some_and(|n| n == "data"));
     let candidates = std::iter::once(pack_dir.join(ZH_UNIQUE_NAMES_FILE))
-        .chain(pack_dir.parent().map(|p| p.join(ZH_UNIQUE_NAMES_FILE)));
+        .chain(checkout_data.map(|p| p.join(ZH_UNIQUE_NAMES_FILE)));
     for path in candidates {
         if !path.is_file() {
             continue;
