@@ -52,18 +52,23 @@ impl ZhUniqueNames {
     /// Z3.1: the English name of a zh name and base; without a pair hit, of the name alone when
     /// the table holds exactly one entry for it.
     pub fn lookup(&self, zh_name: &str, zh_base: Option<&str>) -> Option<&str> {
+        self.lookup_by(zh_name, zh_base).map(|(en, _)| en)
+    }
+
+    /// `lookup`, also telling whether the pair matched (`true`) or the name alone (`false`).
+    pub fn lookup_by(&self, zh_name: &str, zh_base: Option<&str>) -> Option<(&str, bool)> {
         if let Some(b) = zh_base {
             if let Some(e) = self
                 .entries
                 .iter()
                 .find(|e| e.zh_name == zh_name && e.zh_base == b)
             {
-                return Some(&e.en_name);
+                return Some((&e.en_name, true));
             }
         }
         let mut named = self.entries.iter().filter(|e| e.zh_name == zh_name);
         match (named.next(), named.next()) {
-            (Some(e), None) => Some(&e.en_name),
+            (Some(e), None) => Some((&e.en_name, false)),
             _ => None,
         }
     }
@@ -117,11 +122,16 @@ pub fn resolve(
             return ZhResolution::Untouched;
         }
         let by_mods = identify_unique(item, pack);
-        // Z3: a name hit that names a pack unique; otherwise the modifier route, unchanged
+        // Z3: a name hit that names a pack unique; otherwise the modifier route, unchanged.
+        // A hit on the name alone (the base not the table's) yields to a modifier route that
+        // confidently identifies a different unique.
         let named = names
             .zip(item.name.as_deref())
-            .and_then(|(t, n)| t.lookup(n, item.base_type.as_deref()))
-            .and_then(|en| score_name(en, &stat_ids(item), pack));
+            .and_then(|(t, n)| t.lookup_by(n, item.base_type.as_deref()))
+            .filter(|(en, by_pair)| {
+                *by_pair || !matches!(&by_mods, UniqueMatch::Identified(w) if w.name != *en)
+            })
+            .and_then(|(en, _)| score_name(en, &stat_ids(item), pack));
         return match named {
             Some(c) => ZhResolution::NamedUnique { c, by_mods },
             None => ZhResolution::Unique(by_mods),

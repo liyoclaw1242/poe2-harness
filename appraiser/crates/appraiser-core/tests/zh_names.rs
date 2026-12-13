@@ -219,3 +219,22 @@ fn tz6_the_name_wins_over_a_confident_modifier_winner_which_is_listed_next() {
     let q = build_query(&it, &opts).unwrap();
     assert_eq!(q.body["query"]["name"], "Decoy Choir");
 }
+
+#[test]
+fn tz7_a_name_alone_hit_yields_to_a_confident_different_modifier_winner() {
+    let pack = zh_pack();
+    let item = parse(&read("tests/fixtures/items/zh/unique_amulet.txt"), &pack).unwrap();
+    // the base is not the table's: only the name matches, and it names Decoy Choir while the
+    // modifiers identify Hollow Choir with confidence -> the modifier route's result
+    let names = table_of(&[("空洞聖歌", "另一個基底", "Decoy Choir")]);
+    match resolve(&item, &pack, true, None, None, Some(&names)) {
+        ZhResolution::Unique(UniqueMatch::Identified(c)) => assert_eq!(c.name, "Hollow Choir"),
+        other => panic!("{other:?}"),
+    }
+    // the name alone naming the same unique the modifiers identify still names it
+    let names = table_of(&[("空洞聖歌", "另一個基底", "Hollow Choir")]);
+    assert!(matches!(
+        resolve(&item, &pack, true, None, None, Some(&names)),
+        ZhResolution::NamedUnique { ref c, .. } if c.name == "Hollow Choir"
+    ));
+}
