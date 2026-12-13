@@ -1,0 +1,2542 @@
+{
+ "source": "https://poe2db.tw/tw/Unique_item",
+ "fetched": "2026-12-13",
+ "licence": "CC BY-NC-SA 3.0",
+ "entries": [
+  {
+   "zh_name": "源於永恆",
+   "zh_base": "宏偉腿甲",
+   "en_name": "Ab Aeterno"
+  },
+  {
+   "zh_name": "深淵之喚",
+   "zh_base": "巨靈巨盔",
+   "en_name": "Abyssus"
+  },
+  {
+   "zh_name": "艾多尼亞的自負",
+   "zh_base": "虹吸法杖",
+   "en_name": "Adonia's Ego"
+  },
+  {
+   "zh_name": "幻芒聖盾",
+   "zh_base": "神化紋章盾",
+   "en_name": "Aegis Aurora"
+  },
+  {
+   "zh_name": "力抗黑暗",
+   "zh_base": "時迭鑽石",
+   "en_name": "Against the Darkness"
+  },
+  {
+   "zh_name": "艾格納",
+   "zh_base": "吸血長劍",
+   "en_name": "Agnar"
+  },
+  {
+   "zh_name": "艾寇的答案",
+   "zh_base": "屏障細杖",
+   "en_name": "Akos Answer"
+  },
+  {
+   "zh_name": "神諭",
+   "zh_base": "家徽紋章盾",
+   "en_name": "Alkem Eira"
+  },
+  {
+   "zh_name": "極地之嗥",
+   "zh_base": "羽毛便帽",
+   "en_name": "Alpha's Howl"
+  },
+  {
+   "zh_name": "阿莫爾．曼德拉戈拉",
+   "zh_base": "變形魔符",
+   "en_name": "Amor Mandragora"
+  },
+  {
+   "zh_name": "先祖鋼弩",
+   "zh_base": "穿刺十字弓",
+   "en_name": "Ancestral Arbalest"
+  },
+  {
+   "zh_name": "貪慾之記",
+   "zh_base": "金光戒指",
+   "en_name": "Andvarius"
+  },
+  {
+   "zh_name": "艾普霸權",
+   "zh_base": "巫毒法器",
+   "en_name": "Apep's Supremacy"
+  },
+  {
+   "zh_name": "埃米蘭之裙",
+   "zh_base": "隱士裝束",
+   "en_name": "Apron of Emiran"
+  },
+  {
+   "zh_name": "艾爾卡莉的贈禮",
+   "zh_base": "解毒護符",
+   "en_name": "Arakaali's Gift"
+  },
+  {
+   "zh_name": "阿瓦爾之輪",
+   "zh_base": "硬木圓盾",
+   "en_name": "Arvil's Wheel"
+  },
+  {
+   "zh_name": "灰燼行者",
+   "zh_base": "熾炎法杖",
+   "en_name": "Ashcaller"
+  },
+  {
+   "zh_name": "拂燼",
+   "zh_base": "追獵者外套",
+   "en_name": "Ashrend"
+  },
+  {
+   "zh_name": "冰靈之吼",
+   "zh_base": "寬頭箭袋",
+   "en_name": "Asphyxia's Wrath"
+  },
+  {
+   "zh_name": "刺殺",
+   "zh_base": "緊閉之盔",
+   "en_name": "Assailum"
+  },
+  {
+   "zh_name": "均衡之符",
+   "zh_base": "恆星項鍊",
+   "en_name": "Astramentis"
+  },
+  {
+   "zh_name": "阿札克之瞳",
+   "zh_base": "隱匿之面",
+   "en_name": "Atsak's Sight"
+  },
+  {
+   "zh_name": "阿茲里的捷思",
+   "zh_base": "鑄模長手套",
+   "en_name": "Atziri's Acuity"
+  },
+  {
+   "zh_name": "阿茲里的輕視",
+   "zh_base": "尖叉長矛",
+   "en_name": "Atziri's Contempt"
+  },
+  {
+   "zh_name": "阿茲里的蔑視",
+   "zh_base": "黃金頭環",
+   "en_name": "Atziri's Disdain"
+  },
+  {
+   "zh_name": "阿茲里的統御",
+   "zh_base": "映像長杖",
+   "en_name": "Atziri's Rule"
+  },
+  {
+   "zh_name": "阿茲里的威權",
+   "zh_base": "獻祭法衣",
+   "en_name": "Atziri's Splendour"
+  },
+  {
+   "zh_name": "阿茲里的金履",
+   "zh_base": "繫帶長靴",
+   "en_name": "Atziri's Step"
+  },
+  {
+   "zh_name": "富貴之運",
+   "zh_base": "層板護手",
+   "en_name": "Aurseize"
+  },
+  {
+   "zh_name": "阿基斯的信標",
+   "zh_base": "日耀項鍊",
+   "en_name": "Beacon of Azis"
+  },
+  {
+   "zh_name": "甲蟲噬咬",
+   "zh_base": "縫紉輕鞋",
+   "en_name": "Beetlebite"
+  },
+  {
+   "zh_name": "貝伊拉的悲痛",
+   "zh_base": "滅火護符",
+   "en_name": "Beira's Anguish"
+  },
+  {
+   "zh_name": "獸腹",
+   "zh_base": "探索者護甲",
+   "en_name": "Belly of the Beast"
+  },
+  {
+   "zh_name": "貝爾蒙德之災",
+   "zh_base": "羽翼匕首",
+   "en_name": "Belmunds Bane"
+  },
+  {
+   "zh_name": "仁",
+   "zh_base": "指揮官劍",
+   "en_name": "Benevolence"
+  },
+  {
+   "zh_name": "貝雷克的冰與雷之曲",
+   "zh_base": "雙玉戒指",
+   "en_name": "Berek's Grip"
+  },
+  {
+   "zh_name": "貝雷克的冰與火之歌",
+   "zh_base": "雙玉戒指",
+   "en_name": "Berek's Pass"
+  },
+  {
+   "zh_name": "貝雷克的火與雷之樂",
+   "zh_base": "雙玉戒指",
+   "en_name": "Berek's Respite"
+  },
+  {
+   "zh_name": "無法到達",
+   "zh_base": "內臟箭袋",
+   "en_name": "Beyond Reach"
+  },
+  {
+   "zh_name": "寶石之源",
+   "zh_base": "雙層腰帶",
+   "en_name": "Bijouborne"
+  },
+  {
+   "zh_name": "憤怒的誕生",
+   "zh_base": "岩石脛甲",
+   "en_name": "Birth of Fury"
+  },
+  {
+   "zh_name": "天生權利扣環",
+   "zh_base": "寬大腰帶",
+   "en_name": "Birthright Buckle"
+  },
+  {
+   "zh_name": "苦心花",
+   "zh_base": "羽毛長袍",
+   "en_name": "Bitterbloom"
+  },
+  {
+   "zh_name": "黑陽之冠",
+   "zh_base": "纏繞巨盔",
+   "en_name": "Black Sun Crest"
+  },
+  {
+   "zh_name": "黑辮",
+   "zh_base": "毛皮鎧甲",
+   "en_name": "Blackbraid"
+  },
+  {
+   "zh_name": "黯炎",
+   "zh_base": "紫晶戒指",
+   "en_name": "Blackflame"
+  },
+  {
+   "zh_name": "黑炎之芒",
+   "zh_base": "火焰箭袋",
+   "en_name": "Blackgleam"
+  },
+  {
+   "zh_name": "幽暗之語",
+   "zh_base": "鍛鐵戒指",
+   "en_name": "Blackheart"
+  },
+  {
+   "zh_name": "極熱護環",
+   "zh_base": "紅玉戒指",
+   "en_name": "Blistering Bond"
+  },
+  {
+   "zh_name": "血之代價",
+   "zh_base": "兇猛巨盔",
+   "en_name": "Blood Price"
+  },
+  {
+   "zh_name": "戰士之血",
+   "zh_base": "巨大生命藥劑",
+   "en_name": "Blood of the Warrior"
+  },
+  {
+   "zh_name": "鮮血屏障",
+   "zh_base": "鍛鐵輕盾",
+   "en_name": "Bloodbarrier"
+  },
+  {
+   "zh_name": "藍焰護腕",
+   "zh_base": "金鑄腕帶",
+   "en_name": "Blueflame Bracers"
+  },
+  {
+   "zh_name": "藍舌",
+   "zh_base": "短劍",
+   "en_name": "Bluetongue"
+  },
+  {
+   "zh_name": "骨融",
+   "zh_base": "帝金護身符",
+   "en_name": "Bonemeld"
+  },
+  {
+   "zh_name": "烏勒爾之骨",
+   "zh_base": "格子便鞋",
+   "en_name": "Bones of Ullr"
+  },
+  {
+   "zh_name": "腦亂者",
+   "zh_base": "鑲釘巨棍棒",
+   "en_name": "Brain Rattler"
+  },
+  {
+   "zh_name": "刺棘寶甲",
+   "zh_base": "生鏽胸甲",
+   "en_name": "Bramblejack"
+  },
+  {
+   "zh_name": "山地之息",
+   "zh_base": "藍玉護符",
+   "en_name": "Breath of the Mountains"
+  },
+  {
+   "zh_name": "薔薇眼罩",
+   "zh_base": "飾帶長靴",
+   "en_name": "Briarpatch"
+  },
+  {
+   "zh_name": "荒途",
+   "zh_base": "恐喙鳥皮外套",
+   "en_name": "Briskwrap"
+  },
+  {
+   "zh_name": "鬃豬",
+   "zh_base": "皮革背心",
+   "en_name": "Bristleboar"
+  },
+  {
+   "zh_name": "銅鬚",
+   "zh_base": "犄角之冠",
+   "en_name": "Bronzebeard"
+  },
+  {
+   "zh_name": "布魯特斯的刑具",
+   "zh_base": "晨星",
+   "en_name": "Brutus' Lead Sprinkler"
+  },
+  {
+   "zh_name": "布林漢的印記",
+   "zh_base": "木製棍棒",
+   "en_name": "Brynhand's Mark"
+  },
+  {
+   "zh_name": "爆發腐蝕",
+   "zh_base": "潛能之戒",
+   "en_name": "Bursting Decay"
+  },
+  {
+   "zh_name": "突襲",
+   "zh_base": "蜥蜴鱗長靴",
+   "en_name": "Bushwhack"
+  },
+  {
+   "zh_name": "布萊納巴斯",
+   "zh_base": "寬大腰帶",
+   "en_name": "Byrnabas"
+  },
+  {
+   "zh_name": "卡迪羅的詭計",
+   "zh_base": "灌注箭袋",
+   "en_name": "Cadiro's Gambit"
+  },
+  {
+   "zh_name": "Caged Mammoth",
+   "zh_base": "泰坦長手套",
+   "en_name": "Caged Mammoth"
+  },
+  {
+   "zh_name": "凱爾捷拉之弧",
+   "zh_base": "華麗輕盾",
+   "en_name": "Calgyra's Arc"
+  },
+  {
+   "zh_name": "意志呼喚",
+   "zh_base": "黃玉戒指",
+   "en_name": "Call of the Brotherhood"
+  },
+  {
+   "zh_name": "製燭者",
+   "zh_base": "暗淡手套",
+   "en_name": "Candlemaker"
+  },
+  {
+   "zh_name": "屠戮之心",
+   "zh_base": "琥珀護身符",
+   "en_name": "Carnage Heart"
+  },
+  {
+   "zh_name": "腐肉呼喚",
+   "zh_base": "紋刻法器",
+   "en_name": "Carrion Call"
+  },
+  {
+   "zh_name": "九尾貓",
+   "zh_base": "實用腰帶",
+   "en_name": "Cat O' Nine Tails"
+  },
+  {
+   "zh_name": "鏈鎖之刺",
+   "zh_base": "狩獵長矛",
+   "en_name": "Chainsting"
+  },
+  {
+   "zh_name": "五芒屏障",
+   "zh_base": "黑鋼塔盾",
+   "en_name": "Chernobog's Pillar"
+  },
+  {
+   "zh_name": "忠誠之錘",
+   "zh_base": "麻木巨錘",
+   "en_name": "Chober Chaber"
+  },
+  {
+   "zh_name": "暴風之語",
+   "zh_base": "翠玉護身符",
+   "en_name": "Choir of the Storm"
+  },
+  {
+   "zh_name": "蒼空",
+   "zh_base": "譫妄碑牌",
+   "en_name": "Clear Skies"
+  },
+  {
+   "zh_name": "衛道之袍",
+   "zh_base": "禍害之衣",
+   "en_name": "Cloak of Defiance"
+  },
+  {
+   "zh_name": "烈炎之袍",
+   "zh_base": "絲質之袍",
+   "en_name": "Cloak of Flame"
+  },
+  {
+   "zh_name": "腥紅外衣",
+   "zh_base": "鎖鍊鎖甲",
+   "en_name": "Coat of Red"
+  },
+  {
+   "zh_name": "崩塌的地平線",
+   "zh_base": "亙古細杖",
+   "en_name": "Collapsing Horizon"
+  },
+  {
+   "zh_name": "限制之令",
+   "zh_base": "毒蛇便帽",
+   "en_name": "Constricting Command"
+  },
+  {
+   "zh_name": "受控的蛻變",
+   "zh_base": "鑽石",
+   "en_name": "Controlled Metamorphosis"
+  },
+  {
+   "zh_name": "科那索姆",
+   "zh_base": "沉重之冠",
+   "en_name": "Cornathaum"
+  },
+  {
+   "zh_name": "紅日之冕",
+   "zh_base": "戰士巨盔",
+   "en_name": "Corona of the Red Sun"
+  },
+  {
+   "zh_name": "屍骨之靴",
+   "zh_base": "鐵鍛脛甲",
+   "en_name": "Corpsewade"
+  },
+  {
+   "zh_name": "卡斯普里意志",
+   "zh_base": "刺客裝束",
+   "en_name": "Cospri's Will"
+  },
+  {
+   "zh_name": "緋紅訂製服",
+   "zh_base": "鍍金法衣",
+   "en_name": "Couture of Crimson"
+  },
+  {
+   "zh_name": "懦夫的遺產",
+   "zh_base": "鎖甲腰帶",
+   "en_name": "Coward's Legacy"
+  },
+  {
+   "zh_name": "裂紋怪客",
+   "zh_base": "紅玉戒指",
+   "en_name": "Cracklecreep"
+  },
+  {
+   "zh_name": "阿杜拉之冠",
+   "zh_base": "響聲紋章盾",
+   "en_name": "Crest of Ardura"
+  },
+  {
+   "zh_name": "邪眼之冠",
+   "zh_base": "鍍金頭環",
+   "en_name": "Crown of Eyes"
+  },
+  {
+   "zh_name": "刺棘之冠",
+   "zh_base": "嫩枝頭環",
+   "en_name": "Crown of Thorns"
+  },
+  {
+   "zh_name": "殞皇之冠",
+   "zh_base": "教徒之冠",
+   "en_name": "Crown of the Pale King"
+  },
+  {
+   "zh_name": "勝者之冠",
+   "zh_base": "鍛鐵之冠",
+   "en_name": "Crown of the Victor"
+  },
+  {
+   "zh_name": "殘暴霸權",
+   "zh_base": "總督碑牌",
+   "en_name": "Cruel Hegemony"
+  },
+  {
+   "zh_name": "咒刻者",
+   "zh_base": "刺鼻法杖",
+   "en_name": "Cursecarver"
+  },
+  {
+   "zh_name": "德瓦塔之風",
+   "zh_base": "戰爭長矛",
+   "en_name": "Daevata's Wind"
+  },
+  {
+   "zh_name": "德瑞索的衛衣",
+   "zh_base": "衛士護甲",
+   "en_name": "Daressos Defiance"
+  },
+  {
+   "zh_name": "夜惡降臨",
+   "zh_base": "精良腰帶",
+   "en_name": "Darkness Enthroned"
+  },
+  {
+   "zh_name": "暗雷",
+   "zh_base": "加固鎧靴",
+   "en_name": "Darkray Vectors"
+  },
+  {
+   "zh_name": "死亡之聲",
+   "zh_base": "華麗護手",
+   "en_name": "Death Articulated"
+  },
+  {
+   "zh_name": "亡者呼喚",
+   "zh_base": "綠寶石戒指",
+   "en_name": "Death Rush"
+  },
+  {
+   "zh_name": "冥使之琴",
+   "zh_base": "雙弦弓",
+   "en_name": "Death's Harp"
+  },
+  {
+   "zh_name": "致命一擊",
+   "zh_base": "雙層護手",
+   "en_name": "Deathblow"
+  },
+  {
+   "zh_name": "死亡之聲",
+   "zh_base": "枝條法器",
+   "en_name": "Deathrattle"
+  },
+  {
+   "zh_name": "死神之手",
+   "zh_base": "握扣權杖",
+   "en_name": "Deaths Hand"
+  },
+  {
+   "zh_name": "敏銳敕令",
+   "zh_base": "遠古護面盔",
+   "en_name": "Decree of Acuity"
+  },
+  {
+   "zh_name": "翔天敕令",
+   "zh_base": "遠古護腿",
+   "en_name": "Decree of Flight"
+  },
+  {
+   "zh_name": "忠誠敕令",
+   "zh_base": "遠古鎖甲",
+   "en_name": "Decree of Loyalty"
+  },
+  {
+   "zh_name": "拒絕命運",
+   "zh_base": "翠玉護身符",
+   "en_name": "Defiance of Destiny"
+  },
+  {
+   "zh_name": "喪鐘",
+   "zh_base": "菁英巨盔",
+   "en_name": "Deidbell"
+  },
+  {
+   "zh_name": "縫魔",
+   "zh_base": "精妙手套",
+   "en_name": "Demon Stitcher"
+  },
+  {
+   "zh_name": "捍衛者",
+   "zh_base": "朽木塔盾",
+   "en_name": "Dionadair"
+  },
+  {
+   "zh_name": "德瑞的魔具",
+   "zh_base": "青金石戒指",
+   "en_name": "Doedre's Damning"
+  },
+  {
+   "zh_name": "德瑞的精神手套",
+   "zh_base": "縫合手套",
+   "en_name": "Doedre's Tenure"
+  },
+  {
+   "zh_name": "滅世",
+   "zh_base": "合成弓",
+   "en_name": "Doomfletch"
+  },
+  {
+   "zh_name": "末日之門",
+   "zh_base": "加固塔盾",
+   "en_name": "Doomgate"
+  },
+  {
+   "zh_name": "多里亞尼之型",
+   "zh_base": "鱗片鎖甲",
+   "en_name": "Doryani's Prototype"
+  },
+  {
+   "zh_name": "雙重視界",
+   "zh_base": "雙生十字弓",
+   "en_name": "Double Vision"
+  },
+  {
+   "zh_name": "驚懼之拳",
+   "zh_base": "加固長手套",
+   "en_name": "Dreadfist"
+  },
+  {
+   "zh_name": "懼吼",
+   "zh_base": "血石項鍊",
+   "en_name": "Dreadroar"
+  },
+  {
+   "zh_name": "夢語之痕",
+   "zh_base": "藍玉戒指",
+   "en_name": "Dream Fragments"
+  },
+  {
+   "zh_name": "幻夢者之賜福",
+   "zh_base": "盤繞裹手",
+   "en_name": "Dreamers Benediction"
+  },
+  {
+   "zh_name": "穿心",
+   "zh_base": "穿透箭袋",
+   "en_name": "Drillneck"
+  },
+  {
+   "zh_name": "二元性",
+   "zh_base": "庇護細杖",
+   "en_name": "Duality"
+  },
+  {
+   "zh_name": "唐克哈特",
+   "zh_base": "皮革輕盾",
+   "en_name": "Dunkelhalt"
+  },
+  {
+   "zh_name": "暗暮守夜",
+   "zh_base": "灰燼長杖",
+   "en_name": "Dusk Vigil"
+  },
+  {
+   "zh_name": "日落破滅",
+   "zh_base": "醒目鎧靴",
+   "en_name": "Duskblight"
+  },
+  {
+   "zh_name": "塵土之花",
+   "zh_base": "鑲釘背心",
+   "en_name": "Dustbloom"
+  },
+  {
+   "zh_name": "地縛者",
+   "zh_base": "電流長杖",
+   "en_name": "Earthbound"
+  },
+  {
+   "zh_name": "匯流之刃",
+   "zh_base": "弧形彎刀",
+   "en_name": "Edge of Confluence"
+  },
+  {
+   "zh_name": "埃狄恩的曲牙",
+   "zh_base": "鍛鐵胸甲",
+   "en_name": "Edyrn's Tusks"
+  },
+  {
+   "zh_name": "殘酷塑像",
+   "zh_base": "靈鹿法器",
+   "en_name": "Effigy of Cruelty"
+  },
+  {
+   "zh_name": "愛勒弗",
+   "zh_base": "獵者之兜",
+   "en_name": "Elevore"
+  },
+  {
+   "zh_name": "至福樂土",
+   "zh_base": "鐮劍",
+   "en_name": "Elysium"
+  },
+  {
+   "zh_name": "帝國之掌",
+   "zh_base": "泰坦長手套",
+   "en_name": "Empire's Grasp"
+  },
+  {
+   "zh_name": "艾尼尊的衝鋒",
+   "zh_base": "失衡法杖",
+   "en_name": "Enezun's Charge"
+  },
+  {
+   "zh_name": "晨曦之擁",
+   "zh_base": "朝聖者法衣",
+   "en_name": "Enfolding Dawn"
+  },
+  {
+   "zh_name": "埃里安的鵝卵石",
+   "zh_base": "警惕之盔",
+   "en_name": "Erian's Cobble"
+  },
+  {
+   "zh_name": "厄維格之杖",
+   "zh_base": "德魯伊長杖",
+   "en_name": "Ervigs Cane"
+  },
+  {
+   "zh_name": "艾許特拉之路",
+   "zh_base": "戒指",
+   "en_name": "Eshtera's Path"
+  },
+  {
+   "zh_name": "精華收割器",
+   "zh_base": "隱秘裹手",
+   "en_name": "Essentia Sanguis"
+  },
+  {
+   "zh_name": "暮色瓣落",
+   "zh_base": "幻象鎖鏈",
+   "en_name": "Eventide Petals"
+  },
+  {
+   "zh_name": "永恆之握戒指",
+   "zh_base": "珍珠戒指",
+   "en_name": "Evergrasping Ring"
+  },
+  {
+   "zh_name": "夏烏拉之眼",
+   "zh_base": "帝金護身符",
+   "en_name": "Eye of Chayula"
+  },
+  {
+   "zh_name": "符文之父的視界",
+   "zh_base": "古老護衛盾",
+   "en_name": "Eyes of the Runefather"
+  },
+  {
+   "zh_name": "艾茲麥的榮光",
+   "zh_base": "士兵巨盔",
+   "en_name": "Ezomyte Peak"
+  },
+  {
+   "zh_name": "毀面者",
+   "zh_base": "結實長手套",
+   "en_name": "Facebreaker"
+  },
+  {
+   "zh_name": "費爾的詛咒",
+   "zh_base": "砲火弓",
+   "en_name": "Fairgraves' Curse"
+  },
+  {
+   "zh_name": "羽毛堡壘",
+   "zh_base": "新月圓盾",
+   "en_name": "Feathered Fortress"
+  },
+  {
+   "zh_name": "邪掠",
+   "zh_base": "恆星項鍊",
+   "en_name": "Fellflight"
+  },
+  {
+   "zh_name": "費德里歐",
+   "zh_base": "陰影之面",
+   "en_name": "Fidelio"
+  },
+  {
+   "zh_name": "火焰之花",
+   "zh_base": "日耀項鍊",
+   "en_name": "Fireflower"
+  },
+  {
+   "zh_name": "伊克斯的依戀",
+   "zh_base": "恆星項鍊",
+   "en_name": "Fixation of Yix"
+  },
+  {
+   "zh_name": "血肉坩堝",
+   "zh_base": "鑽石",
+   "en_name": "Flesh Crucible"
+  },
+  {
+   "zh_name": "力量水晶塔",
+   "zh_base": "徵兆權杖",
+   "en_name": "Font of Power"
+  },
+  {
+   "zh_name": "為了烏托邦",
+   "zh_base": "岩石護符",
+   "en_name": "For Utopia"
+  },
+  {
+   "zh_name": "遺忘看守",
+   "zh_base": "野性標記",
+   "en_name": "Forgotten Warden"
+  },
+  {
+   "zh_name": "遺落的手鐲",
+   "zh_base": "紫晶護符",
+   "en_name": "Forsaken Bangle"
+  },
+  {
+   "zh_name": "狐毛鎧",
+   "zh_base": "襯墊背心",
+   "en_name": "Foxshade"
+  },
+  {
+   "zh_name": "信仰的自由",
+   "zh_base": "祭祀碑牌",
+   "en_name": "Freedom of Faith"
+  },
+  {
+   "zh_name": "霜息",
+   "zh_base": "纖細之錘",
+   "en_name": "Frostbreath"
+  },
+  {
+   "zh_name": "帝王之怒",
+   "zh_base": "燼木魔符",
+   "en_name": "Fury of the King"
+  },
+  {
+   "zh_name": "豪賭",
+   "zh_base": "浮雕長靴",
+   "en_name": "Gamblesprint"
+  },
+  {
+   "zh_name": "吉爾菲的聖殿",
+   "zh_base": "尊敬法衣",
+   "en_name": "Geofri's Sanctuary"
+  },
+  {
+   "zh_name": "鬼行",
+   "zh_base": "縫紉輕鞋",
+   "en_name": "Ghostmarch"
+  },
+  {
+   "zh_name": "鬧鬼",
+   "zh_base": "殘破長袍",
+   "en_name": "Ghostwrithe"
+  },
+  {
+   "zh_name": "神賜",
+   "zh_base": "三相戒指",
+   "en_name": "Gifts from Above"
+  },
+  {
+   "zh_name": "混沌一瞥",
+   "zh_base": "部落之面",
+   "en_name": "Glimpse of Chaos"
+  },
+  {
+   "zh_name": "暮光長袍",
+   "zh_base": "元素使長袍",
+   "en_name": "Gloamgown"
+  },
+  {
+   "zh_name": "幽暗之衣",
+   "zh_base": "打蠟外衣",
+   "en_name": "Gloomform"
+  },
+  {
+   "zh_name": "發光蟲群",
+   "zh_base": "青金石戒指",
+   "en_name": "Glowswarm"
+  },
+  {
+   "zh_name": "金縷帽",
+   "zh_base": "毛氈便帽",
+   "en_name": "Goldrim"
+  },
+  {
+   "zh_name": "血肉束腰",
+   "zh_base": "板甲腰帶",
+   "en_name": "Goregirdle"
+  },
+  {
+   "zh_name": "巨光譜",
+   "zh_base": "紅寶石",
+   "en_name": "Grand Spectrum"
+  },
+  {
+   "zh_name": "不死之握",
+   "zh_base": "電能法杖",
+   "en_name": "Grasp of Undeath"
+  },
+  {
+   "zh_name": "幽墓束縛",
+   "zh_base": "繩索腕帶",
+   "en_name": "Gravebind"
+  },
+  {
+   "zh_name": "貪婪之擁",
+   "zh_base": "瓦爾胸甲",
+   "en_name": "Greed's Embrace"
+  },
+  {
+   "zh_name": "綠獠牙",
+   "zh_base": "聖域之劍",
+   "en_name": "Greentusk"
+  },
+  {
+   "zh_name": "灰製",
+   "zh_base": "邊緣之盔",
+   "en_name": "Greymake"
+  },
+  {
+   "zh_name": "骷髏馬克的掌握",
+   "zh_base": "深淵之記",
+   "en_name": "Grip of Kulemak"
+  },
+  {
+   "zh_name": "凜冬之握",
+   "zh_base": "穩固護腕",
+   "en_name": "Grip of Winter"
+  },
+  {
+   "zh_name": "引導之掌：眼",
+   "zh_base": "神殿權杖",
+   "en_name": "Guiding Palm of the Eye"
+  },
+  {
+   "zh_name": "引導之掌：心",
+   "zh_base": "神殿權杖",
+   "en_name": "Guiding Palm of the Heart"
+  },
+  {
+   "zh_name": "引導之掌：靈",
+   "zh_base": "神殿權杖",
+   "en_name": "Guiding Palm of the Mind"
+  },
+  {
+   "zh_name": "潸黯之手",
+   "zh_base": "雜響權杖",
+   "en_name": "Hand of Weeping Black"
+  },
+  {
+   "zh_name": "智行之手",
+   "zh_base": "盤繞裹手",
+   "en_name": "Hand of Wisdom and Action"
+  },
+  {
+   "zh_name": "怨恨鍛造",
+   "zh_base": "鑄模長手套",
+   "en_name": "Hateforge"
+  },
+  {
+   "zh_name": "獵首",
+   "zh_base": "重革腰帶",
+   "en_name": "Headhunter"
+  },
+  {
+   "zh_name": "水井之心",
+   "zh_base": "鑽石",
+   "en_name": "Heart of the Well"
+  },
+  {
+   "zh_name": "結魂之環",
+   "zh_base": "珍珠戒指",
+   "en_name": "Heartbound Loop"
+  },
+  {
+   "zh_name": "寒焰",
+   "zh_base": "天鵝絨便帽",
+   "en_name": "Heatshiver"
+  },
+  {
+   "zh_name": "英雄悲劇",
+   "zh_base": "永恆珠寶",
+   "en_name": "Heroic Tragedy"
+  },
+  {
+   "zh_name": "長卷",
+   "zh_base": "弧形彎刀",
+   "en_name": "Hiltless"
+  },
+  {
+   "zh_name": "悉妮蔻拉之眼",
+   "zh_base": "恆星項鍊",
+   "en_name": "Hinekora's Sight"
+  },
+  {
+   "zh_name": "悉妮蔻拉之志",
+   "zh_base": "恆星項鍊",
+   "en_name": "Hinekoras Will"
+  },
+  {
+   "zh_name": "獵豬",
+   "zh_base": "伐倒巨棍棒",
+   "en_name": "Hoghunt"
+  },
+  {
+   "zh_name": "賓登之角",
+   "zh_base": "鏽蝕巨盔",
+   "en_name": "Horns of Brynden"
+  },
+  {
+   "zh_name": "Horns of Bynden",
+   "zh_base": "鏽蝕巨盔",
+   "en_name": "Horns of Bynden"
+  },
+  {
+   "zh_name": "驚懼飛掠",
+   "zh_base": "紋刻護腕",
+   "en_name": "Horror's Flight"
+  },
+  {
+   "zh_name": "雷姆諾的奪命樂具",
+   "zh_base": "橡木巨錘",
+   "en_name": "Hrimnor's Hymn"
+  },
+  {
+   "zh_name": "西里的戰衣",
+   "zh_base": "飾裝大衣",
+   "en_name": "Hyrri's Ire"
+  },
+  {
+   "zh_name": "希塞格之爪",
+   "zh_base": "家族魔符",
+   "en_name": "Hysseg's Claw"
+  },
+  {
+   "zh_name": "冰風軌跡",
+   "zh_base": "鍛鐵戒指",
+   "en_name": "Icefang Orbit"
+  },
+  {
+   "zh_name": "冰息",
+   "zh_base": "鎖甲法衣",
+   "en_name": "Icetomb"
+  },
+  {
+   "zh_name": "遊手好閒",
+   "zh_base": "分段護腕",
+   "en_name": "Idle Hands"
+  },
+  {
+   "zh_name": "奧敦塑像",
+   "zh_base": "赤紅項鍊",
+   "en_name": "Idol of Uldurn"
+  },
+  {
+   "zh_name": "烈焰之擊",
+   "zh_base": "赤紅項鍊",
+   "en_name": "Igniferis"
+  },
+  {
+   "zh_name": "完美契合",
+   "zh_base": "日耀項鍊",
+   "en_name": "Immaculate Adherence"
+  },
+  {
+   "zh_name": "地印之環",
+   "zh_base": "瑪格思頭冠",
+   "en_name": "Indigon"
+  },
+  {
+   "zh_name": "獨創",
+   "zh_base": "實用腰帶",
+   "en_name": "Ingenuity"
+  },
+  {
+   "zh_name": "印斯茅斯",
+   "zh_base": "破舊兜帽",
+   "en_name": "Innsmouth"
+  },
+  {
+   "zh_name": "鐵縛者",
+   "zh_base": "守護者之弓",
+   "en_name": "Ironbound"
+  },
+  {
+   "zh_name": "鐵握",
+   "zh_base": "流浪者護甲",
+   "en_name": "Irongrasp"
+  },
+  {
+   "zh_name": "鐵騎",
+   "zh_base": "假面之盔",
+   "en_name": "Ironride"
+  },
+  {
+   "zh_name": "雅恩格利佩爾",
+   "zh_base": "環鎖護手",
+   "en_name": "Jarngreipr"
+  },
+  {
+   "zh_name": "卡蘭德之觸",
+   "zh_base": "戒指",
+   "en_name": "Kalandra's Touch"
+  },
+  {
+   "zh_name": "冰霜之鏡",
+   "zh_base": "脊狀輕盾",
+   "en_name": "Kaltenhalt"
+  },
+  {
+   "zh_name": "岡姆的壯志",
+   "zh_base": "征服者鎧甲",
+   "en_name": "Kaom's Heart"
+  },
+  {
+   "zh_name": "岡姆的穩重之靴",
+   "zh_base": "豐碑脛甲",
+   "en_name": "Kaoms Roots"
+  },
+  {
+   "zh_name": "船拖刑",
+   "zh_base": "麻布腰帶",
+   "en_name": "Keelhaul"
+  },
+  {
+   "zh_name": "弧之守護者",
+   "zh_base": "魂骨之冠",
+   "en_name": "Keeper of the Arc"
+  },
+  {
+   "zh_name": "掃興之人",
+   "zh_base": "麻布裹手",
+   "en_name": "Killjoy"
+  },
+  {
+   "zh_name": "奇多可之流",
+   "zh_base": "寶石手套",
+   "en_name": "Kitoko's Current"
+  },
+  {
+   "zh_name": "拉維安加之泉",
+   "zh_base": "巨大魔力藥劑",
+   "en_name": "Lavianga's Spirits"
+  },
+  {
+   "zh_name": "共鳴之面",
+   "zh_base": "風帽之面",
+   "en_name": "Leer Cast"
+  },
+  {
+   "zh_name": "帝國之靴",
+   "zh_base": "粗糙脛甲",
+   "en_name": "Legionstride"
+  },
+  {
+   "zh_name": "里歐波德的掌聲",
+   "zh_base": "刺繡手套",
+   "en_name": "Leopold's Applause"
+  },
+  {
+   "zh_name": "浮游石",
+   "zh_base": "黃玉戒指",
+   "en_name": "Levinstone"
+  },
+  {
+   "zh_name": "生機之記",
+   "zh_base": "調和法杖",
+   "en_name": "Lifesprig"
+  },
+  {
+   "zh_name": "雷語",
+   "zh_base": "先祖鎖甲",
+   "en_name": "Lightning Coil"
+  },
+  {
+   "zh_name": "豐金巫符",
+   "zh_base": "海玉護身符",
+   "en_name": "Ligurium Talisman"
+  },
+  {
+   "zh_name": "臨界纏繞",
+   "zh_base": "扭曲法杖",
+   "en_name": "Liminal Coil"
+  },
+  {
+   "zh_name": "獅眼的戰弓",
+   "zh_base": "重弓",
+   "en_name": "Lioneye's Glare"
+  },
+  {
+   "zh_name": "意識之緣",
+   "zh_base": "淬鍊長手套",
+   "en_name": "Lochtonial Caress"
+  },
+  {
+   "zh_name": "智者織衫",
+   "zh_base": "華貴環甲",
+   "en_name": "Loreweave"
+  },
+  {
+   "zh_name": "閃爍步伐",
+   "zh_base": "乾草便鞋",
+   "en_name": "Luminous Pace"
+  },
+  {
+   "zh_name": "狼蛛",
+   "zh_base": "壁壘塔盾",
+   "en_name": "Lycosidae"
+  },
+  {
+   "zh_name": "魔血",
+   "zh_base": "實用腰帶",
+   "en_name": "Mageblood"
+  },
+  {
+   "zh_name": "瑪哈薩多的陰謀",
+   "zh_base": "預兆紋章盾",
+   "en_name": "Mahuxotl's Machination"
+  },
+  {
+   "zh_name": "誠",
+   "zh_base": "詛咒之刃",
+   "en_name": "Makoto"
+  },
+  {
+   "zh_name": "馬雷葛蘿的血染手套",
+   "zh_base": "精良護腕",
+   "en_name": "Maligaro's Virtuosity"
+  },
+  {
+   "zh_name": "爾奇的巨靈之錘",
+   "zh_base": "圖騰巨棍棒",
+   "en_name": "Marohi Erqi"
+  },
+  {
+   "zh_name": "占血之面",
+   "zh_base": "護臉之面",
+   "en_name": "Mask of the Sanguimancer"
+  },
+  {
+   "zh_name": "惡縫之面",
+   "zh_base": "羽毛頭冠",
+   "en_name": "Mask of the Stitched Demon"
+  },
+  {
+   "zh_name": "主宰領地",
+   "zh_base": "輻照碑牌",
+   "en_name": "Mastered Domain"
+  },
+  {
+   "zh_name": "摩蹉",
+   "zh_base": "新月細杖",
+   "en_name": "Matsya"
+  },
+  {
+   "zh_name": "梅吉諾德的力量泉源",
+   "zh_base": "生皮腰帶",
+   "en_name": "Meginord's Girdle"
+  },
+  {
+   "zh_name": "融解漩渦",
+   "zh_base": "終極魔力藥劑",
+   "en_name": "Melting Maelstrom"
+  },
+  {
+   "zh_name": "午夜護鏈",
+   "zh_base": "生皮腰帶",
+   "en_name": "Midnight Braid"
+  },
+  {
+   "zh_name": "議會之心",
+   "zh_base": "死亡之面",
+   "en_name": "Mind of the Council"
+  },
+  {
+   "zh_name": "明恩的慧心",
+   "zh_base": "紫晶戒指",
+   "en_name": "Ming's Heart"
+  },
+  {
+   "zh_name": "迷霧低語者",
+   "zh_base": "臨時十字弓",
+   "en_name": "Mist Whisper"
+  },
+  {
+   "zh_name": "沉默之雷",
+   "zh_base": "磨難棍棒",
+   "en_name": "Mjölner"
+  },
+  {
+   "zh_name": "熔火信條",
+   "zh_base": "板甲腰帶",
+   "en_name": "Molten Tenet"
+  },
+  {
+   "zh_name": "不敗亡者",
+   "zh_base": "宏偉華服",
+   "en_name": "Morior Invictus"
+  },
+  {
+   "zh_name": "陰暗通道",
+   "zh_base": "劇毒箭袋",
+   "en_name": "Murkshaft"
+  },
+  {
+   "zh_name": "米立斯之妻",
+   "zh_base": "隱蔽兜帽",
+   "en_name": "Myris Uxor"
+  },
+  {
+   "zh_name": "萌芽希望",
+   "zh_base": "解凍護符",
+   "en_name": "Nascent Hope"
+  },
+  {
+   "zh_name": "納齊爾的審判",
+   "zh_base": "鋼尖細杖",
+   "en_name": "Nazir's Judgement"
+  },
+  {
+   "zh_name": "銀河眾星",
+   "zh_base": "詛咒之錘",
+   "en_name": "Nebuloch"
+  },
+  {
+   "zh_name": "亡者披肩",
+   "zh_base": "骸骨之衣",
+   "en_name": "Necromantle"
+  },
+  {
+   "zh_name": "拿瑪乎之選",
+   "zh_base": "紅玉護符",
+   "en_name": "Ngamahu's Chosen"
+  },
+  {
+   "zh_name": "夜墜",
+   "zh_base": "冰川堡壘",
+   "en_name": "Nightfall"
+  },
+  {
+   "zh_name": "夜嚎",
+   "zh_base": "月神項鍊",
+   "en_name": "Nighthowl"
+  },
+  {
+   "zh_name": "夜鱗",
+   "zh_base": "海靈鱗手套",
+   "en_name": "Nightscale"
+  },
+  {
+   "zh_name": "夜行者",
+   "zh_base": "磨損輕鞋",
+   "en_name": "Nightwalker"
+  },
+  {
+   "zh_name": "夜曲",
+   "zh_base": "木頭輕盾",
+   "en_name": "Nocturne"
+  },
+  {
+   "zh_name": "北方之爪",
+   "zh_base": "麂皮護腕",
+   "en_name": "Northpaw"
+  },
+  {
+   "zh_name": "橡誓者",
+   "zh_base": "符印紋章盾",
+   "en_name": "Oaksworn"
+  },
+  {
+   "zh_name": "歐伯恩的壁壘",
+   "zh_base": "疊層鎧靴",
+   "en_name": "Obern's Bastion"
+  },
+  {
+   "zh_name": "奧爾羅斯的決心",
+   "zh_base": "終極生命藥劑",
+   "en_name": "Olroth's Resolve"
+  },
+  {
+   "zh_name": "歐洛瓦沙拉",
+   "zh_base": "磨難棍棒",
+   "en_name": "Olrovasara"
+  },
+  {
+   "zh_name": "契機",
+   "zh_base": "終極生命藥劑",
+   "en_name": "Opportunity"
+  },
+  {
+   "zh_name": "原罪",
+   "zh_base": "紫晶戒指",
+   "en_name": "Original Sin"
+  },
+  {
+   "zh_name": "歐羅的貢品",
+   "zh_base": "暮光長劍",
+   "en_name": "Oros Sacrifice"
+  },
+  {
+   "zh_name": "畫家的侍從",
+   "zh_base": "撕裂手套",
+   "en_name": "Painter's Servant"
+  },
+  {
+   "zh_name": "蒼白君主的號令",
+   "zh_base": "鑽石",
+   "en_name": "Pale Sovereigns Demand"
+  },
+  {
+   "zh_name": "幻夢者之掌",
+   "zh_base": "神殿權杖",
+   "en_name": "Palm of the Dreamer"
+  },
+  {
+   "zh_name": "草民之擁",
+   "zh_base": "斗篷鎖甲",
+   "en_name": "Pariah's Embrace"
+  },
+  {
+   "zh_name": "普蘭德斯之印",
+   "zh_base": "金光戒指",
+   "en_name": "Perandus Seal"
+  },
+  {
+   "zh_name": "背信忘義",
+   "zh_base": "騎士護甲",
+   "en_name": "Perfidy"
+  },
+  {
+   "zh_name": "邊陲",
+   "zh_base": "赤木之弓",
+   "en_name": "Periphery"
+  },
+  {
+   "zh_name": "囚神杵",
+   "zh_base": "加長細杖",
+   "en_name": "Pillar of the Caged God"
+  },
+  {
+   "zh_name": "瘟疫之指",
+   "zh_base": "紗布裹手",
+   "en_name": "Plaguefinger"
+  },
+  {
+   "zh_name": "赦免宣言",
+   "zh_base": "拋光護手",
+   "en_name": "Pledge of Absolution"
+  },
+  {
+   "zh_name": "極圈",
+   "zh_base": "藍玉戒指",
+   "en_name": "Polcirkeln"
+  },
+  {
+   "zh_name": "動力圖樣",
+   "zh_base": "狩獵輕鞋",
+   "en_name": "Powertread"
+  },
+  {
+   "zh_name": "務實主義",
+   "zh_base": "探索者護甲",
+   "en_name": "Pragmatism"
+  },
+  {
+   "zh_name": "祈雨禱言",
+   "zh_base": "凱斯之衣",
+   "en_name": "Prayers for Rain"
+  },
+  {
+   "zh_name": "元素的庇護",
+   "zh_base": "錯綜紋章盾",
+   "en_name": "Prism Guardian"
+  },
+  {
+   "zh_name": "信仰棱鏡",
+   "zh_base": "鑽石",
+   "en_name": "Prism of Belief"
+  },
+  {
+   "zh_name": "珍貴苦痛",
+   "zh_base": "鍛鐵戒指",
+   "en_name": "Prized Pain"
+  },
+  {
+   "zh_name": "夸特之帶",
+   "zh_base": "蛇鱗外套",
+   "en_name": "Quatl's Molt"
+  },
+  {
+   "zh_name": "重擊之錘",
+   "zh_base": "崩毀重錘",
+   "en_name": "Quecholli"
+  },
+  {
+   "zh_name": "森林之后",
+   "zh_base": "走私者外套",
+   "en_name": "Queen of the Forest"
+  },
+  {
+   "zh_name": "驟雨之弦",
+   "zh_base": "短弓",
+   "en_name": "Quill Rain"
+  },
+  {
+   "zh_name": "聖光哀痛",
+   "zh_base": "綁帶兜帽",
+   "en_name": "Radiant Grief"
+  },
+  {
+   "zh_name": "壁壘猛禽",
+   "zh_base": "緊繃十字弓",
+   "en_name": "Rampart Raptor"
+  },
+  {
+   "zh_name": "獻祭之心",
+   "zh_base": "神聖法器",
+   "en_name": "Rathpith Globe"
+  },
+  {
+   "zh_name": "寒鋒之衛",
+   "zh_base": "鈍箭袋",
+   "en_name": "Rearguard"
+  },
+  {
+   "zh_name": "赤紅短刃",
+   "zh_base": "短劍",
+   "en_name": "Redbeak"
+  },
+  {
+   "zh_name": "紅刃旗幟",
+   "zh_base": "紋章塔盾",
+   "en_name": "Redblade Banner"
+  },
+  {
+   "zh_name": "救贖",
+   "zh_base": "特拉特斯巨砲",
+   "en_name": "Redemption"
+  },
+  {
+   "zh_name": "紅焰導體",
+   "zh_base": "隱者裝束",
+   "en_name": "Redflare Conduit"
+  },
+  {
+   "zh_name": "君主之韁",
+   "zh_base": "緋紅吊墜",
+   "en_name": "Reins of the Lord"
+  },
+  {
+   "zh_name": "崇敬樹脂",
+   "zh_base": "琥珀護身符",
+   "en_name": "Revered Resin"
+  },
+  {
+   "zh_name": "綺夢",
+   "zh_base": "薩滿披肩",
+   "en_name": "Reverie"
+  },
+  {
+   "zh_name": "碎浪",
+   "zh_base": "海玻璃長矛",
+   "en_name": "Riptide"
+  },
+  {
+   "zh_name": "烈炎之翼",
+   "zh_base": "預兆紋章盾",
+   "en_name": "Rise of the Phoenix"
+  },
+  {
+   "zh_name": "儀式通道",
+   "zh_base": "黃金護符",
+   "en_name": "Rite of Passage"
+  },
+  {
+   "zh_name": "隆德爾．德．艾佐",
+   "zh_base": "鋼板輕盾",
+   "en_name": "Rondel de Ezo"
+  },
+  {
+   "zh_name": "弱化圓飾",
+   "zh_base": "月神項鍊",
+   "en_name": "Rondel of Fragility"
+  },
+  {
+   "zh_name": "符文探求者之喚",
+   "zh_base": "符文尖叉",
+   "en_name": "Runeseeker's Call"
+  },
+  {
+   "zh_name": "瑞斯拉薩之纏",
+   "zh_base": "華麗腰帶",
+   "en_name": "Ryslatha's Coil"
+  },
+  {
+   "zh_name": "神聖烈焰",
+   "zh_base": "神殿權杖",
+   "en_name": "Sacred Flame"
+  },
+  {
+   "zh_name": "神聖殿堂",
+   "zh_base": "烏鴉披肩",
+   "en_name": "Sacrosanctum"
+  },
+  {
+   "zh_name": "殘虐者的慈悲",
+   "zh_base": "輪緣之錘",
+   "en_name": "Sadist's Mercy"
+  },
+  {
+   "zh_name": "薩費爾的智慧",
+   "zh_base": "徽印紋章盾",
+   "en_name": "Saffell's Frame"
+  },
+  {
+   "zh_name": "薩弗林的決心",
+   "zh_base": "戒指",
+   "en_name": "Safrin's Resolve"
+  },
+  {
+   "zh_name": "賽塔的長矛",
+   "zh_base": "鉤刺長矛",
+   "en_name": "Saitha's Spear"
+  },
+  {
+   "zh_name": "絲綢之沙",
+   "zh_base": "籠罩背心",
+   "en_name": "Sands of Silk"
+  },
+  {
+   "zh_name": "沙瀑面紗",
+   "zh_base": "鎖鍊頭冠",
+   "en_name": "Sandstorm Visage"
+  },
+  {
+   "zh_name": "血色聖者",
+   "zh_base": "骸骨法杖",
+   "en_name": "Sanguine Diviner"
+  },
+  {
+   "zh_name": "嗜血英雄",
+   "zh_base": "止血護符",
+   "en_name": "Sanguis Heroum"
+  },
+  {
+   "zh_name": "禁語",
+   "zh_base": "翠玉頭冠",
+   "en_name": "Scold's Bridle"
+  },
+  {
+   "zh_name": "捕嘯者",
+   "zh_base": "咆哮長杖",
+   "en_name": "Screamcatcher"
+  },
+  {
+   "zh_name": "雕刻苦難",
+   "zh_base": "戰鎬",
+   "en_name": "Sculpted Suffering"
+  },
+  {
+   "zh_name": "狩獵季節",
+   "zh_base": "總督碑牌",
+   "en_name": "Season of the Hunt"
+  },
+  {
+   "zh_name": "浩劫種子",
+   "zh_base": "青金石戒指",
+   "en_name": "Seed of Cataclysm"
+  },
+  {
+   "zh_name": "見證群星",
+   "zh_base": "行軍之錘",
+   "en_name": "Seeing Stars"
+  },
+  {
+   "zh_name": "瑟雷的毅力",
+   "zh_base": "卡爾葛鍛造錘",
+   "en_name": "Serle's Grit"
+  },
+  {
+   "zh_name": "毒蛇之卵",
+   "zh_base": "帝金護身符",
+   "en_name": "Serpent's Egg"
+  },
+  {
+   "zh_name": "巨蛇教誨",
+   "zh_base": "音調法器",
+   "en_name": "Serpent's Lesson"
+  },
+  {
+   "zh_name": "瑟絲可的湯匙",
+   "zh_base": "巫婆小刀",
+   "en_name": "Seskes Spoon"
+  },
+  {
+   "zh_name": "盟誓之跡",
+   "zh_base": "羽翼輕鞋",
+   "en_name": "Seven-League Step"
+  },
+  {
+   "zh_name": "悲運之縛",
+   "zh_base": "陳舊腕帶",
+   "en_name": "Shackles of the Wretched"
+  },
+  {
+   "zh_name": "香克戈涅",
+   "zh_base": "遮蓋鎧靴",
+   "en_name": "Shankgonne"
+  },
+  {
+   "zh_name": "破碎之月",
+   "zh_base": "冰冷法杖",
+   "en_name": "Shattered Moon"
+  },
+  {
+   "zh_name": "薛朗的背包",
+   "zh_base": "精良腰帶",
+   "en_name": "Shavronne's Satchel"
+  },
+  {
+   "zh_name": "寒光劍",
+   "zh_base": "半手劍",
+   "en_name": "Shiversting"
+  },
+  {
+   "zh_name": "沙阿巴",
+   "zh_base": "神殿重錘",
+   "en_name": "Shyaba"
+  },
+  {
+   "zh_name": "突圍",
+   "zh_base": "華麗腰帶",
+   "en_name": "Siegebreaker"
+  },
+  {
+   "zh_name": "錫耶拉的遺產",
+   "zh_base": "修士裝束",
+   "en_name": "Sierran Inheritance"
+  },
+  {
+   "zh_name": "敬重絲綢",
+   "zh_base": "奧術之衣",
+   "en_name": "Silks of Veneration"
+  },
+  {
+   "zh_name": "銀白索恩",
+   "zh_base": "尖刺輕盾",
+   "en_name": "Silverthorne"
+  },
+  {
+   "zh_name": "無與倫比",
+   "zh_base": "宏偉手鐲",
+   "en_name": "Sine Aequo"
+  },
+  {
+   "zh_name": "破碎傳承者",
+   "zh_base": "鳴響長杖",
+   "en_name": "Sire of Shards"
+  },
+  {
+   "zh_name": "忠誠之膚",
+   "zh_base": "服裝",
+   "en_name": "Skin of the Loyal"
+  },
+  {
+   "zh_name": "天銀",
+   "zh_base": "羽翅長矛",
+   "en_name": "Skysliver"
+  },
+  {
+   "zh_name": "裂舌",
+   "zh_base": "狂熱者之弓",
+   "en_name": "Slivertongue"
+  },
+  {
+   "zh_name": "蝮吻",
+   "zh_base": "棘刺護腕",
+   "en_name": "Snakebite"
+  },
+  {
+   "zh_name": "蛇巢",
+   "zh_base": "珍珠戒指",
+   "en_name": "Snakepit"
+  },
+  {
+   "zh_name": "索拉萊的輝耀",
+   "zh_base": "板甲腰帶",
+   "en_name": "Solerais Radiance"
+  },
+  {
+   "zh_name": "唯我論",
+   "zh_base": "宏偉面紗",
+   "en_name": "Solus Ipse"
+  },
+  {
+   "zh_name": "哀傷幽影",
+   "zh_base": "苦行者裝束",
+   "en_name": "Sorrowshroud"
+  },
+  {
+   "zh_name": "祖靈之約",
+   "zh_base": "獻祭披肩",
+   "en_name": "Soul Mantle"
+  },
+  {
+   "zh_name": "靈魂束縛",
+   "zh_base": "長腰帶",
+   "en_name": "Soul Tether"
+  },
+  {
+   "zh_name": "脊雹",
+   "zh_base": "穿透箭袋",
+   "en_name": "Spinehail"
+  },
+  {
+   "zh_name": "怒火之塔",
+   "zh_base": "螺旋長矛",
+   "en_name": "Spire of Ire"
+  },
+  {
+   "zh_name": "決恨花簇",
+   "zh_base": "蕁麻魔符",
+   "en_name": "Spiteful Floret"
+  },
+  {
+   "zh_name": "蘿拉塔裂片",
+   "zh_base": "硬木長矛",
+   "en_name": "Splinter of Lorrata"
+  },
+  {
+   "zh_name": "裂心",
+   "zh_base": "反曲弓",
+   "en_name": "Splinterheart"
+  },
+  {
+   "zh_name": "人格分裂",
+   "zh_base": "紅寶石",
+   "en_name": "Split Personality"
+  },
+  {
+   "zh_name": "堅毅頌歌",
+   "zh_base": "層壓輕盾",
+   "en_name": "Stalwart Ode"
+  },
+  {
+   "zh_name": "斯塔空加之首",
+   "zh_base": "皮革兜帽",
+   "en_name": "Starkonja's Head"
+  },
+  {
+   "zh_name": "拉茲瓦的靈石",
+   "zh_base": "海玉護身符",
+   "en_name": "Stone of Lazhwar"
+  },
+  {
+   "zh_name": "掙扎吶喊",
+   "zh_base": "恆星項鍊",
+   "en_name": "Strugglescream"
+  },
+  {
+   "zh_name": "烈日碎片",
+   "zh_base": "排列輕盾",
+   "en_name": "Sunsplinter"
+  },
+  {
+   "zh_name": "穩健印記",
+   "zh_base": "翠玉護身符",
+   "en_name": "Surefooted Sigil"
+  },
+  {
+   "zh_name": "潮汐浪湧",
+   "zh_base": "笨重魔符",
+   "en_name": "Surge of the Tide"
+  },
+  {
+   "zh_name": "史瓦林",
+   "zh_base": "磨煉塔盾",
+   "en_name": "Svalinn"
+  },
+  {
+   "zh_name": "林木塑像",
+   "zh_base": "魔道權杖",
+   "en_name": "Sylvan's Effigy"
+  },
+  {
+   "zh_name": "無盡之衣",
+   "zh_base": "服裝",
+   "en_name": "Tabula Rasa"
+  },
+  {
+   "zh_name": "縛舌",
+   "zh_base": "叉狀長矛",
+   "en_name": "Tangletongue"
+  },
+  {
+   "zh_name": "塔林的顫慄之語",
+   "zh_base": "極寒長杖",
+   "en_name": "Taryn's Shiver"
+  },
+  {
+   "zh_name": "時空之物",
+   "zh_base": "絲質之袍",
+   "en_name": "Temporalis"
+  },
+  {
+   "zh_name": "特沙波卡爾之慾",
+   "zh_base": "還願之衣",
+   "en_name": "Tetzlapokal's Desire"
+  },
+  {
+   "zh_name": "朝氣之靈",
+   "zh_base": "鑽石",
+   "en_name": "The Adorned"
+  },
+  {
+   "zh_name": "信念之砧",
+   "zh_base": "血石項鍊",
+   "en_name": "The Anvil"
+  },
+  {
+   "zh_name": "觀鳥者",
+   "zh_base": "精美背心",
+   "en_name": "The Auspex"
+  },
+  {
+   "zh_name": "遺塚居民",
+   "zh_base": "盜賊護甲",
+   "en_name": "The Barrow Dweller"
+  },
+  {
+   "zh_name": "噬咬狂風",
+   "zh_base": "連身鎧甲",
+   "en_name": "The Biting Gale"
+  },
+  {
+   "zh_name": "黑貓",
+   "zh_base": "接地護符",
+   "en_name": "The Black Cat"
+  },
+  {
+   "zh_name": "黑色之疑",
+   "zh_base": "咒術師長袍",
+   "en_name": "The Black Doubt"
+  },
+  {
+   "zh_name": "漆黑徽章",
+   "zh_base": "海盜便帽",
+   "en_name": "The Black Insignia"
+  },
+  {
+   "zh_name": "血棘",
+   "zh_base": "纏繞細杖",
+   "en_name": "The Blood Thorn"
+  },
+  {
+   "zh_name": "堅銅戰罩",
+   "zh_base": "冠軍胸甲",
+   "en_name": "The Brass Dome"
+  },
+  {
+   "zh_name": "祭禮之雨",
+   "zh_base": "裝飾之盔",
+   "en_name": "The Bringer of Rain"
+  },
+  {
+   "zh_name": "領袖的重擔",
+   "zh_base": "聖經聖物",
+   "en_name": "The Burden of Leadership"
+  },
+  {
+   "zh_name": "暗影重擔",
+   "zh_base": "鳴響長杖",
+   "en_name": "The Burden of Shadows"
+  },
+  {
+   "zh_name": "掘地者",
+   "zh_base": "黃玉戒指",
+   "en_name": "The Burrower"
+  },
+  {
+   "zh_name": "眾星援護",
+   "zh_base": "殘毀手套",
+   "en_name": "The Celestial Brace"
+  },
+  {
+   "zh_name": "流轉的季節",
+   "zh_base": "草紙聖物",
+   "en_name": "The Changing Seasons"
+  },
+  {
+   "zh_name": "災難臨頭",
+   "zh_base": "英雄護甲",
+   "en_name": "The Coming Calamity"
+  },
+  {
+   "zh_name": "血誓",
+   "zh_base": "祭壇長袍",
+   "en_name": "The Covenant"
+  },
+  {
+   "zh_name": "黑暗玷汙者",
+   "zh_base": "雜響權杖",
+   "en_name": "The Dark Defiler"
+  },
+  {
+   "zh_name": "絕望的同盟",
+   "zh_base": "器皿聖物",
+   "en_name": "The Desperate Alliance"
+  },
+  {
+   "zh_name": "吞噬之冠",
+   "zh_base": "枝條頭冠",
+   "en_name": "The Devouring Diadem"
+  },
+  {
+   "zh_name": "空洞怒吼",
+   "zh_base": "教徒巨錘",
+   "en_name": "The Empty Roar"
+  },
+  {
+   "zh_name": "永恆火花",
+   "zh_base": "水晶法器",
+   "en_name": "The Eternal Spark"
+  },
+  {
+   "zh_name": "永恆凝視",
+   "zh_base": "蒼藍項鍊",
+   "en_name": "The Everlasting Gaze"
+  },
+  {
+   "zh_name": "斧頭之隕",
+   "zh_base": "白銀護符",
+   "en_name": "The Fall of the Axe"
+  },
+  {
+   "zh_name": "殞落之形",
+   "zh_base": "分層鎖甲",
+   "en_name": "The Fallen Formation"
+  },
+  {
+   "zh_name": "希望之火",
+   "zh_base": "部落弓",
+   "en_name": "The Flame of Hope"
+  },
+  {
+   "zh_name": "血肉傀儡",
+   "zh_base": "惡毒魔符",
+   "en_name": "The Flesh Poppet"
+  },
+  {
+   "zh_name": "憤恨飾帶",
+   "zh_base": "寬大腰帶",
+   "en_name": "The Gnashing Sash"
+  },
+  {
+   "zh_name": "偉大計劃",
+   "zh_base": "輻照碑牌",
+   "en_name": "The Grand Project"
+  },
+  {
+   "zh_name": "受祈聖君",
+   "zh_base": "奢華之冠",
+   "en_name": "The Hallowed Monarch"
+  },
+  {
+   "zh_name": "信仰之錘",
+   "zh_base": "巨型重錘",
+   "en_name": "The Hammer of Faith"
+  },
+  {
+   "zh_name": "聖潔面具",
+   "zh_base": "粗製之面",
+   "en_name": "The Hollow Mask"
+  },
+  {
+   "zh_name": "光榮死者",
+   "zh_base": "緊閉之盔",
+   "en_name": "The Honoured Dead"
+  },
+  {
+   "zh_name": "無盡之距",
+   "zh_base": "青銅脛甲",
+   "en_name": "The Infinite Pursuit"
+  },
+  {
+   "zh_name": "漂泊騎士",
+   "zh_base": "鎖甲鎧靴",
+   "en_name": "The Knight-errant"
+  },
+  {
+   "zh_name": "終焉烈焰",
+   "zh_base": "香爐聖物",
+   "en_name": "The Last Flame"
+  },
+  {
+   "zh_name": "臨終悲歌",
+   "zh_base": "蒼涼十字弓",
+   "en_name": "The Last Lament"
+  },
+  {
+   "zh_name": "致命抽取",
+   "zh_base": "聖禮箭袋",
+   "en_name": "The Lethal Draw"
+  },
+  {
+   "zh_name": "利維坦",
+   "zh_base": "酋長胸甲",
+   "en_name": "The Leviathan"
+  },
+  {
+   "zh_name": "主宰之觸",
+   "zh_base": "解脫纏帶",
+   "en_name": "The Masters Reach"
+  },
+  {
+   "zh_name": "多變之星",
+   "zh_base": "教士法衣",
+   "en_name": "The Mutable Star"
+  },
+  {
+   "zh_name": "神授命使",
+   "zh_base": "宏偉長矛",
+   "en_name": "The Ordained"
+  },
+  {
+   "zh_name": "群魔殿",
+   "zh_base": "海玉護身符",
+   "en_name": "The Pandemonius"
+  },
+  {
+   "zh_name": "和平使者藥水",
+   "zh_base": "陶罐聖物",
+   "en_name": "The Peacemakers Draught"
+  },
+  {
+   "zh_name": "囚犯的鐐銬",
+   "zh_base": "卡爾葛腕帶",
+   "en_name": "The Prisoner's Manacles"
+  },
+  {
+   "zh_name": "疫鼠囚籠",
+   "zh_base": "斥侯背心",
+   "en_name": "The Rat Cage"
+  },
+  {
+   "zh_name": "渡鴉集束",
+   "zh_base": "棲羽長杖",
+   "en_name": "The Raven's Flock"
+  },
+  {
+   "zh_name": "時間之砂",
+   "zh_base": "時序權杖",
+   "en_name": "The Sands of Time"
+  },
+  {
+   "zh_name": "熾炎之使",
+   "zh_base": "炎植長杖",
+   "en_name": "The Searing Touch"
+  },
+  {
+   "zh_name": "哨兵",
+   "zh_base": "歌德細杖",
+   "en_name": "The Sentry"
+  },
+  {
+   "zh_name": "微笑騎士",
+   "zh_base": "斗篷之盔",
+   "en_name": "The Smiling Knight"
+  },
+  {
+   "zh_name": "沉船",
+   "zh_base": "騎士護甲",
+   "en_name": "The Sunken Vessel"
+  },
+  {
+   "zh_name": "降伏",
+   "zh_base": "瓦爾塔盾",
+   "en_name": "The Surrender"
+  },
+  {
+   "zh_name": "元素之章",
+   "zh_base": "三相戒指",
+   "en_name": "The Taming"
+  },
+  {
+   "zh_name": "奇術凝矢",
+   "zh_base": "速射箭袋",
+   "en_name": "The Thaumic Draw"
+  },
+  {
+   "zh_name": "三龍戰紀",
+   "zh_base": "堅固之面",
+   "en_name": "The Three Dragons"
+  },
+  {
+   "zh_name": "未誕生的巫妖",
+   "zh_base": "貪婪長杖",
+   "en_name": "The Unborn Lich"
+  },
+  {
+   "zh_name": "釋放者",
+   "zh_base": "尊敬法衣",
+   "en_name": "The Unleashed"
+  },
+  {
+   "zh_name": "謎容",
+   "zh_base": "部落之面",
+   "en_name": "The Vertex"
+  },
+  {
+   "zh_name": "惡劣騎士",
+   "zh_base": "庇護之盔",
+   "en_name": "The Vile Knight"
+  },
+  {
+   "zh_name": "漂泊旅者",
+   "zh_base": "皮革背心",
+   "en_name": "The Wanderer"
+  },
+  {
+   "zh_name": "黑暗中的看守者",
+   "zh_base": "腐木槳",
+   "en_name": "The Watcher in the Dark"
+  },
+  {
+   "zh_name": "冰點低語",
+   "zh_base": "永凍長杖",
+   "en_name": "The Whispering Ice"
+  },
+  {
+   "zh_name": "邪惡羽毛",
+   "zh_base": "凋零法杖",
+   "en_name": "The Wicked Quill"
+  },
+  {
+   "zh_name": "竊罪",
+   "zh_base": "綠寶石戒指",
+   "en_name": "Thief's Torment"
+  },
+  {
+   "zh_name": "縫紉之光",
+   "zh_base": "編織法器",
+   "en_name": "Threaded Light"
+  },
+  {
+   "zh_name": "顫慄之鋼",
+   "zh_base": "尖頂巨盔",
+   "en_name": "Thrillsteel"
+  },
+  {
+   "zh_name": "雷拳",
+   "zh_base": "實用裹手",
+   "en_name": "Thunderfist"
+  },
+  {
+   "zh_name": "雷霆步伐",
+   "zh_base": "鉚釘長靴",
+   "en_name": "Thunderstep"
+  },
+  {
+   "zh_name": "破浪者",
+   "zh_base": "尖銳重錘",
+   "en_name": "Tidebreaker"
+  },
+  {
+   "zh_name": "泰坦腐化重騎兵",
+   "zh_base": "馬拉克斯胸甲",
+   "en_name": "Titanrot Cataphract"
+  },
+  {
+   "zh_name": "火柳之步",
+   "zh_base": "礁鋼脛甲",
+   "en_name": "Torchoak Step"
+  },
+  {
+   "zh_name": "踐踏之鞋",
+   "zh_base": "鑲邊脛甲",
+   "en_name": "Trampletoe"
+  },
+  {
+   "zh_name": "樹木之指",
+   "zh_base": "鉚接長手套",
+   "en_name": "Treefingers"
+  },
+  {
+   "zh_name": "壕溝之音",
+   "zh_base": "鈍釘木棒",
+   "en_name": "Trenchtimbre"
+  },
+  {
+   "zh_name": "崔非那",
+   "zh_base": "鍛造重錘",
+   "en_name": "Trephina"
+  },
+  {
+   "zh_name": "畸變星穹",
+   "zh_base": "怪異攻城錘",
+   "en_name": "Twisted Empyrean"
+  },
+  {
+   "zh_name": "暴政之握",
+   "zh_base": "鐵木長矛",
+   "en_name": "Tyranny's Grip"
+  },
+  {
+   "zh_name": "烏特雷的聖杯",
+   "zh_base": "卓越魔力藥劑",
+   "en_name": "Uhtred's Chalice"
+  },
+  {
+   "zh_name": "不朽繫命",
+   "zh_base": "麻布腰帶",
+   "en_name": "Umbilicus Immortalis"
+  },
+  {
+   "zh_name": "不朽恨意",
+   "zh_base": "永恆珠寶",
+   "en_name": "Undying Hate"
+  },
+  {
+   "zh_name": "始料未及的後果",
+   "zh_base": "深淵碑牌",
+   "en_name": "Unforeseen Consequences"
+  },
+  {
+   "zh_name": "恩吉爾的和諧",
+   "zh_base": "蒼藍項鍊",
+   "en_name": "Ungil's Harmony"
+  },
+  {
+   "zh_name": "瓦拉庫之吼",
+   "zh_base": "黃玉護符",
+   "en_name": "Valako's Roar"
+  },
+  {
+   "zh_name": "瓦拉庫之惡",
+   "zh_base": "鎧甲護手",
+   "en_name": "Valako's Vice"
+  },
+  {
+   "zh_name": "夜幕",
+   "zh_base": "殉難之冠",
+   "en_name": "Veil of the Night"
+  },
+  {
+   "zh_name": "破帷者",
+   "zh_base": "紫晶戒指",
+   "en_name": "Veilpiercer"
+  },
+  {
+   "zh_name": "脈絡針刺",
+   "zh_base": "鍛鐵戒指",
+   "en_name": "Venopuncture"
+  },
+  {
+   "zh_name": "賭神芬多",
+   "zh_base": "金光戒指",
+   "en_name": "Ventor's Gamble"
+  },
+  {
+   "zh_name": "幽暗殘餘",
+   "zh_base": "幽暗寶冠",
+   "en_name": "Vestige of Darkness"
+  },
+  {
+   "zh_name": "警戒之視",
+   "zh_base": "綠寶石戒指",
+   "en_name": "Vigilant View"
+  },
+  {
+   "zh_name": "穢惡聖餐",
+   "zh_base": "海玉護身符",
+   "en_name": "Vile Communion"
+  },
+  {
+   "zh_name": "毒蛇之誓",
+   "zh_base": "出血匕首",
+   "en_name": "Vipers Pledge"
+  },
+  {
+   "zh_name": "兀鳴",
+   "zh_base": "學士法衣",
+   "en_name": "Vis Mortis"
+  },
+  {
+   "zh_name": "艾雅面紗",
+   "zh_base": "串珠頭環",
+   "en_name": "Visage of Ayah"
+  },
+  {
+   "zh_name": "天堂異象",
+   "zh_base": "輻照碑牌",
+   "en_name": "Visions of Paradise"
+  },
+  {
+   "zh_name": "嗓音",
+   "zh_base": "藍寶石",
+   "en_name": "Voices"
+  },
+  {
+   "zh_name": "福爾的戰鎧",
+   "zh_base": "鎧甲法衣",
+   "en_name": "Voll's Protector"
+  },
+  {
+   "zh_name": "魔暴之痕",
+   "zh_base": "盲信之弓",
+   "en_name": "Voltaxic Rift"
+  },
+  {
+   "zh_name": "納歐瑪之誓",
+   "zh_base": "旅人外衣",
+   "en_name": "Vow of Naoma"
+  },
+  {
+   "zh_name": "Vow of Noama",
+   "zh_base": "旅人外衣",
+   "en_name": "Vow of Noama"
+  },
+  {
+   "zh_name": "腰閥",
+   "zh_base": "重革腰帶",
+   "en_name": "Waistgate"
+  },
+  {
+   "zh_name": "覆滅之兆",
+   "zh_base": "牢固護腿",
+   "en_name": "Wake of Destruction"
+  },
+  {
+   "zh_name": "流浪寶庫",
+   "zh_base": "堅鋼鎧甲",
+   "en_name": "Wandering Reliquary"
+  },
+  {
+   "zh_name": "苦行之履",
+   "zh_base": "裹腳便鞋",
+   "en_name": "Wanderlust"
+  },
+  {
+   "zh_name": "浪湧塑形器",
+   "zh_base": "潮汐先知披肩",
+   "en_name": "Waveshaper"
+  },
+  {
+   "zh_name": "意志低語",
+   "zh_base": "藍玉戒指",
+   "en_name": "Whisper of the Brotherhood"
+  },
+  {
+   "zh_name": "寡婦統治",
+   "zh_base": "騎士護甲",
+   "en_name": "Widow's Reign"
+  },
+  {
+   "zh_name": "鰥寡之托",
+   "zh_base": "粗製弓",
+   "en_name": "Widowhail"
+  },
+  {
+   "zh_name": "通往天堂之窗",
+   "zh_base": "障壁塔盾",
+   "en_name": "Window to Paradise"
+  },
+  {
+   "zh_name": "裂風",
+   "zh_base": "巨弓",
+   "en_name": "Windripper"
+  },
+  {
+   "zh_name": "惡風足跡",
+   "zh_base": "羽毛便鞋",
+   "en_name": "Windscream"
+  },
+  {
+   "zh_name": "凱林之翼",
+   "zh_base": "鏽蝕巨盔",
+   "en_name": "Wings of Caelyn"
+  },
+  {
+   "zh_name": "寒冬嚙蝕",
+   "zh_base": "玻璃利片",
+   "en_name": "Winters Bite"
+  },
+  {
+   "zh_name": "迴光之跡",
+   "zh_base": "絲綢便鞋",
+   "en_name": "Wondertrap"
+  },
+  {
+   "zh_name": "被圍攻的瓦爾克拉斯",
+   "zh_base": "裂痕碑牌",
+   "en_name": "Wraeclast Besieged"
+  },
+  {
+   "zh_name": "狼之禍",
+   "zh_base": "彩繪塔盾",
+   "en_name": "Wulfsbane"
+  },
+  {
+   "zh_name": "索伏之血",
+   "zh_base": "琥珀護身符",
+   "en_name": "Xoph's Blood"
+  },
+  {
+   "zh_name": "磨難之軛",
+   "zh_base": "血石項鍊",
+   "en_name": "Yoke of Suffering"
+  },
+  {
+   "zh_name": "伊瑞的栽培",
+   "zh_base": "疾行者背心",
+   "en_name": "Yriel's Fostering"
+  },
+  {
+   "zh_name": "扎伊達的長壽",
+   "zh_base": "戒指",
+   "en_name": "Zaida's Longevity"
+  },
+  {
+   "zh_name": "澤佛伊的創世紀",
+   "zh_base": "重革腰帶",
+   "en_name": "Zerphi's Genesis"
+  },
+  {
+   "zh_name": "澤佛伊披肩",
+   "zh_base": "制裁者外衣",
+   "en_name": "Zerphi's Serape"
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+unique_names_zh_tw.json
+
+Source: https://poe2db.tw/tw/Unique_item
+Fetched: 2026-12-13
+Licence: CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)
+
+The Traditional Chinese unique item names and their bases are Grinding Gear Games' in-game text, collected by
+poe2db. Each entry pairs a zh name and zh base with the English unique name of the link's slug, matched to the
+data pack's unique names after normalising (appraiser/tools/extract_zh_unique_names.py, which reads a saved copy of
+the page and fetches nothing). The appraiser reads this file at run time from its data folder to search a unique
+copied in Traditional Chinese on the international realm by its English name; it is not compiled into the programs.
+This file is not covered by the repository's MIT licence and may be used for non-commercial purposes only, under the
+terms above.
