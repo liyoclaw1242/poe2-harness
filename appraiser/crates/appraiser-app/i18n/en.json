@@ -218,7 +218,7 @@
  "help.focus_hotkey": "Moves keyboard focus between the game and the panel; with no panel, opens the menu. Leave empty to turn it off.",
  "help.font_size": "Text size in the panel and menu (10 to 24); changes at once.",
  "help.hotkey": "Press over an item in the game to check its price. Avoid movement and skill keys, they would clash.",
- "help.league": "The league searched and priced. Get the list with Refresh leagues; a league you set yourself stays even if the list lacks it.",
+ "help.league": "The league searched and priced. The list is fetched once about 5 s after start (setting: Refresh the league list at start), or with Refresh leagues. A typed league the fetched list lacks is kept, but checks stop until you choose a league from the list.",
  "help.league_refresh": "About 5 s after start, fetches the trade site's league list once (only when a league is chosen), so a new league appears. The chosen league is never changed by itself.",
  "help.league_typed": "Type the league's name exactly as the trade site shows it.",
  "help.localhost": "Allows this settings page in a normal browser on this computer only. Takes effect after a restart.",
