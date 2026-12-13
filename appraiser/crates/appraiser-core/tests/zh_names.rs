@@ -221,7 +221,7 @@ fn tz6_the_name_wins_over_a_confident_modifier_winner_which_is_listed_next() {
 }
 
 #[test]
-fn tz7_a_name_alone_hit_yields_to_a_confident_different_modifier_winner() {
+fn tz12_a_name_alone_hit_yields_to_a_confident_different_modifier_winner() {
     let pack = zh_pack();
     let item = parse(&read("tests/fixtures/items/zh/unique_amulet.txt"), &pack).unwrap();
     // the base is not the table's: only the name matches, and it names Decoy Choir while the
