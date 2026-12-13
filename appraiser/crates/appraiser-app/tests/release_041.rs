@@ -427,6 +427,40 @@ fn tl2_a_saved_league_missing_from_the_fresh_list_is_noticed_and_kept() {
 }
 
 #[test]
+fn tl2c_choosing_another_league_clears_the_notice_only_when_it_is_listed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // the start fetch answers the new list; later fetches fail (a typed league is then taken)
+    let n = Arc::new(AtomicUsize::new(0));
+    let k = n.clone();
+    let m = MockServer::start(move |r, _| {
+        if r.path.contains("/data/leagues") && k.fetch_add(1, Ordering::SeqCst) == 0 {
+            MockResponse::json(200, NEW_LEAGUES)
+        } else {
+            MockResponse::json(500, r#"{"error":{"message":"x"}}"#)
+        }
+    });
+    let clock = FakeClock::new(NOW);
+    let mut a = app("tl2c", Setup::default(), Some(m.url()), clock.clone());
+    clock.advance(5_000);
+    settle(&mut a);
+    let notice = |a: &AppState| bridge::get_settings(a)["league_saved_missing"].clone();
+    assert!(notice(&a).as_str().unwrap().contains("Test League"));
+    bridge::refresh_leagues(&mut a).unwrap();
+    settle(&mut a);
+    assert!(bridge::get_settings(&a)["leagues_error"].is_string());
+    // a typed league the list lacks: the notice stays, naming it
+    bridge::set_settings(&mut a, json!({"leagues": {"intl": "Typo League"}})).unwrap();
+    let v = notice(&a);
+    assert!(
+        v.as_str().unwrap().contains("Typo League") && !v.as_str().unwrap().contains("Test League"),
+        "{v}"
+    );
+    // a listed league: the notice goes
+    bridge::set_settings(&mut a, json!({"leagues": {"intl": "Standard"}})).unwrap();
+    assert!(notice(&a).is_null(), "{}", notice(&a));
+}
+
+#[test]
 fn tl3_a_failed_start_fetch_keeps_the_stored_list_and_says_why() {
     let m = MockServer::start(|_, _| MockResponse::json(500, r#"{"error":{"message":"x"}}"#));
     let clock = FakeClock::new(NOW);

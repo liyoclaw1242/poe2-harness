@@ -567,11 +567,22 @@ impl AppState {
         }
         let realm = self.realm_at_start.clone();
         if old.leagues.get(&realm) != self.settings.leagues.get(&realm) {
-            // 0.4.1 L2: another league chosen: the notice about the old one goes
+            // 0.4.1 L2: another league chosen: the notice goes only when the new league is in
+            // the stored list; otherwise it names the new league
             if self.hub.lock().league_saved_missing.is_some() {
-                self.hub.set_league_saved_missing(None);
+                let missing = self
+                    .settings
+                    .leagues
+                    .get(&realm)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && !self.stored_leagues(&realm).contains(s));
+                self.league_notice = missing
+                    .as_ref()
+                    .map(|name| Msg::new("lg.saved_missing").p("name", name));
+                self.hub.set_league_saved_missing(missing);
+            } else {
+                self.league_notice = None;
             }
-            self.league_notice = None;
             if let Some(text) = self.session.as_ref().map(|s| s.item_text().to_string()) {
                 let locked = self.overlay.is_locked();
                 let rect = self.overlay.rect();
