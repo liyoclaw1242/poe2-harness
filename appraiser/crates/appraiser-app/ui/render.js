@@ -420,6 +420,8 @@ export const SETTINGS_FIELDS = [
   { name: "ui_language", label: "set.ui_language", help: "help.ui_language", options: LANGUAGE_LABELS },
   { name: "realm", label: "set.realm", help: "help.realm", options: { intl: "opt.realm.intl", tw: "opt.realm.tw" } },
   { name: "league", label: "set.league", help: "help.league", kind: "league" },
+  // 0.4.1 R9: the start fetch of the league list, under the league field
+  { name: "league_refresh", label: "set.league_refresh", help: "help.league_refresh", kind: "bool" },
   {
     name: "status",
     label: "set.status",
@@ -597,6 +599,8 @@ export function renderSettings(s, edited, status, opts = {}) {
   // UL3, LG1: the Data line, and why the league list could not be fetched
   const status1 = [el("p", "data-line", [t((s && s.data_line) || "")])];
   if (s && s.leagues_error) status1.push(el("p", "error", [t(s.leagues_error)]));
+  // 0.4.1 L2/R14: the saved league is missing from a fresh list (never changed by itself)
+  if (s && s.league_saved_missing) status1.push(el("p", "error league-missing", [t(s.league_saved_missing)]));
   // round (s) UP3: a newer release (the app only; the localhost page has no menu commands)
   if (!opts.web) status1.push(...updateStrip(s && s.update));
   // PD1: version, data pack and PoB commit; the project's pages

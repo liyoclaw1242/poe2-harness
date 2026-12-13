@@ -149,6 +149,9 @@ pub const PANEL_HEIGHT: i32 = 560;
 /// for it (the answer normally comes within one tick).
 pub const FOCUS_PENDING_MS: u64 = 2000;
 
+/// 0.4.1 R9: the start fetch of the league list waits this long after start (timer only).
+pub const LEAGUES_START_DELAY_MS: u64 = 5_000;
+
 /// The result of starting the tray (B7).
 pub enum Startup {
     Running(Box<AppState>, std::fs::File),
@@ -263,6 +266,10 @@ pub struct AppState {
     /// 0.4.1 R11: the zh → English unique name table from the data folder (none: the modifier
     /// route, as in 0.4.0).
     zh_names: Option<Arc<appraiser_core::zh_intl::ZhUniqueNames>>,
+    /// 0.4.1 L1/R9: the start fetch of the league list was considered (once per process).
+    leagues_at_start: bool,
+    /// 0.4.1 L2: the saved-league notice, shown once on the next check.
+    league_notice: Option<Msg>,
     /// SC5: "site changed" answers in a row, per kind of response.
     site_changed_run: HashMap<String, u32>,
     /// UL3: the Data line's facts (pack date, PoB commit, per-realm stat fetch time), read once
@@ -400,6 +407,8 @@ impl AppState {
             site_changed_run: HashMap::new(),
             zh_stack: None,
             zh_names: None,
+            leagues_at_start: false,
+            league_notice: None,
             data_info: std::cell::RefCell::new(None),
             update: update::Tracker {
                 started_ms: now,
@@ -558,6 +567,11 @@ impl AppState {
         }
         let realm = self.realm_at_start.clone();
         if old.leagues.get(&realm) != self.settings.leagues.get(&realm) {
+            // 0.4.1 L2: another league chosen: the notice about the old one goes
+            if self.hub.lock().league_saved_missing.is_some() {
+                self.hub.set_league_saved_missing(None);
+            }
+            self.league_notice = None;
             if let Some(text) = self.session.as_ref().map(|s| s.item_text().to_string()) {
                 let locked = self.overlay.is_locked();
                 let rect = self.overlay.rect();
@@ -1803,6 +1817,24 @@ impl AppState {
                 self.start_update_check(false);
             }
         }
+        // 0.4.1 L1/R9: one league fetch per start, from the timer only, 5 s after start; not on
+        // first launch (no league saved) and not with the setting off
+        if self.cfg.release.auto_leagues
+            && !self.leagues_at_start
+            && now.saturating_sub(self.update.started_ms) >= LEAGUES_START_DELAY_MS
+        {
+            self.leagues_at_start = true;
+            let saved = self
+                .settings
+                .leagues
+                .get(&self.realm_at_start)
+                .is_some_and(|l| !l.trim().is_empty());
+            if self.settings.league_refresh && saved {
+                self.log(LogCategory::Net, "league list fetched at start");
+                let base = self.trade_base();
+                self.submit(Job::Leagues { base });
+            }
+        }
         if self.server.as_ref().is_some_and(|s| !s.is_running()) {
             self.server = None;
             appraiser_shell::opener::set_local_page(None);
@@ -1878,6 +1910,23 @@ impl AppState {
                 } else {
                     self.hub.store_leagues(&realm, l.clone());
                     self.hub.set_leagues_error(None);
+                    // L2/R14: a saved league the fresh list lacks is noticed, never changed
+                    let missing = self
+                        .settings
+                        .leagues
+                        .get(&realm)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty() && !l.contains(s));
+                    if let Some(name) = &missing {
+                        self.log(
+                            LogCategory::Settings,
+                            &format!("the saved league {name} is not in the fetched list"),
+                        );
+                    }
+                    self.league_notice = missing
+                        .as_ref()
+                        .map(|name| Msg::new("lg.saved_missing").p("name", name));
+                    self.hub.set_league_saved_missing(missing);
                     self.leagues = l;
                 }
             }
@@ -2910,6 +2959,10 @@ impl AppState {
             session.set_patch_day(Some((ages, realm.name().to_string())));
         }
         for n in self.notes.clone() {
+            session.add_note(n);
+        }
+        // 0.4.1 L2: once, on the next check
+        if let Some(n) = self.league_notice.take() {
             session.add_note(n);
         }
         let mut plan = open_plan(session.item(), realm, group.as_ref().map(|g| g.1.as_str()));

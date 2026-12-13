@@ -27,6 +27,9 @@ pub struct Hub {
     pub generation: u64,
     /// LG1: why the last league fetch failed (a reason key), until one succeeds.
     pub leagues_error: Option<&'static str>,
+    /// 0.4.1 L2/R14: the saved league, when a fresh non-empty list lacks it (until a list has
+    /// it or another league is saved).
+    pub league_saved_missing: Option<String>,
     /// Item compare phase 3a, edit 10: the saved build's line and facts for the localhost page
     /// (set by the tray state; never the code, never the main-skill picker).
     pub web_build: Value,
@@ -49,6 +52,7 @@ impl SharedHub {
             leagues,
             restart_pending: BTreeSet::new(),
             leagues_error: None,
+            league_saved_missing: None,
             web_build: Value::Null,
             changed: Vec::new(),
             generation: 0,
@@ -113,6 +117,13 @@ impl SharedHub {
             let _ = std::fs::create_dir_all(c);
             let _ = std::fs::write(c.join(LEAGUES_FILE), json!(h.leagues).to_string());
         }
+        h.generation += 1;
+    }
+
+    /// 0.4.1 L2: records (or clears) the saved league a fresh list lacks.
+    pub fn set_league_saved_missing(&self, name: Option<String>) {
+        let mut h = self.lock();
+        h.league_saved_missing = name;
         h.generation += 1;
     }
 
@@ -188,6 +199,11 @@ impl SharedHub {
             ).0),
             "league_typed": h.leagues.get(&h.settings.realm).is_none_or(Vec::is_empty)
                 || h.leagues_error.is_some(),
+            // 0.4.1 L2/R14: the saved league is not in the latest list
+            "league_saved_missing": h.league_saved_missing.as_ref().map(|name| crate::i18n::text(
+                lang,
+                &Msg::new("lg.saved_missing").p("name", name),
+            ).0),
             "build": h.web_build.clone(),
         })
     }

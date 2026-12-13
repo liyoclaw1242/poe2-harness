@@ -889,6 +889,7 @@ fn main() {
                     github_base: None,
                     platform: appraiser_core::version::release_platform().map(str::to_string),
                     unattended: true,
+                    auto_leagues: true,
                     release_folder: appraiser_data::release_folder(exe_dir.as_deref()),
                 }
             },

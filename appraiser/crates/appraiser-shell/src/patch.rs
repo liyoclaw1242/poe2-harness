@@ -40,7 +40,7 @@ pub const ENGINE_IDLE_MINUTES: [u32; 4] = [0, 10, 30, 60];
 /// Fields that take effect only after a restart (RB4).
 pub const RESTART_FIELDS: [&str; 3] = ["realm", "panel_mode", "localhost"];
 /// Fields a patch may name.
-pub const FIELDS: [&str; 34] = [
+pub const FIELDS: [&str; 35] = [
     "realm",
     "leagues",
     "status",
@@ -69,6 +69,7 @@ pub const FIELDS: [&str; 34] = [
     "auto_search",
     "update_check",
     "update_skip",
+    "league_refresh",
     "engine_idle_minutes",
     "spirit_anchor",
     "spirit_motion",
@@ -297,6 +298,7 @@ pub fn apply_patch_typed(
                 "display_currency" => s.display_currency = one_of(v, &DISPLAY_CURRENCIES)?,
                 "auto_search" => s.auto_search = boolean(v)?,
                 "update_check" => s.update_check = boolean(v)?,
+                "league_refresh" => s.league_refresh = boolean(v)?,
                 "update_skip" => s.update_skip = version_or_empty(v)?,
                 "engine_idle_minutes" => {
                     s.engine_idle_minutes = int_one_of(v, &ENGINE_IDLE_MINUTES)?

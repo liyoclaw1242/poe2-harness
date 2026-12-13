@@ -90,6 +90,7 @@ fn app(name: &str, base: Option<String>, unattended: bool, clock: FakeClock) -> 
                 platform: Some("windows-x64".into()),
                 unattended,
                 release_folder: false,
+                auto_leagues: false,
             },
             engine: None,
         },

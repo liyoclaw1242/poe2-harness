@@ -95,6 +95,8 @@ pub struct Settings {
     pub panel_pos: BTreeMap<String, (i32, i32)>,
     /// Round (s) UP4: look for a newer release at start-up and once a day (on by default).
     pub update_check: bool,
+    /// 0.4.1 R9: fetch the league list once at start (on by default; only with a league saved).
+    pub league_refresh: bool,
     /// UP3: the version the user chose to skip (`MAJOR.MINOR.PATCH`), or empty.
     pub update_skip: String,
     /// Item compare phase 3a (edit 8): stop the PoB engine after this many minutes without a
@@ -146,6 +148,7 @@ impl Default for Settings {
             auto_search: false,
             panel_pos: BTreeMap::new(),
             update_check: true,
+            league_refresh: true,
             update_skip: String::new(),
             engine_idle_minutes: 0,
             spirit_anchor: crate::spirit::DEFAULT_ANCHOR.into(),

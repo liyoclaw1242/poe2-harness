@@ -28,6 +28,9 @@ pub struct ReleaseConfig {
     pub unattended: bool,
     /// PD3: running from an unpacked release folder.
     pub release_folder: bool,
+    /// 0.4.1 R9: the league list is fetched once at start (the binary turns it on beside
+    /// `unattended`; tests and smoke do not, so they send nothing at start).
+    pub auto_leagues: bool,
 }
 
 /// UP5: what is kept between runs.
