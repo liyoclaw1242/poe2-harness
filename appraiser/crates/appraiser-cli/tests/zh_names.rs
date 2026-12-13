@@ -69,7 +69,7 @@ struct Out {
     err: String,
 }
 
-fn dry_run(dd: &Path, name: &str) -> Out {
+fn dry_run(dd: &Path, name: &str, extra: &[&str]) -> Out {
     let cache = tmp(&format!("{name}-cache"));
     refreshed(&cache, "intl");
     refreshed(&cache, "tw");
@@ -102,10 +102,11 @@ fn dry_run(dd: &Path, name: &str) -> Out {
         "Standard",
         "--data-dir",
         &dd.to_string_lossy(),
-        &item.to_string_lossy(),
     ]
     .iter()
+    .chain(extra)
     .map(|s| s.to_string())
+    .chain([item.to_string_lossy().into_owned()])
     .collect();
     let mut input: &[u8] = b"";
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -121,7 +122,7 @@ fn dry_run(dd: &Path, name: &str) -> Out {
 #[test]
 fn tz7_cli_dry_run_names_the_zh_ring_and_sends_its_name_only() {
     let dd = pack_dir("tz7-pack", true);
-    let o = dry_run(&dd, "tz7");
+    let o = dry_run(&dd, "tz7", &[]);
     assert_eq!(o.code, 0, "{}\n{}", o.out, o.err);
     assert!(o.err.contains("named by its name: Andvarius"), "{}", o.err);
     let doc: Value = serde_json::from_str(o.out.trim()).unwrap();
@@ -137,7 +138,7 @@ fn tz7_cli_dry_run_names_the_zh_ring_and_sends_its_name_only() {
 #[test]
 fn tz7b_without_the_table_beside_the_pack_the_modifier_route_is_used() {
     let dd = pack_dir("tz7b-pack", false);
-    let o = dry_run(&dd, "tz7b");
+    let o = dry_run(&dd, "tz7b", &[]);
     // F2: Andvarius and Thief's Torment tie on the modifiers: offered, nothing searched
     assert_eq!(o.code, 2, "{}\n{}", o.out, o.err);
     assert!(
@@ -145,4 +146,19 @@ fn tz7b_without_the_table_beside_the_pack_the_modifier_route_is_used() {
         "{}",
         o.err
     );
+}
+
+#[test]
+fn tz7c_unique_choosing_another_candidate_says_so_not_named_by_its_name() {
+    let dd = pack_dir("tz7c-pack", true);
+    let o = dry_run(&dd, "tz7c", &["--unique", "Thief's Torment"]);
+    assert_eq!(o.code, 0, "{}\n{}", o.out, o.err);
+    assert!(!o.err.contains("named by its name"), "{}", o.err);
+    assert!(
+        o.err.contains("searched as Thief's Torment") && o.err.contains("--unique"),
+        "{}",
+        o.err
+    );
+    let doc: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(doc["request"]["query"]["name"], "Thief's Torment");
 }

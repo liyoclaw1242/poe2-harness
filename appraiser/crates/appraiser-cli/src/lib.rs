@@ -938,42 +938,52 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
     let (mut item, mut opts) = zh_intl::apply(&item, &opts, &zh);
     match &zh {
         ZhResolution::NamedUnique { c, by_mods } => {
-            // Z4: the same line as the panel; R5: without "N of M" when no modifier agrees
-            if c.of > 0 && c.agree > 0 {
-                say!(
-                    io.err,
-                    "note: named by its name: {} (identified from {} of its {} modifiers)",
-                    c.name,
-                    c.agree,
-                    c.own
-                );
-            } else {
-                say!(io.err, "note: named by its name: {}", c.name);
-            }
-            // Z5: the modifiers point at another unique with confidence: the name wins, and
-            // the other is listed
-            if let UniqueMatch::Identified(w) = by_mods {
-                if w.name != c.name {
-                    say!(
-                        io.err,
-                        "note: its modifiers point at {} ({} of {} modifiers); the name wins. Search that one with --unique \"{}\"",
-                        w.name,
-                        w.agree,
-                        w.of,
-                        w.name
-                    );
-                }
-            }
-            // U4: --unique still picks another candidate
+            // U4: --unique still picks another candidate; the notes then say what is searched
             if let Some(other) = q.unique.as_deref().filter(|n| *n != c.name) {
                 match named_candidates.iter().find(|x| x.name == other) {
-                    Some(x) => zh_intl::english_unique(&mut item, &mut opts, x),
+                    Some(x) => {
+                        zh_intl::english_unique(&mut item, &mut opts, x);
+                        say!(
+                            io.err,
+                            "note: its name names {}; searched as {} ({}) as chosen with --unique",
+                            c.name,
+                            x.name,
+                            x.base_type
+                        );
+                    }
                     None => {
                         say!(
                             io.err,
                             "error: --unique {other} is not a candidate of this item"
                         );
                         return Err(exit::USAGE);
+                    }
+                }
+            } else {
+                // Z4: the same line as the panel; R5: without "N of M" when no modifier agrees
+                if c.of > 0 && c.agree > 0 {
+                    say!(
+                        io.err,
+                        "note: named by its name: {} (identified from {} of its {} modifiers)",
+                        c.name,
+                        c.agree,
+                        c.own
+                    );
+                } else {
+                    say!(io.err, "note: named by its name: {}", c.name);
+                }
+                // Z5: the modifiers point at another unique with confidence: the name wins,
+                // and the other is listed
+                if let UniqueMatch::Identified(w) = by_mods {
+                    if w.name != c.name {
+                        say!(
+                            io.err,
+                            "note: its modifiers point at {} ({} of {} modifiers); the name wins. Search that one with --unique \"{}\"",
+                            w.name,
+                            w.agree,
+                            w.of,
+                            w.name
+                        );
                     }
                 }
             }
