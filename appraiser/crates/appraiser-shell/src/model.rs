@@ -798,6 +798,18 @@ impl PanelSession {
         &self.item
     }
 
+    /// PM2 for this session's item: a unique searched by its name only (0.4.1 R2) asks
+    /// poe.ninja by the name alone too, since its base is not known (any of the name's bases).
+    pub fn open_plan(&self, realm: Realm, static_group: Option<&str>) -> OpenPlan {
+        let mut plan = open_plan(&self.item, realm, static_group);
+        if self.opts.unique_name_only {
+            if let Some(NinjaRequest::Items { base, .. }) = plan.ninja.as_mut() {
+                *base = None;
+            }
+        }
+        plan
+    }
+
     pub fn item_text(&self) -> &str {
         &self.text
     }

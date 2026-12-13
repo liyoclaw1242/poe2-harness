@@ -82,6 +82,7 @@ struct Setup {
     league_refresh: bool,
     auto_leagues: bool,
     table: bool,
+    ninja: Option<String>,
 }
 
 impl Default for Setup {
@@ -92,6 +93,7 @@ impl Default for Setup {
             league_refresh: true,
             auto_leagues: true,
             table: false,
+            ninja: None,
         }
     }
 }
@@ -131,7 +133,7 @@ fn app(name: &str, s: Setup, trade: Option<String>, clock: FakeClock) -> AppStat
             transport: f1_views::real_transport(),
             clock: Arc::new(clock),
             trade_base: trade,
-            ninja_base: None,
+            ninja_base: s.ninja,
             release: ReleaseConfig {
                 auto_leagues: s.auto_leagues,
                 ..Default::default()
@@ -233,6 +235,41 @@ fn tz8_the_panel_names_the_zh_ring_searches_its_name_only_and_can_return_to_it()
     assert_eq!(
         bridge::get_view(&a)["search"]["zh_unique"]["state"],
         "named"
+    );
+}
+
+#[test]
+fn tz9_a_name_only_unique_asks_poe_ninja_by_its_name_with_no_base() {
+    let m = trade(LEAGUES);
+    // the ring's poe.ninja line is on another base than the pack's: found by name alone
+    let n = MockServer::start(|r, _| {
+        let body = if r.path.contains("type=Currency") {
+            r#"{"core":{"items":[],"rates":{},"primary":"divine"},"lines":[]}"#
+        } else {
+            r#"{"core":{"items":[],"rates":{},"primary":"divine"},"lines":[{"name":"Andvarius","baseType":"Not The Pack Base","primaryValue":7.5,"listingCount":30}]}"#
+        };
+        MockResponse::json(200, body)
+    });
+    let s = Setup {
+        table: true,
+        auto_leagues: false,
+        ninja: Some(n.url()),
+        ..Default::default()
+    };
+    let mut a = app("tz9", s, Some(m.url()), FakeClock::new(NOW));
+    a.open_text(&zh_ring()).unwrap();
+    settle(&mut a);
+    let prices: Vec<String> = a
+        .panel()
+        .unwrap()
+        .prices
+        .iter()
+        .flat_map(|b| b.lines.iter())
+        .map(|l| appraiser_app::i18n::render("en", l).unwrap())
+        .collect();
+    assert!(
+        prices.iter().any(|l| l.contains("7.5")),
+        "the name-only line is priced: {prices:?}"
     );
 }
 

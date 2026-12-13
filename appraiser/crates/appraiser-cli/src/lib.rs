@@ -783,6 +783,8 @@ struct Prepared {
     /// B12: what zh text on the international realm was resolved to.
     zh: appraiser_core::zh_intl::ZhResolution,
     item: Item,
+    /// 0.4.1 R2: searched by its name only (no base): poe.ninja is asked by the name alone too.
+    name_only: bool,
     built: BuiltQuery,
     compact: String,
     link: String,
@@ -1077,6 +1079,7 @@ fn prepare(q: &QueryArgs, exchange_status: bool, io: &mut Io, env: &Env) -> Resu
     Ok(Prepared {
         zh,
         item,
+        name_only: opts.unique_name_only,
         built,
         compact,
         link,
@@ -2065,7 +2068,7 @@ fn price_inner(a: PriceArgs, io: &mut Io, env: &Env) -> Result<i32, i32> {
                                 Ok(items) => match find_ninja_item(
                                     &items,
                                     p.item.name.as_deref().unwrap_or(""),
-                                    p.item.base_type.as_deref(),
+                                    p.item.base_type.as_deref().filter(|_| !p.name_only),
                                 ) {
                                     Some(i) => {
                                         if !json_mode {

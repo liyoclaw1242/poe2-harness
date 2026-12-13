@@ -32,8 +32,8 @@ use appraiser_shell::hotkeys::{HotkeySet, HotkeySlot, FOREGROUND_CHECK_MS};
 use appraiser_shell::localhost::LocalServer;
 use appraiser_shell::log::{Log, LogCategory, LogLevel};
 use appraiser_shell::model::{
-    open_plan, ErrorState, NinjaRequest, PanelAction, PanelEffect, PanelModel, PanelSession,
-    PriceBlock, PriceKind, RateState,
+    ErrorState, NinjaRequest, PanelAction, PanelEffect, PanelModel, PanelSession, PriceBlock,
+    PriceKind, RateState,
 };
 use appraiser_shell::overlay::{place, Overlay, PanelMode, OPEN_CHECK_MS};
 use appraiser_shell::platform::{Platform, Point, Rect};
@@ -2572,10 +2572,14 @@ impl AppState {
         }
         self.session_id += 1;
         self.last_listings = None;
-        let Some(item) = self.session.as_ref().map(|s| s.item().clone()) else {
+        let realm = self.realm();
+        let Some((item, plan)) = self
+            .session
+            .as_ref()
+            .map(|s| (s.item().clone(), s.open_plan(realm, None)))
+        else {
             return;
         };
-        let plan = appraiser_shell::model::open_plan(&item, self.realm(), None);
         // by modifiers there is no English name for poe.ninja
         let by_name = item.name.as_deref().is_some_and(|n| n.is_ascii());
         self.ninja_request = plan.ninja.filter(|_| by_name && self.ninja_ok());
@@ -2965,7 +2969,7 @@ impl AppState {
         if let Some(n) = self.league_notice.take() {
             session.add_note(n);
         }
-        let mut plan = open_plan(session.item(), realm, group.as_ref().map(|g| g.1.as_str()));
+        let mut plan = session.open_plan(realm, group.as_ref().map(|g| g.1.as_str()));
         // B12a A2/A4: a zh stackable on the international realm: the bulk exchange by id (when
         // the international list does not lack it), poe.ninja by id then English name
         if let Some(s) = &zh_stack {
