@@ -1,5 +1,7 @@
 # appraiser
 
+使用說明（繁體中文，附截圖）：[docs/guide-zh-TW.md](docs/guide-zh-TW.md)
+
 A price checker for Path of Exile 2 items, written in Rust. This directory is a Cargo workspace,
 independent of the Python harness in the rest of the repository.
 
